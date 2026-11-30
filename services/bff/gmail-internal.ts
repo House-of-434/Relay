@@ -206,6 +206,26 @@ function googleErrorStatus(error: unknown): number | undefined {
   return typeof status === "number" ? status : undefined;
 }
 
+/** Classify a Google failure without echoing provider text, addresses, or
+ * tokens. The agent needs to know whether to fix its arguments, reconnect the
+ * account, or retry a transient failure; a generic 502 hides all three. */
+export function gmailFailure(error: unknown): { status: number; error: string } {
+  const status = googleErrorStatus(error);
+  if (status === 401 || status === 403) {
+    return { status, error: "Gmail authorization failed; reconnect Gmail in Relay." };
+  }
+  if (status === 429) {
+    return { status, error: "Gmail rate limited the request; retry shortly." };
+  }
+  if (status !== undefined && status >= 500) {
+    return { status: 502, error: "Gmail is temporarily unavailable; retry shortly." };
+  }
+  if (status !== undefined && status >= 400 && status < 500) {
+    return { status, error: `Gmail rejected the request (HTTP ${status}).` };
+  }
+  return { status: 502, error: "Gmail request failed." };
+}
+
 /** Header values must never carry a line break: a CRLF inside a filename or
  * subject could inject a header or a new part. */
 function headerValue(value: string): string {
@@ -1308,6 +1328,7 @@ export async function handleInternalGmail(
       });
       return;
     }
-    json(res, 502, { error: "Gmail request failed" });
+    const failure = gmailFailure(error);
+    json(res, failure.status, { error: failure.error });
   }
 }
