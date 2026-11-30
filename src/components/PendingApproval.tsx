@@ -255,7 +255,8 @@ export function PendingApprovalActions({
           "bg-accent font-medium text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40",
         )}
       >
-        {isTeamSetup ? pending.message.card?.options[0] : isSkillRequest
+        {isTeamSetup ? pending.message.card?.options[0]
+          : isSkillRequest
           ? pending.message.card?.skillRequest?.action === "update"
             ? t("approval.action.update")
             : t("approval.action.enable")

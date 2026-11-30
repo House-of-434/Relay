@@ -1,34 +1,41 @@
 ---
 name: repo-changes
-description: Clone a repository in this conversation's working folder, make a change on a relay/ branch, verify it, and open a pull request as Relay.
+description: Clone a repository with the person's connected GitHub account, make a change on a relay/ branch, verify it, and open or update a pull request when they asked for one.
 ---
 
 # Repo changes
 
-Use this skill only when the person actually asks for a repository change. Do not use it merely because a message mentions a report, analytics, or another unrelated use of a trigger word.
+Use this skill only when the person actually asks for a repository change. Do not use it merely because a message mentions GitHub, a report, analytics, or another unrelated use of a trigger word.
 
-This skill applies to Scout when the `relay_git` tool is available. If `relay_git` is unavailable, stop and hand repository work to Scout. Do not try to run git through a general shell tool.
+## Workflow
 
-## Authorized repository workflow
+1. Open a read-only clone of the repository with `github_clone` and `repo: "owner/name"`. It returns a clone URL and the exact path to clone into.
+2. Clone with ordinary git in this conversation's working folder:
+   `git clone <cloneUrl> <path>`
+   The URL can fetch but cannot push. Never copy a token or put one in a remote URL.
+3. Read the repository's `CLAUDE.md` and `README.md`, then follow them. Follow repository-specific instructions. The standard Relay workflow permits local commits on `relay/*` branches and publishing a PR when the person asks for one. If repository instructions require additional maintainer approval, respect them unless the person explicitly overrides them.
+4. Create a branch:
+   `git switch -c relay/<slug>`
+   On a follow-up in the same conversation, reuse the existing clone and the same `relay/<slug>` branch. Fetch the remote branch and commit on top of it; do not create a worktree or a new branch unless the history diverged or the PR was closed or merged.
+5. Edit files with your normal file tools. Run the repository's lint, typecheck, and build checks. If a database-backed test cannot run, run what can run, state exactly what was not run, and do not claim a successful build proves database tests passed.
+6. For user-visible web changes, start the repository's development server, open the page with the browser tools, and capture before/after screenshots or a short screen recording. Save them outside the clone in this conversation's working folder, then attach each one with `attach_file`. Keep the returned `fileId` values.
+7. Commit locally only:
+   `git add -A && git commit -m "<message>"`
+   Do not run `git push`. It has no GitHub credential and will fail.
+8. Publish only when the person asked for a pull request or explicitly approved publication. Do not publish for an investigation-only request, and do not publish when the person asked to keep the change local.
+   `github_open_pull_request` with the repo, `relay/<slug>` branch, PR title and body, the repository path returned by `github_clone`, and the `fileId` values from `attach_file`.
+   Never use `gh`, `git push`, or the GitHub API directly to create or edit a pull request. `github_open_pull_request` is the only path for the PR body and screenshots.
+9. Relay pushes only the exact commit and opens or updates the pull request. Never merge it.
 
-1. Work inside this conversation's working folder. The `relay_git` tool creates and uses `repos/House-of-434-house-of-434-site` there; never operate outside it.
-2. Check identity first: `relay-git auth-status`. If authentication fails, report that the workspace token is missing or invalid and stop before editing.
-3. Fetch or clone only `House-of-434/house-of-434-site`:
-   `relay-git clone House-of-434/house-of-434-site`
-4. Create or switch to a `relay/` branch:
-   `relay-git checkout relay/<slug>`
-5. Read the repository's `CLAUDE.md` and `README.md`, then follow them.
-6. Edit files with your normal file tools, then run the repository's lint, typecheck, and build checks. If a database-backed test cannot run because PostgreSQL is unavailable in this workspace, run the checks that can run, state exactly which checks were not run, rely on CI for the remainder, and never treat a successful build as evidence that database-backed tests passed.
-7. For user-visible web changes, start the repository's development server in the background, open the page with the browser tools, save a screenshot in this conversation's working folder, stop the server, and `attach_file` the screenshot for the person.
-8. Commit and push only the `relay/` branch:
-   `relay-git commit "<message>"`
-   `relay-git push relay/<slug>`
-9. Open the pull request against `main`:
-   `relay-git create-pr --branch relay/<slug> --title "<title>" --body "<summary, checks, test status>"`
-10. Return the pull request URL. Never push to `main`. Never merge.
+## Pull-request body
 
-Call `relay_git` once per operation. It accepts only the validated operations above; it never runs arbitrary shell and never returns the GitHub token.
+Include:
 
-For House-of-434/house-of-434-site, events are static in `apps/web/src/data/events.ts`; posters go in `apps/web/src/assets/events/`. Use the source link and follow `CLAUDE.md`.
+- what changed and why
+- the checks that ran and their real results
+- any check that could not run
+- a short visual-review note for UI changes
 
-If a repository is inaccessible, stop and ask the person to add `relay-434` as a collaborator. If a repository change would require a `.github/workflows` edit, call it out explicitly in the pull request body; the person reviews it before merge.
+The broker stores the attached before/after images or recording on the repository's `relay-evidence` branch and links them in the PR body. The same images are already attached in the Relay conversation, so the person can review them in both places. Do not edit or delete the `relay-evidence` branch.
+
+Never push to `main`, `master`, or `production`. Never force-push, delete a branch, or merge. If a repository needs a `.github/workflows` edit, call it out explicitly in the pull-request body.

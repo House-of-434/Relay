@@ -67,7 +67,7 @@ export const GITHUB_SERVICE: ConnectionService = {
   label: "GitHub",
   detail: "Repos, issues, releases",
   category: "Coding",
-  about: "The repositories you grant access to, readable by your bots. They can explore code, open and track issues, and read releases — the install decides which repos are in scope.",
+  about: "The repositories you grant access to, read and updated as you. Relay can clone, edit, and propose a pull request; GitHub still checks your own repository permission.",
   usage: ["Ask what changed in a repo this week", "Open an issue from a bug you describe", "Read release notes without opening GitHub"],
   icon: <GithubMark size={22} />,
 };
@@ -122,14 +122,16 @@ export function connectionViews(
   };
 }
 
-/** GitHub's connection as the BFF reports it: whether the workspace is set up
- *  for it, whether the teammate has linked an installation, and the
- *  installations Disconnect must revoke. */
+/** GitHub's connection as the BFF reports it. One record belongs to the
+ *  signed-in teammate; the optional organization is display metadata for the
+ *  App installation that grants repository access. */
 export interface GithubConnection {
   configured: boolean;
   connected: boolean;
+  reauthorizationRequired?: boolean;
   account?: string;
-  connections: readonly { id: string; account: string }[];
+  organization?: string;
+  installUrl?: string;
 }
 
 /** Notion's connection as the BFF reports it: whether the workspace is set up
@@ -183,9 +185,10 @@ export function PluginsPanel({
   // dead Connect.
   const githubConfigured = Boolean(github?.configured);
   const notionConfigured = Boolean(notion?.configured);
+  const githubIdentity = [github?.account, github?.organization].filter(Boolean).join(" · ");
   const services: readonly ConnectionService[] = [
     ...CONNECTION_SERVICES,
-    ...(githubConfigured ? [GITHUB_SERVICE] : []),
+    ...(githubConfigured ? [{ ...GITHUB_SERVICE, detail: github?.connected && githubIdentity ? githubIdentity : GITHUB_SERVICE.detail }] : []),
     ...(notionConfigured ? [NOTION_SERVICE] : []),
   ];
   const externallyConnected = new Set<ConnectionService["id"]>([

@@ -66,6 +66,19 @@ Created → Postgres function → `hook_restrict_signup_domain`**. Confirm with
 `@houseof434.com` and an `@434vc.com` address pass while a non-company
 address returns the 400 message.
 
+The allowed domains live in **two places that must stay in sync**:
+
+- the Supabase hook above (`supabase/migrations/0010_allow_second_signup_domain.sql`);
+- `SIGN_IN_EMAIL_DOMAINS` in `services/bff/server.ts`, which refuses to mint a
+  Relay session for an identity Supabase should never have issued.
+
+To add or remove a company domain, update the SQL function, redeploy the BFF
+with the matching constant, and extend the sign-in test in
+`services/bff/server.node-test.ts`. `/auth/status` advertises the same list to
+the sign-in page. Do **not** revive `RELAY_ALLOWED_EMAIL_DOMAINS`: it was
+removed because a second env-only list drifted from the hook, and the BFF never
+read it.
+
 ## Build and run
 
 ```sh
@@ -237,18 +250,23 @@ Two more services, both compose-network only (no published ports):
 | `stt` | Shared Parakeet int8 STT server (`:8090`), 16 kHz WAV → text | `http://stt:8090` from `scribe` only | model baked into the image |
 
 Capabilities live in their own gitignored files (see
-`.env.ingest.example` / `.env.scribe.example` / `.env.workspace.example`):
+`.env.ingest.example` / `.env.scribe.example`):
 
 ```sh
 cp .env.ingest.example .env.ingest   # RELAY_INGEST_CAPABILITY (tools + scribe)
 cp .env.scribe.example .env.scribe   # RELAY_SCRIBE_WORKER_CAPABILITY (app + scribe)
-cp .env.workspace.example .env.workspace # RELAY_GITHUB_WORKSPACE_TOKEN (app only)
 ```
 
 The `scribe` container holds **only** the ingest and scribe files; `app` holds the worker
-capability and the GitHub workspace token; `tools` holds the ingest capability. The harness monitor arms
+capability; `tools` holds the ingest capability. The harness monitor arms
 captures by calling the worker at `RELAY_SCRIBE_WORKER_URL` (`http://scribe:8791`).
 `RELAY_SCRIBE_ENABLED` gates the whole feature.
+
+The `git-broker` service holds the per-user GitHub write path. It receives a
+short-lived user token from the BFF only for a clone/fetch or an approved
+publish, and never exposes a token to the agent's shell. It authenticates with
+the existing `RELAY_BFF_CAPABILITY`; there is no separate broker env file. The
+app reaches it at `RELAY_GIT_BROKER_URL`; the broker's port is never published.
 
 Diagnostic retention defaults to **30 days** and sweeps `/app/storage/screenshots`,
 `/data/scribe/failures`, `/data/scribe/status`, and `/data/scribe/probes`.

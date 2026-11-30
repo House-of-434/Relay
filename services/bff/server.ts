@@ -17,8 +17,8 @@ import { handleInternalNotion, isInternalNotionPath } from "./notion-internal.ts
 import { exchangeNotionToken, normalizeNotionId, NOTION_OAUTH_AUTHORIZE_URL } from "./notion-api.ts";
 import { NotionConnectionStore } from "./notion-connections.ts";
 import { jsonResponse, verifyInternalRequest } from "./internal-request.ts";
-import { GitHubConnectionConflictError, GitHubConnectionStore, githubConnectionId } from "./github-connections.ts";
-import { GitHubAppGateway } from "./github-api.ts";
+import { GITHUB_OAUTH_AUTHORIZE_URL, GitHubAppGateway, GitHubApiError } from "./github-api.ts";
+import { GitHubUserConnectionStore } from "./github-user-connections.ts";
 import {
   GOOGLE_SERVICE_REGISTRY,
   GoogleConnectionStore,
@@ -50,6 +50,23 @@ const MAX_OAUTH_STATE_TTL_MS = OAUTH_STATE_TTL_MS;
 const MAX_LIVE_SESSIONS = 500;
 const MAX_PENDING_LOGINS = 500;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** The company sign-in domains. Supabase's "Before User Created" hook is the
+ * real sign-up boundary (supabase/migrations/0010_allow_second_signup_domain.sql);
+ * this list is the BFF's matching defense-in-depth check, so a Supabase project
+ * that starts issuing identities outside those domains cannot mint a Relay
+ * session. Adding a domain means updating both places (and the sign-in test). */
+export const SIGN_IN_EMAIL_DOMAINS = ["houseof434.com", "434vc.com"] as const;
+const SIGN_IN_EMAIL_PATTERN = new RegExp(
+  `^[^@\\s]+@(?:${SIGN_IN_EMAIL_DOMAINS.map((domain) => domain.replace(/\./g, "\\.")).join("|")})$`,
+  "i",
+);
+
+/** Whether a verified Supabase email belongs to a company domain. */
+export function isCompanyEmail(email: string): boolean {
+  return SIGN_IN_EMAIL_PATTERN.test(email);
+}
+
 const RELAY_SESSION_TOKEN_PATTERN = /^relay_sess_[A-Za-z0-9_-]{43}$/;
 const OAUTH_CODE_PATTERN = /^[\x21-\x7e]{1,4096}$/;
 const RFC3339_PATTERN = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
@@ -81,10 +98,17 @@ export interface RelayBffConfig {
   relayMailboxAddress?: string;
   relayMailboxUserId?: string;
   dataDir?: string;
-  /** GitHub App used for optional private-repository access. */
+  /** GitHub App used for per-user repository access. */
   githubAppId?: string;
   githubAppPrivateKey?: string;
   githubAppSlug?: string;
+  /** Optional organization label shown with the per-user GitHub connection. */
+  githubOrg?: string;
+  /** GitHub App user OAuth. */
+  githubClientId?: string;
+  githubClientSecret?: string;
+  githubTokenEncryptionKey?: string;
+  githubRedirectUri?: string;
   /** Public Notion OAuth integration for per-user workspace connections. */
   notionClientId?: string;
   notionClientSecret?: string;
@@ -146,6 +170,11 @@ export function configFromEnvironment(env: NodeJS.ProcessEnv = process.env): Rel
   const githubAppId = env.RELAY_CONN_GITHUB_APP_ID?.trim();
   const githubAppPrivateKey = env.RELAY_CONN_GITHUB_APP_PRIVATE_KEY;
   const githubAppSlug = env.RELAY_CONN_GITHUB_APP_SLUG?.trim();
+  const githubOrg = env.RELAY_CONN_GITHUB_ORG?.trim();
+  const githubClientId = env.RELAY_CONN_GITHUB_CLIENT_ID?.trim();
+  const githubClientSecret = env.RELAY_CONN_GITHUB_CLIENT_SECRET?.trim();
+  const githubTokenEncryptionKey = env.RELAY_CONN_GITHUB_TOKEN_KEY?.trim() || env.RELAY_TOKEN_ENCRYPTION_KEY?.trim();
+  const githubRedirectUri = env.RELAY_GITHUB_REDIRECT_URI?.trim();
   const notionClientId = env.RELAY_CONN_NOTION_CLIENT_ID?.trim();
   const notionClientSecret = env.RELAY_CONN_NOTION_CLIENT_SECRET?.trim();
   const notionTokenEncryptionKey = env.RELAY_CONN_NOTION_TOKEN_KEY?.trim() || env.RELAY_TOKEN_ENCRYPTION_KEY?.trim();
@@ -182,6 +211,11 @@ export function configFromEnvironment(env: NodeJS.ProcessEnv = process.env): Rel
     ...(githubAppId ? { githubAppId } : {}),
     ...(githubAppPrivateKey ? { githubAppPrivateKey } : {}),
     ...(githubAppSlug ? { githubAppSlug } : {}),
+    ...(githubOrg ? { githubOrg } : {}),
+    ...(githubClientId ? { githubClientId } : {}),
+    ...(githubClientSecret ? { githubClientSecret } : {}),
+    ...(githubTokenEncryptionKey ? { githubTokenEncryptionKey } : {}),
+    ...(githubRedirectUri ? { githubRedirectUri } : {}),
     ...(notionClientId ? { notionClientId } : {}),
     ...(notionClientSecret ? { notionClientSecret } : {}),
     ...(notionTokenEncryptionKey ? { notionTokenEncryptionKey } : {}),
@@ -244,7 +278,7 @@ function asJwtIdentity(payload: JWTPayload): VerifiedSupabaseIdentity {
   if (typeof subject !== "string" || !UUID_PATTERN.test(subject)) throw new Error("Invalid Supabase identity");
   if (
     typeof email !== "string" || email.length > 320 || email.trim() !== email ||
-    !/^[^\s@]+@houseof434\.com$/i.test(email)
+    !isCompanyEmail(email)
   ) throw new Error("Invalid Supabase identity");
   return { subject, email };
 }
@@ -262,7 +296,7 @@ function asVerifiedIdentity(jwtIdentity: VerifiedSupabaseIdentity, profile: unkn
   if (
     id !== jwtIdentity.subject || typeof email !== "string" || email.length > 320 || email.trim() !== email ||
     email.toLowerCase() !== jwtIdentity.email.toLowerCase() ||
-    !/^[^\s@]+@houseof434\.com$/i.test(email) || !hasCanonicalConfirmation
+    !isCompanyEmail(email) || !hasCanonicalConfirmation
   ) throw new Error("Invalid Supabase identity");
   return { subject: jwtIdentity.subject, email, ...supabaseDisplayClaims(profile) };
 }
@@ -907,14 +941,63 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
     clients: googleRegistry,
     redirectUri: googleRedirectUri(config, publicUrl)?.toString(),
   });
-  const githubConnections = new GitHubConnectionStore({ dataDir: config.dataDir });
+  const githubUsers = new GitHubUserConnectionStore({
+    dataDir: config.dataDir,
+    encryptionKey: config.githubTokenEncryptionKey,
+    now,
+  });
   const githubApp = config.githubAppId && config.githubAppPrivateKey
     ? new GitHubAppGateway({ appId: config.githubAppId, privateKey: config.githubAppPrivateKey, fetcher })
     : undefined;
   const githubInstallUrl = config.githubAppSlug
     ? `${GITHUB_INSTALL_BASE}/${config.githubAppSlug}/installations/new`
     : undefined;
-  const githubTransactions = new Map<string, { userId: string; sessionId: string; expiresAt: number }>();
+  const githubOAuthConfigured = Boolean(
+    config.githubClientId && config.githubClientSecret && config.githubTokenEncryptionKey && githubApp,
+  );
+  const githubTransactions = new Map<string, {
+    userId: string;
+    sessionId: string;
+    codeVerifier: string;
+    redirectUri: string;
+    expiresAt: number;
+  }>();
+  const githubTokenRefreshes = new Map<string, Promise<string | undefined>>();
+  const githubUserTokenFor = async (userId: string): Promise<string | undefined> => {
+    const running = githubTokenRefreshes.get(userId);
+    if (running) return running;
+    const task = (async () => {
+      const record = await githubUsers.tokensFor(userId);
+      if (!record || record.connection.reauthRequired) return undefined;
+      if (record.connection.accessExpiresAt - 60_000 > now()) return record.accessToken;
+      if (!record.refreshToken || !config.githubClientId || !config.githubClientSecret || !githubApp) {
+        await githubUsers.markReauthRequired(userId);
+        return undefined;
+      }
+      try {
+        const refreshed = await githubApp.refreshUserToken({
+          clientId: config.githubClientId,
+          clientSecret: config.githubClientSecret,
+          refreshToken: record.refreshToken,
+        });
+        await githubUsers.updateTokens({
+          userId,
+          accessToken: refreshed.accessToken,
+          ...(refreshed.refreshToken ? { refreshToken: refreshed.refreshToken } : {}),
+          accessExpiresAt: refreshed.accessExpiresAt,
+          refreshExpiresAt: refreshed.refreshExpiresAt,
+        });
+        return refreshed.accessToken;
+      } catch {
+        await githubUsers.markReauthRequired(userId);
+        return undefined;
+      }
+    })().finally(() => {
+      githubTokenRefreshes.delete(userId);
+    });
+    githubTokenRefreshes.set(userId, task);
+    return task;
+  };
   const notionConnections = new NotionConnectionStore({
     dataDir: config.dataDir,
     encryptionKey: config.notionTokenEncryptionKey,
@@ -1076,14 +1159,25 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
       `${GITHUB_OAUTH_STATE_COOKIE}=; Path=/api/github/callback; HttpOnly; SameSite=Lax; Max-Age=0${cookieSecurity(publicUrl)}`,
     );
   };
-  const createGitHubState = (userId: string, sessionId: string): string => {
+  const githubCallbackUri = (): URL => new URL(
+    config.githubRedirectUri ?? `${publicUrl.origin}/api/github/callback`,
+  );
+  const createGitHubState = (userId: string, sessionId: string, redirectUri: string): { state: string; codeVerifier: string; codeChallenge: string } => {
     if (githubTransactions.size >= MAX_PENDING_LOGINS) {
       const oldest = githubTransactions.keys().next().value;
       if (oldest !== undefined) githubTransactions.delete(oldest);
     }
     const state = randomBytes(32).toString("base64url");
-    githubTransactions.set(state, { userId, sessionId, expiresAt: now() + oauthStateTtlMs });
-    return state;
+    const codeVerifier = randomBytes(48).toString("base64url");
+    const codeChallenge = createHash("sha256").update(codeVerifier).digest("base64url");
+    githubTransactions.set(state, {
+      userId,
+      sessionId,
+      codeVerifier,
+      redirectUri,
+      expiresAt: now() + oauthStateTtlMs,
+    });
+    return { state, codeVerifier, codeChallenge };
   };
 
   const notionCallbackUri = (): URL => new URL(
@@ -1164,9 +1258,10 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
     res.end();
   };
 
-  /** GitHub App install callback. Mirrors the Google callback's binding: the
-   * state must match its HttpOnly cookie and the *live* session, so a stolen
-   * state cannot attach an installation to another account. */
+  /** GitHub user authorization callback. The App install/update redirect may
+   * also arrive here with no code; that is not a user authorization, so it
+   * only sends the person back to Relay to connect their own account. The
+   * user token is the one credential every GitHub action uses. */
   const handleGitHubCallback = async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> => {
     res.setHeader("cache-control", "no-store");
     clearGitHubStateCookie(res);
@@ -1184,29 +1279,42 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
       reject(req, res, 401, "GitHub connection could not be completed");
       return;
     }
-    const installationRaw = url.searchParams.get("installation_id");
-    const installationId = installationRaw && /^\d{1,12}$/.test(installationRaw) ? Number(installationRaw) : undefined;
-    if (installationId === undefined) {
-      reject(req, res, 400, "GitHub connection could not be completed");
+    const code = url.searchParams.get("code");
+    if (!code) {
+      // The App install/update redirect can reach this route without a code.
+      // It only means the App was installed; the person still connects their
+      // own account, which is the credential every GitHub action uses.
+      res.statusCode = 303;
+      const installLocation = new URL(uiLocation);
+      installLocation.searchParams.set("connections", url.searchParams.get("setup_action") === "update" ? "updated" : "installed");
+      res.setHeader("location", installLocation.toString());
+      res.end();
+      return;
+    }
+    if (!githubOAuthConfigured) {
+      reject(req, res, 503, "GitHub OAuth is not configured");
       return;
     }
     try {
-      const info = await githubApp.installation(installationId);
-      await githubConnections.save({
-        id: githubConnectionId(installationId),
+      const tokens = await githubApp.exchangeUserCode({
+        clientId: config.githubClientId!,
+        clientSecret: config.githubClientSecret!,
+        code,
+        redirectUri: transaction.redirectUri,
+        codeVerifier: transaction.codeVerifier,
+      });
+      const identity = await githubApp.getUser(tokens.accessToken);
+      await githubUsers.save({
         userId: transaction.userId,
-        installationId,
-        account: info.account,
-        permissions: info.permissions,
-        repositorySelection: info.repositorySelection,
-        createdAt: new Date(now()).toISOString(),
+        githubUserId: identity.id,
+        login: identity.login,
+        accessToken: tokens.accessToken,
+        ...(tokens.refreshToken ? { refreshToken: tokens.refreshToken } : {}),
+        accessExpiresAt: tokens.accessExpiresAt,
+        refreshExpiresAt: tokens.refreshExpiresAt,
       });
     } catch (error) {
-      if (error instanceof GitHubConnectionConflictError) {
-        reject(req, res, 409, "this GitHub installation is already linked to another account");
-        return;
-      }
-      reject(req, res, 502, "GitHub connection could not be saved");
+      reject(req, res, error instanceof GitHubApiError && error.status === 401 ? 401 : 502, "GitHub connection could not be saved");
       return;
     }
     res.statusCode = 303;
@@ -1222,6 +1330,20 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
     url: URL,
     method: string,
   ): Promise<void> => {
+    // GitHub's install/update redirect has no Relay session or OAuth state.
+    // It is a public landing route, not an authorization: send the browser
+    // back to Relay, where Connect starts the real OAuth flow.
+    if (url.pathname === "/api/github/setup" && method === "GET") {
+      res.statusCode = 303;
+      const installedLocation = new URL(uiLocation);
+      installedLocation.searchParams.set(
+        "connections",
+        url.searchParams.get("setup_action") === "update" ? "updated" : "installed",
+      );
+      res.setHeader("location", installedLocation.toString());
+      res.end();
+      return;
+    }
     const sessionId = cookieValue(req);
     const session = sessionId ? sessions.get(sessionId) : undefined;
     if (!session) {
@@ -1236,14 +1358,16 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
     req.resume();
 
     if (url.pathname === "/api/connectors" && method === "GET") {
-      const connections = await githubConnections.list(session.subject);
+      const githubUser = await githubUsers.get(session.subject);
       const notionList = await notionConnections.list(session.subject);
       json(res, 200, {
         github: {
-          configured: Boolean(githubApp && githubInstallUrl),
-          connected: connections.length > 0,
-          account: connections.at(-1)?.account,
-          connections: connections.map((connection) => ({ id: connection.id, account: connection.account })),
+          configured: githubOAuthConfigured,
+          connected: Boolean(githubUser) && githubUser?.reauthRequired !== true,
+          reauthorizationRequired: githubUser?.reauthRequired === true,
+          account: githubUser?.login,
+          organization: config.githubOrg,
+          installUrl: githubInstallUrl,
         },
         notion: {
           configured: notionConfigured,
@@ -1263,15 +1387,21 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
         reject(req, res, 403, "forbidden");
         return;
       }
-      if (!githubApp || !githubInstallUrl) {
+      if (!githubOAuthConfigured || !githubApp) {
         json(res, 503, { error: "GitHub is not configured" });
         return;
       }
-      const state = createGitHubState(session.subject, sessionId!);
+      const redirectUri = githubCallbackUri().toString();
+      const { state, codeChallenge } = createGitHubState(session.subject, sessionId!, redirectUri);
       setGitHubStateCookie(res, state);
-      const install = new URL(githubInstallUrl);
-      install.searchParams.set("state", state);
-      json(res, 200, { authorizationUrl: install.toString() });
+      const authorize = new URL(GITHUB_OAUTH_AUTHORIZE_URL);
+      authorize.searchParams.set("client_id", config.githubClientId!);
+      authorize.searchParams.set("redirect_uri", redirectUri);
+      authorize.searchParams.set("state", state);
+      authorize.searchParams.set("scope", "offline_access");
+      authorize.searchParams.set("code_challenge", codeChallenge);
+      authorize.searchParams.set("code_challenge_method", "S256");
+      json(res, 200, { authorizationUrl: authorize.toString() });
       return;
     }
 
@@ -1320,35 +1450,41 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
     }
 
     if (url.pathname === "/api/github/connection" && method === "GET") {
-      const connections = await githubConnections.list(session.subject);
+      const githubUser = await githubUsers.get(session.subject);
       json(res, 200, {
-        configured: Boolean(githubApp && githubInstallUrl),
-        connections: connections.map((connection) => ({
-          id: connection.id,
-          account: connection.account,
-          permissions: connection.permissions,
-        })),
+        configured: githubOAuthConfigured,
+        connected: Boolean(githubUser) && githubUser?.reauthRequired !== true,
+        reauthorizationRequired: githubUser?.reauthRequired === true,
+        account: githubUser?.login,
+        organization: config.githubOrg,
+        installUrl: githubInstallUrl,
       });
       return;
     }
 
-    const disconnectMatch = method === "DELETE" ? /^\/api\/github\/connection\/([a-f0-9]{64})$/.exec(url.pathname) : null;
-    if (disconnectMatch) {
-      const id = disconnectMatch[1]!;
-      const connection = await githubConnections.get(session.subject, id);
-      if (!connection) {
+    if (url.pathname === "/api/github/connection" && method === "DELETE") {
+      const githubUser = await githubUsers.get(session.subject);
+      if (!githubUser) {
         json(res, 404, { error: "GitHub connection not found" });
         return;
       }
-      // Best-effort remote uninstall; the local record is removed either way.
-      if (githubApp) {
+      // Revoke only this user's token. The GitHub App installation is shared
+      // by every user in the organization and must stay installed.
+      if (githubUser && githubApp && config.githubClientId && config.githubClientSecret) {
         try {
-          await githubApp.deleteInstallation(connection.installationId);
+          const tokens = await githubUsers.tokensFor(session.subject);
+          if (tokens) {
+            await githubApp.revokeUserToken({
+              clientId: config.githubClientId,
+              clientSecret: config.githubClientSecret,
+              accessToken: tokens.accessToken,
+            });
+          }
         } catch {
-          // The user can also remove the app from GitHub; local removal stands.
+          // Local removal still wins when GitHub's revocation endpoint fails.
         }
       }
-      await githubConnections.delete(session.subject, id);
+      await githubUsers.delete(session.subject);
       json(res, 200, { ok: true, disconnected: true });
       return;
     }
@@ -1377,7 +1513,7 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
     logAuthRequest(req, res, method, url.pathname);
     if (url.pathname === "/auth/status" && method === "GET") {
       res.setHeader("cache-control", "no-store");
-      return json(res, 200, { available: true, provider: "google", domain: "houseof434.com" });
+      return json(res, 200, { available: true, provider: "google", domains: [...SIGN_IN_EMAIL_DOMAINS] });
     }
 
     if (url.pathname === "/auth/login" && method === "GET") {
@@ -1784,6 +1920,7 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
       url.pathname === "/api/github/connection" ||
       url.pathname === "/api/github/connection/connect" ||
       url.pathname === "/api/github/callback" ||
+      url.pathname === "/api/github/setup" ||
       url.pathname.startsWith("/api/github/connection/") ||
       url.pathname === "/api/notion/connection" ||
       url.pathname === "/api/notion/connection/connect" ||
@@ -1866,21 +2003,54 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
         now,
       }, "/api/internal/connectors/state");
       if (!verified) return;
-      const githubConnected = (await githubConnections.list(verified.actor.userId)).length > 0;
+      const githubUser = await githubUsers.get(verified.actor.userId);
+      const githubConnected = Boolean(githubUser) && githubUser?.reauthRequired !== true;
       const notionConnected = (await notionConnections.list(verified.actor.userId)).length > 0;
-      jsonResponse(res, 200, { github: { connected: githubConnected }, notion: { connected: notionConnected } });
+      jsonResponse(res, 200, {
+        github: { connected: githubConnected, reauthorizationRequired: githubUser?.reauthRequired === true },
+        notion: { connected: notionConnected },
+      });
+      return;
+    }
+
+    if (url.pathname === "/api/internal/github/user-token") {
+      if (!config.githubTokenEncryptionKey) {
+        jsonResponse(res, 503, { error: "GitHub is not configured" });
+        return;
+      }
+      const verified = await verifyInternalRequest(req, res, url.pathname, {
+        capability: config.relayBffCapability,
+        actorSecret: config.relayToolActorSecret,
+        now,
+      }, "/api/internal/github/user-token");
+      if (!verified) return;
+      if (verified.actor.agent !== "scout") {
+        jsonResponse(res, 403, { error: "repository access is available only to Scout" });
+        return;
+      }
+      const token = await githubUserTokenFor(verified.actor.userId);
+      if (!token) {
+        jsonResponse(res, 409, { error: "GitHub is not connected for this user; reconnect GitHub in Apps" });
+        return;
+      }
+      const connection = await githubUsers.get(verified.actor.userId);
+      jsonResponse(res, 200, {
+        accessToken: token,
+        login: connection?.login,
+        accessExpiresAt: connection?.accessExpiresAt,
+      });
       return;
     }
 
     if (isInternalGitHubPath(url.pathname)) {
-      if (!githubApp) {
+      if (!githubOAuthConfigured || !githubApp) {
         jsonResponse(res, 503, { error: "GitHub is not configured" });
         return;
       }
       await handleInternalGitHub(req, res, url.pathname, {
         capability: config.relayBffCapability,
         actorSecret: config.relayToolActorSecret,
-        connections: githubConnections,
+        userToken: githubUserTokenFor,
         app: githubApp,
         now,
       });

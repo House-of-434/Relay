@@ -35,7 +35,7 @@ import { liveActivityLabel } from "@/lib/live-activity";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { ThreadChip } from "./ThreadChip";
 import { ThreadSwitcher } from "./ThreadSwitcher";
-import { SidebarIcon } from "./SidebarIcon";
+import { ThreadFilesIcon } from "./ThreadFilesIcon";
 import { useMenuMotion } from "./MenuMotion";
 import { VerifyCard } from "./VerifyCard";
 import { askText, runSteps, runSummary, showRun, skillPrompt, skillStaged } from "@/lib/verify-steps";
@@ -257,8 +257,13 @@ function Bubble({
   };
 
   return (
-    <div className={cn("group flex w-full flex-col", user ? "animate-msg-in items-end" : "items-start")}>
+    <div className={cn("group flex w-full flex-col", user ? "animate-msg-in items-end" : "items-start", attachmentsOnly && "-mb-2")}>
       {peer && <PeerLabel peer={peer} />}
+      {!hideAttachments && user && !webhookView && attachments && hasAttachments && (
+        <div className="mb-1 flex w-full justify-end">
+          <MessageAttachments images={attachments.images} files={attachments.files} message={{ threadId: bot.threadId, messageId: message.id }} eager={eagerAttachments} className={cn(attachments.images.length === 0 && "w-fit", attachmentsOnly && "mb-0")} />
+        </div>
+      )}
       <div className={cn("flex w-full items-center gap-1.5", user ? "justify-end" : "justify-start")}>
         {user && (
           <MessageActions side="user">
@@ -275,15 +280,17 @@ function Bubble({
               </button>
             )}
             {Boolean(visibleText.trim()) && <CopyButton text={visibleText} />}
-            <button
-              type="button"
-              onClick={onReply}
-              aria-label={t("chat.replyToMessage")}
-              title={t("chat.reply")}
-              className={messageActionClass}
-            >
-              <ReplyIcon size={14} />
-            </button>
+            {!attachmentsOnly && (
+              <button
+                type="button"
+                onClick={onReply}
+                aria-label={t("chat.replyToMessage")}
+                title={t("chat.reply")}
+                className={messageActionClass}
+              >
+                <ReplyIcon size={14} />
+              </button>
+            )}
           </MessageActions>
         )}
         <div className="flex w-fit max-w-[min(42rem,78%)] flex-col">
@@ -360,36 +367,30 @@ function Bubble({
         {!user && (
           <MessageActions side="bot">
             {text && <CopyButton text={text} />}
-            <button
-              type="button"
-              onClick={onReply}
-              aria-label={t("chat.replyToMessage")}
-              title={t("chat.reply")}
-              className={messageActionClass}
-            >
-              <ReplyIcon size={14} />
-            </button>
+            {!attachmentsOnly && (
+              <button
+                type="button"
+                onClick={onReply}
+                aria-label={t("chat.replyToMessage")}
+                title={t("chat.reply")}
+                className={messageActionClass}
+              >
+                <ReplyIcon size={14} />
+              </button>
+            )}
           </MessageActions>
         )}
       </div>
-      {!hideAttachments && (
-        <>
-          {user && !webhookView && attachments && hasAttachments && (
-            <div className="mt-1.5 flex w-full justify-end">
-              <MessageAttachments images={attachments.images} files={attachments.files} message={{ threadId: bot.threadId, messageId: message.id }} eager={eagerAttachments} />
-            </div>
-          )}
-          {!user && (
-            <div className="mt-1.5 flex w-full justify-start">
-              <MessageAttachments
-                images={generatedPaths}
-                files={linkedFiles}
-                message={{ threadId: bot.threadId, messageId: message.id }}
-                eager={eagerAttachments}
-              />
-            </div>
-          )}
-        </>
+      {!hideAttachments && !user && (
+        <div className="mt-1 flex w-full justify-start">
+          <MessageAttachments
+            images={generatedPaths}
+            files={linkedFiles}
+            message={{ threadId: bot.threadId, messageId: message.id }}
+            eager={eagerAttachments}
+            className={attachmentsOnly ? "mb-0" : undefined}
+          />
+        </div>
       )}
       {versions.length > 1 && (
         <div className="mt-1 flex items-center gap-0.5 pr-1 text-[12px] text-ink-secondary">
@@ -729,6 +730,7 @@ export function ChatView({ bot: profile }: {
   const { dragStyle: headerDragStyle, noDragStyle: headerNoDragStyle, controlsShiftStyle } = useCaptionChrome();
   const scrollRef = useRef<HTMLDivElement>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
+  const chatHeaderRef = useRef<HTMLDivElement>(null);
   const composerDockRef = useRef<HTMLDivElement>(null);
   const composerDock = useComposerDockPad(composerDockRef);
   // The input pill alone. The jump pill hugs this, so a selected reply (or
@@ -736,6 +738,21 @@ export function ChatView({ bot: profile }: {
   // pill up over them.
   const composerPillRef = useRef<HTMLDivElement>(null);
   const composerPill = useComposerDockPad(composerPillRef);
+  // The Files panel opens below this header, so its top edge tracks the
+  // header's real height through a root variable.
+  useLayoutEffect(() => {
+    const header = chatHeaderRef.current;
+    if (!header) return;
+    const root = document.documentElement;
+    const sync = () => root.style.setProperty("--relay-chat-header-height", `${header.getBoundingClientRect().height}px`);
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(header);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--relay-chat-header-height");
+    };
+  }, []);
   // A guest on an OMB Cloud home writes only in conversations it opened.
   const canWrite = useCanWriteIn(bot.threadId);
 
@@ -1032,6 +1049,7 @@ export function ChatView({ bot: profile }: {
     <main className="relative flex h-full min-w-0 flex-1 flex-col bg-app">
       {/* Header */}
       <div
+        ref={chatHeaderRef}
         style={headerDragStyle}
         className={cn(
           // @container so the chips on the right can fold to icon bubbles
@@ -1095,7 +1113,7 @@ export function ChatView({ bot: profile }: {
                 state.filesOpen && "bg-raised text-ink",
               )}
             >
-              <SidebarIcon size={18} />
+              <ThreadFilesIcon size={18} />
             </button>
           )}
           {!remoteClient && !state.config?.sharedWorkspace && <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} />}
@@ -1127,7 +1145,7 @@ export function ChatView({ bot: profile }: {
 
       {/* Messages + composer share one pane so bubbles scroll into the pill
           instead of dying on a rectangular clip above a black dock. */}
-      <div className="relative min-h-0 flex-1">
+      <div className={cn("relative min-h-0 flex-1", state.filesOpen && !remoteClient && "lg:pr-[min(380px,40vw)]")}>
       <div
         ref={scrollRef}
         className="h-full overflow-x-hidden overflow-y-auto overscroll-y-contain px-5 [overflow-anchor:none]"

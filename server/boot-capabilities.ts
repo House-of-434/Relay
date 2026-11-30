@@ -19,7 +19,6 @@ export interface HeldHarnessCapabilities {
   scribeWorkerCapability?: string;
   /** Shared only with the BFF for the trusted mailbox reply route. */
   mailMirrorCapability?: string;
-  githubWorkspaceToken?: string;
   /** Slack Socket Mode credentials: the bot token and the app-level token. */
   slackBotToken?: string;
   slackAppToken?: string;
@@ -29,15 +28,13 @@ export function holdHarnessCapabilities(env: NodeJS.ProcessEnv = process.env): H
   const bffCapability = env.RELAY_BFF_CAPABILITY;
   const scribeWorkerCapability = env.RELAY_SCRIBE_WORKER_CAPABILITY;
   const mailMirrorCapability = env.RELAY_MAIL_MIRROR_CAPABILITY;
-  const githubWorkspaceToken = env.RELAY_GITHUB_WORKSPACE_TOKEN;
   const slackBotToken = env.RELAY_SLACK_BOT_TOKEN;
   const slackAppToken = env.RELAY_SLACK_APP_TOKEN;
   delete env.RELAY_BFF_CAPABILITY;
   delete env.RELAY_SCRIBE_WORKER_CAPABILITY;
   delete env.RELAY_MAIL_MIRROR_CAPABILITY;
   delete env.RELAY_INGEST_CAPABILITY;
-  delete env.RELAY_GITHUB_WORKSPACE_TOKEN;
   delete env.RELAY_SLACK_BOT_TOKEN;
   delete env.RELAY_SLACK_APP_TOKEN;
-  return { bffCapability, scribeWorkerCapability, mailMirrorCapability, githubWorkspaceToken, slackBotToken, slackAppToken };
+  return { bffCapability, scribeWorkerCapability, mailMirrorCapability, slackBotToken, slackAppToken };
 }

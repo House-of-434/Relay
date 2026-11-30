@@ -2,13 +2,13 @@
 // (upstream rule): the React app dispatches typed commands over HTTP and
 // folds one SSE event stream; every provider process runs here.
 import { AsyncLocalStorage } from "node:async_hooks";
-import { spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, readFileSync, realpathSync, rmSync, mkdirSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, realpathSync, rmSync, mkdirSync, statSync } from "node:fs";
 import { writeFileAtomic } from "./atomic.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { ToolResults, TOOL_RESULT_MAX_CHARS } from "./tool-results.ts";
-import { basename, dirname, extname, isAbsolute, join, relative as relativePath, resolve as resolvePath, sep } from "node:path";
+import { basename, extname, isAbsolute, join, relative as relativePath, resolve as resolvePath, sep } from "node:path";
 import { authorizeExternalRuntime, externalRuntimeIsActive, type ExternalRuntimeGrant } from "./external-runtime.ts";
 
 import { z } from "zod";
@@ -16,7 +16,9 @@ import { selectReplay, DEFAULT_REBUILD_BYTES, MAX_SUMMARY_BYTES } from "./contex
 import { draftSummary, foldPoint } from "./compaction-summary.ts";
 import { compactBudget, contextWindowFor, shouldCompact } from "./context-budget.ts";
 import { autoCompactWindow } from "./drivers/claude.ts";
-import { authorizeRelayGitOperation, buildRelayGitShell, githubWorkspaceEnvironment, parseRelayGitCommand, relayGitDirectory, redactRelayGitSecret } from "./scout-git.ts";
+import { gitBrokerConfigured, gitBrokerSession, publishRequestSchema, publishToBroker, signPublishAuthorization, type PublishAttachment } from "./git-broker.ts";
+import { seedAllScoutSkills, seedScoutSkillsForOwner } from "./seed-skills.ts";
+import { appendGitAudit } from "./git-audit.ts";
 import { provenRequestPerson, SharedComputers, sharedComputerOperation, sharedComputerRegistration } from "./shared-computers.ts";
 import { cloudHomeLendingRefusal, createCloudRoutineAuthors, ownerOnlyConversation, type CloudLendingTurn } from "./cloud-lending.ts";
 import { botMemoryFiles, createLendingMemory } from "./lending-memory.ts";
@@ -155,7 +157,7 @@ import { RETRY_MAX_ATTEMPTS } from "./drivers/retry.ts";
 import { recoveryCapabilityError } from "./automatic-recovery.ts";
 import { decodeGeneratedImage } from "./generated-image.ts";
 import { bindRelayMcpForBot, relaySigningOwner, relayToolMcpServer, relayToolProxySpec, signedActorContext } from "./relay-mcp.ts";
-import { callConfirmedRelayTool, ConnectorActionError, connectorActionDisplay, PendingConnectorActions } from "./connector-actions.ts";
+import { callConfirmedRelayTool, confirmedMeetLink, ConnectorActionError, connectorActionDisplay, PendingConnectorActions } from "./connector-actions.ts";
 import { PendingResearchJobs, ResearchJobError, researchDisplay } from "./research-jobs.ts";
 import { RELAY_AGENT_SEEDS, relaySharedWorkspaceEnabled } from "./relay-agents.ts";
 import {
@@ -203,7 +205,6 @@ const heldCapabilities = holdHarnessCapabilities();
 const relayBffCapability = heldCapabilities.bffCapability;
 const scribeWorkerCapability = heldCapabilities.scribeWorkerCapability;
 const relayMailMirrorCapability = heldCapabilities.mailMirrorCapability;
-const githubWorkspaceToken = heldCapabilities.githubWorkspaceToken;
 const slackConfig = readSlackConfig(process.env, {
   botToken: heldCapabilities.slackBotToken,
   appToken: heldCapabilities.slackAppToken,
@@ -1231,7 +1232,7 @@ async function ensureUserWorkspace(userId: string): Promise<void> {
   if (!inFlight) {
     inFlight = (async () => {
       store.seedRelayAgentsForOwner(userId, RELAY_AGENT_SEEDS);
-      ensuredWorkspaces.add(userId);
+      if (seedScoutSkillsForOwner(store, userId)) ensuredWorkspaces.add(userId);
     })();
     workspaceSeeding.set(userId, inFlight);
   }
@@ -2050,7 +2051,7 @@ function agentsIntegration(
   roomHandoffId?: string,
   roomCoordination = false,
   ownThreadCreation = false,
-  relayGit = false,
+  githubGit = false,
 ) {
   const token = mintInternalCapability({
     botId,
@@ -2082,9 +2083,9 @@ function agentsIntegration(
       // gate is on; the routes behind them refuse regardless.
       RELAY_SHARED_COMPUTERS_ENABLED: lendingEnabled() ? "1" : "0",
       RELAY_CLOUD_HOME: CLOUD_HOME ? "1" : "0",
-      // Scout with an initialized workspace may run validated relay-git
-      // operations in this conversation's pinned folder.
-      RELAY_RELAY_GIT: relayGit ? "1" : "0",
+      // Scout with an initialized workspace may use the read-only Git broker
+      // and propose an approval-bound publish.
+      RELAY_GITHUB_GIT: githubGit ? "1" : "0",
       // Voice notes are stripped from server core: never advertise the tool.
       RELAY_VOICE_NOTES: "0",
     },
@@ -2911,6 +2912,7 @@ bootSelection = await defaultSelection();
 // the now-resolved workspace default so the shipped roster can run.
 store.healEmptyModelSelections();
 store.migrateRelayAgentSouls(RELAY_AGENT_SEEDS);
+seedAllScoutSkills(store);
 hostedModels?.reconcile(store);
 
 /** A bot as a client may see it: no provider session bookkeeping.
@@ -2932,7 +2934,7 @@ const wireTask = (task: TaskRecord): WireTask => {
 };
 
 const wireBot = (bot: BotRecord): WireBot => {
-  const { resumeCursors: _resumeCursors, tasks, approvalGrant, lastProfileRequestId: _lastProfileRequestId, lastTighteningRequestId: _lastTighteningRequestId, lastTeamSetupReceipt: _lastTeamSetupReceipt, packageBase: _packageBase, ownerUserId: _ownerUserId, ...rest } = bot;
+  const { resumeCursors: _resumeCursors, tasks, approvalGrant, lastProfileRequestId: _lastProfileRequestId, lastTighteningRequestId: _lastTighteningRequestId, lastTeamSetupReceipt: _lastTeamSetupReceipt, packageBase: _packageBase, ownerUserId: _ownerUserId, seededSkills: _seededSkills, ...rest } = bot;
   // An elevated selection is inert until the desktop confirms its exact
   // private reply. Every ordinary client sees the effective Ask state during
   // that two-phase window, never a grant that may still roll back.
@@ -2948,7 +2950,7 @@ const wireBot = (bot: BotRecord): WireBot => {
 /** The correlated private response carries the requested value so Electron
  * can validate it before sending the confirmation that makes it effective. */
 const wireTrustedApprovalBot = (bot: NonNullable<ReturnType<typeof store.bot>>) => {
-  const { resumeCursors: _resumeCursors, tasks, approvalGrant: _approvalGrant, lastProfileRequestId: _lastProfileRequestId, lastTighteningRequestId: _lastTighteningRequestId, lastTeamSetupReceipt: _lastTeamSetupReceipt, packageBase: _packageBase, ownerUserId: _ownerUserId, ...rest } = bot;
+  const { resumeCursors: _resumeCursors, tasks, approvalGrant: _approvalGrant, lastProfileRequestId: _lastProfileRequestId, lastTighteningRequestId: _lastTighteningRequestId, lastTeamSetupReceipt: _lastTeamSetupReceipt, packageBase: _packageBase, ownerUserId: _ownerUserId, seededSkills: _seededSkills, ...rest } = bot;
   const relayVisible = rest;
   if (RELAY_SHARED_WORKSPACE) Object.assign(relayVisible, { composio: false, connectorTools: undefined });
   return { ...relayVisible, approvalMode: approvalModeFor(rest), avatarUrl: rest.avatarUrl ?? null, ...(tasks ? { tasks: tasks.map(wireTask) } : {}) };
@@ -8530,6 +8532,7 @@ function relayMailboxActor(): MailboxActor | undefined {
 function ensureOwnerMercury(ownerUserId: string | undefined): string | undefined {
   if (!ownerUserId) return undefined;
   store.seedRelayAgentsForOwner(ownerUserId, RELAY_AGENT_SEEDS);
+  seedScoutSkillsForOwner(store, ownerUserId);
   return store.bots.find((b) => b.relayAgent === "mercury" && b.ownerUserId === ownerUserId)?.id;
 }
 
@@ -9495,9 +9498,10 @@ const tighteningRequests = new TighteningRequestService({
   // full/custom → ask downgrade, which applies first and stops after.
   targetBusy: (botId) => Boolean(store.bot(botId)?.busy || activeGroupTurnForBot(botId)),
 });
-/** User-confirmed Google actions. The pending entry is server-side only; the
- * card the user sees carries display text, never the event or draft id. */
-const connectorActions = new PendingConnectorActions();
+/** User-confirmed Google actions. The pending entry is server-side only and
+ * durable; the card the user sees carries display text, never the event or
+ * draft id. */
+const connectorActions = new PendingConnectorActions(Date.now, join(DATA_DIR, "connector-actions.json"));
 /** One-shot research proposals live apart from routines: no schedule, no
  * calendar entry, one execution per confirmation. */
 researchJobs = new PendingResearchJobs();
@@ -11597,71 +11601,6 @@ function attachmentConversationRootForThread(threadId: string): string | null {
   } catch {
     return null;
   }
-}
-
-const RELAY_GIT_TIMEOUT_MS = 300_000;
-const RELAY_GIT_OUTPUT_LIMIT = 64 * 1024;
-
-function clipRelayGitOutput(value: string): string {
-  return value.length <= RELAY_GIT_OUTPUT_LIMIT
-    ? value
-    : `${value.slice(0, RELAY_GIT_OUTPUT_LIMIT)}\n[output truncated]`;
-}
-
-/** Run one already-validated relay-git shell in a pinned workspace. The
- * process gets its own group on POSIX and is killed as a tree on timeout. */
-function runRelayGitCommand(
-  command: string,
-  options: { cwd: string; env: Record<string, string>; timeoutMs?: number },
-): Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }> {
-  const timeoutMs = Math.max(1, Math.min(options.timeoutMs ?? RELAY_GIT_TIMEOUT_MS, RELAY_GIT_TIMEOUT_MS));
-  return new Promise((resolve, reject) => {
-    const child = spawn("sh", ["-lc", command], {
-      cwd: options.cwd,
-      env: options.env,
-      stdio: ["ignore", "pipe", "pipe"],
-      ...(process.platform === "win32" ? { windowsHide: true } : { detached: true }),
-    });
-    let stdout = "";
-    let stderr = "";
-    let timedOut = false;
-    let settled = false;
-    let fallback: NodeJS.Timeout | undefined;
-    const finish = (result: { exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (fallback) clearTimeout(fallback);
-      resolve(result);
-    };
-    const killTree = () => {
-      const pid = child.pid;
-      if (!pid) return;
-      if (process.platform === "win32") {
-        spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
-        return;
-      }
-      try { process.kill(-pid, "SIGKILL"); }
-      catch { try { child.kill("SIGKILL"); } catch { /* already gone */ } }
-    };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      killTree();
-      // A shell that ignores the group kill must not hang the route forever.
-      fallback = setTimeout(() => finish({ exitCode: null, stdout, stderr, timedOut }), 5_000);
-      fallback.unref?.();
-    }, timeoutMs);
-    child.stdout?.on("data", (chunk: Buffer) => { stdout += chunk.toString("utf8"); });
-    child.stderr?.on("data", (chunk: Buffer) => { stderr += chunk.toString("utf8"); });
-    child.once("error", (error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (fallback) clearTimeout(fallback);
-      reject(error);
-    });
-    child.once("close", (code) => finish({ exitCode: code, stdout, stderr, timedOut }));
-  });
 }
 
 function messageFileRootsForThread(senderId: string, threadId: string): string[] {
@@ -14234,27 +14173,24 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
       }
 
-      if (method === "POST" && path === "/api/internal/relay-git") {
+      if (method === "POST" && path === "/api/internal/github-clone") {
         const from = internalSender;
         const threadId = internalCapability.threadId;
         if (!connectorThread(from.id, threadId)) {
           return json(res, 403, { error: "source conversation does not belong to sender" });
         }
+        if (from.relayAgent !== "scout" || !from.ownerUserId) {
+          return json(res, 403, { error: "repository access is available only to Scout" });
+        }
         const body = await readInternalBody();
-        const parsed = parseRelayGitCommand(body.command);
-        if (!parsed.ok) return json(res, parsed.status, { error: parsed.error });
-        const token = githubWorkspaceToken;
-        const authorized = authorizeRelayGitOperation({
-          senderRole: from.relayAgent,
-          command: body.command,
-          operation: parsed.operation,
-          token,
-        });
-        if (!authorized.ok) return json(res, authorized.status, { error: authorized.error });
+        const repo = typeof body.repo === "string" ? body.repo.trim() : "";
+        if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || repo.split("/").some((part: string) => part === "." || part === "..")) {
+          return json(res, 400, { error: "repo must look like owner/name" });
+        }
         const task = store.taskByThread(from.id, threadId);
         const workspace = task?.cwd ?? from.cwd;
         if (!workspace) {
-          return json(res, 409, { error: "This conversation has no working folder yet, so there is nowhere to run a repository command." });
+          return json(res, 409, { error: "This conversation has no working folder yet, so there is nowhere to clone a repository." });
         }
         let canonicalWorkspace: string;
         try {
@@ -14263,68 +14199,149 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         } catch {
           return json(res, 409, { error: "This conversation's working folder is unavailable." });
         }
-        const repoDirectory = relayGitDirectory(canonicalWorkspace);
-        const lexical = relativePath(canonicalWorkspace, repoDirectory);
-        if (isAbsolute(lexical) || lexical === ".." || lexical.startsWith(`..${sep}`)) {
-          return json(res, 400, { error: "the repository folder is outside this conversation's working folder" });
-        }
-        const repoParent = dirname(repoDirectory);
-        if (existsSync(repoParent)) {
-          let canonicalParent: string;
-          try {
-            canonicalParent = realpathSync(repoParent);
-          } catch {
-            return json(res, 409, { error: "the repository folder is unavailable" });
-          }
-          const parentRelative = relativePath(canonicalWorkspace, canonicalParent);
-          if (isAbsolute(parentRelative) || parentRelative === ".." || parentRelative.startsWith(`..${sep}`)) {
-            return json(res, 403, { error: "the repository folder escapes this conversation's working folder" });
-          }
-          try {
-            if (lstatSync(repoParent).isSymbolicLink()) {
-              return json(res, 403, { error: "the repository folder may not be a symbolic link" });
-            }
-          } catch {
-            return json(res, 409, { error: "the repository folder is unavailable" });
-          }
-        }
-        if (existsSync(repoDirectory)) {
-          let canonicalRepo: string;
-          try {
-            canonicalRepo = realpathSync(repoDirectory);
-          } catch {
-            return json(res, 409, { error: "the repository folder is unavailable" });
-          }
-          const contained = relativePath(canonicalWorkspace, canonicalRepo);
-          if (isAbsolute(contained) || contained === ".." || contained.startsWith(`..${sep}`)) {
-            return json(res, 403, { error: "the repository folder escapes this conversation's working folder" });
-          }
-          try {
-            if (lstatSync(repoDirectory).isSymbolicLink()) {
-              return json(res, 403, { error: "the repository folder may not be a symbolic link" });
-            }
-          } catch {
-            return json(res, 409, { error: "the repository folder is unavailable" });
-          }
-        }
+        if (!gitBrokerConfigured(relayBffCapability)) return json(res, 503, { error: "GitHub transport is not configured" });
         try {
-          const result = await runRelayGitCommand(buildRelayGitShell(parsed.operation, canonicalWorkspace), {
-            cwd: canonicalWorkspace,
-            env: {
-              PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-              HOME: process.env.HOME ?? DATA_DIR,
-              LANG: process.env.LANG ?? "C.UTF-8",
-              ...githubWorkspaceEnvironment(token as string),
-            },
-          });
+          const assertion = signedActorContext(
+            { userId: from.ownerUserId, botId: from.id, threadId, agent: "scout", turnId: internalCapability.generation },
+            process.env.RELAY_TOOL_ACTOR_SECRET,
+          );
+          const session = await gitBrokerSession(assertion, canonicalWorkspace, relayBffCapability);
+          const owner = repo.split("/")[0]!;
+          const name = repo.split("/")[1]!;
+          const suffix = createHash("sha256").update(`${owner}/${name}`.toLowerCase()).digest("hex").slice(0, 8);
           return json(res, 200, {
-            exitCode: result.exitCode,
-            stdout: redactRelayGitSecret(clipRelayGitOutput(result.stdout), token as string),
-            stderr: redactRelayGitSecret(clipRelayGitOutput(result.stderr), token as string),
-            timedOut: result.timedOut,
+            cloneUrl: `${session.url}/${owner}/${name}.git`,
+            path: `repos/${owner}__${name}__${suffix}`,
+            expiresAt: session.expiresAt,
           });
         } catch (error) {
-          return json(res, 500, { error: error instanceof Error ? error.message : "could not run that repository command" });
+          return json(res, typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 502, {
+            error: error instanceof Error ? error.message : "GitHub transport is unavailable",
+          });
+        }
+      }
+
+      if (method === "POST" && path === "/api/internal/github-publish") {
+        const from = internalSender;
+        const threadId = internalCapability.threadId;
+        if (!connectorThread(from.id, threadId)) {
+          return json(res, 403, { error: "source conversation does not belong to sender" });
+        }
+        if (from.relayAgent !== "scout" || !from.ownerUserId) {
+          return json(res, 403, { error: "repository publishing is available only to Scout" });
+        }
+        const body = await readInternalBody();
+        const parsed = publishRequestSchema.safeParse(body);
+        if (!parsed.success) return json(res, 400, { error: "invalid publish request" });
+        const task = store.taskByThread(from.id, threadId);
+        const workspace = task?.cwd ?? from.cwd;
+        if (!workspace) return json(res, 409, { error: "This conversation has no working folder yet." });
+        let canonicalWorkspace: string;
+        try {
+          canonicalWorkspace = realpathSync(workspace);
+          if (!statSync(canonicalWorkspace).isDirectory()) throw new Error("not a directory");
+        } catch {
+          return json(res, 409, { error: "This conversation's working folder is unavailable." });
+        }
+        if (!gitBrokerConfigured(relayBffCapability)) return json(res, 503, { error: "GitHub publishing is not configured" });
+        const repoPath = resolvePath(canonicalWorkspace, parsed.data.path);
+        const lexical = relativePath(canonicalWorkspace, repoPath);
+        if (isAbsolute(lexical) || lexical === ".." || lexical.startsWith(`..${sep}`) || !lexical.replaceAll("\\", "/").startsWith("repos/")) {
+          return json(res, 400, { error: "the repository path is outside this conversation's workspace" });
+        }
+        let auditCommit = "";
+        try {
+          if (!statSync(repoPath).isDirectory()) throw new Error("not a directory");
+          const realRepo = realpathSync(repoPath);
+          const realRelative = relativePath(canonicalWorkspace, realRepo);
+          if (isAbsolute(realRelative) || realRelative === ".." || realRelative.startsWith(`..${sep}`)) {
+            return json(res, 403, { error: "the repository path escapes this conversation's workspace" });
+          }
+          const head = execFileSync("git", ["-C", realRepo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+          if (!/^[a-f0-9]{40}$/.test(head)) throw new Error("HEAD is not a commit");
+          auditCommit = head;
+
+          let totalAttachmentBytes = 0;
+          const attachments: PublishAttachment[] = [];
+          for (const fileId of parsed.data.attachments) {
+            const resolved = resolveFile(from.ownerUserId, fileId);
+            if (!resolved) return json(res, 400, { error: `no file matches ${fileId}; attach the image again` });
+            let attachmentPath: string;
+            try {
+              attachmentPath = realpathSync(resolved.record.path);
+            } catch {
+              return json(res, 409, { error: `${resolved.name} is no longer available; attach it again` });
+            }
+            const attachmentRelative = relativePath(canonicalWorkspace, attachmentPath);
+            if (isAbsolute(attachmentRelative) || attachmentRelative === ".." || attachmentRelative.startsWith(`..${sep}`)) {
+              return json(res, 403, { error: "publishing evidence must come from this conversation's working folder" });
+            }
+            totalAttachmentBytes += resolved.bytes;
+            if (totalAttachmentBytes > 100 * 1024 * 1024) {
+              return json(res, 413, { error: "the combined visual evidence is larger than 100 MB" });
+            }
+            attachments.push({
+              fileId,
+              name: resolved.name,
+              mime: resolved.mime,
+              bytes: resolved.bytes,
+              sha256: createHash("sha256").update(readFileSync(attachmentPath)).digest("hex"),
+              path: attachmentPath,
+            });
+          }
+
+          const assertion = signedActorContext(
+            { userId: from.ownerUserId, botId: from.id, threadId, agent: "scout", turnId: internalCapability.generation },
+            process.env.RELAY_TOOL_ACTOR_SECRET,
+          );
+          const session = await gitBrokerSession(assertion, canonicalWorkspace, relayBffCapability);
+          const authorization = signPublishAuthorization({
+            userId: from.ownerUserId,
+            botId: from.id,
+            threadId,
+            agent: "scout",
+            repo: parsed.data.repo,
+            path: parsed.data.path,
+            branch: parsed.data.branch,
+            commit: head,
+            title: parsed.data.title,
+            body: parsed.data.body,
+            attachments,
+            nonce: randomBytes(24).toString("base64url"),
+            issuedAt: Math.floor(Date.now() / 1000),
+            expiresAt: Math.floor(Date.now() / 1000) + 10 * 60,
+          }, process.env.RELAY_TOOL_ACTOR_SECRET);
+          const published = await publishToBroker(authorization, session.token, relayBffCapability);
+          appendGitAudit({
+            at: new Date().toISOString(), userId: from.ownerUserId, botId: from.id, threadId,
+            repo: parsed.data.repo, branch: parsed.data.branch, commit: head, operation: "publish", outcome: "published", prUrl: published.prUrl,
+          });
+          store.appendMessage(threadId, {
+            role: "bot",
+            kind: "text",
+            text: `${published.updated ? "Updated" : "Opened"} ${published.prUrl}`,
+          });
+          return json(res, 200, {
+            ok: true,
+            prUrl: published.prUrl,
+            branch: published.branch,
+            commit: published.commit,
+            updated: published.updated,
+            attachments: attachments.map((attachment) => attachment.fileId),
+            message: `${published.updated ? "Updated" : "Opened"} ${published.prUrl}`,
+          });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "publishing failed";
+          appendGitAudit({
+            at: new Date().toISOString(), userId: from.ownerUserId, botId: from.id, threadId,
+            repo: parsed.data.repo, branch: parsed.data.branch, commit: auditCommit, operation: "publish", outcome: "failed", error: message,
+          });
+          store.appendMessage(threadId, {
+            role: "bot",
+            kind: "text",
+            text: `Publishing failed: ${message}. The local commit is still here.`,
+          });
+          return json(res, typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 502, { error: message });
         }
       }
 
@@ -19653,9 +19670,14 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (refusal) return json(res, 403, { error: refusal });
       }
       return await answeringCardAs(auth, threadId, requestId, async () => {
-        // User-confirmed Google actions carry no card payload by design: the
-        // pending entry is server-side only, and ids never reach the browser.
-        // A requestId with no live pending entry is not ours; fall through.
+        // A requestId this store submitted is ours even when no live entry
+        // remains. Recognise it first so it can never fall through to the
+        // provider's generic resolver, which reports the action as never run
+        // and reads as a refusal. Keyed by the store, never by a
+        // provider-authored tool name that could collide with ours.
+        const connectorCard = connectorActions.isKnown(requestId)
+          ? store.messagesFor(threadId).find((message) => message.card?.requestId === requestId)
+          : undefined;
         const connectorPending = connectorActions.peek(requestId);
         // Already answered: replay the recorded outcome. Falling through to the
         // generic resolver here would claim the action never ran, which is how
@@ -19665,27 +19687,53 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           console.log(`[relay-connector] resolve ${requestId} replay -> ${replayed}`);
           return json(res, 200, { ok: true, outcome: replayed, replayed: true });
         }
+        if (!connectorPending) {
+          if (connectorCard) {
+            // A second tap while the first is still delivering is neither a
+            // duplicate nor an expiry.
+            if (connectorActions.isInFlight(requestId)) {
+              return json(res, 409, { error: "this confirmation is already being processed" });
+            }
+            // Ours, with no live entry: its TTL passed. Mark it terminal so it
+            // stops owning the composer and never reads as a delivered action.
+            const card = connectorCard.card!;
+            if (!card.answered && !card.dismissed && !card.expired) {
+              store.patchMessage(threadId, connectorCard.id, { card: { ...card, expired: true, options: [] } });
+            }
+            return json(res, 410, { error: "this invitation confirmation expired — ask Mercury to propose it again" });
+          }
+          // Not a connector card: let the other resolvers have it.
+        }
         if (connectorPending) {
-          const cardMessage = store.messagesFor(threadId).find((message) => message.card?.requestId === requestId);
+          const cardMessage = connectorCard;
           const card = cardMessage?.card;
-          const threadBotId = store.botByThread(threadId)?.id;
-          const settled = !card || card.answered || card.dismissed || card.expired
+          // Room cards carry their trusted sender; one-to-one tasks resolve
+          // through the store's thread ownership. botByThread alone is null on
+          // a shared room thread, which used to consume the action and 410.
+          const threadBotId = cardMessage?.from?.botId ?? store.botByThread(threadId)?.id;
+          const stale = !card || card.answered || card.dismissed || card.expired
             || connectorPending.threadId !== threadId || threadBotId !== connectorPending.botId;
-          const action = connectorActions.take(requestId);
-          console.log(`[relay-connector] resolve ${requestId} ${behavior} taken=${Boolean(action)}`);
-          if (!action || settled) {
+          if (stale) {
+            console.log(`[relay-connector] resolve ${requestId} ${behavior} stale`);
             return json(res, 410, { error: "this confirmation is no longer pending" });
           }
-          const bot = store.bot(action.botId);
+          const bot = store.bot(connectorPending.botId);
           if (!bot) return json(res, 400, { error: "this confirmation has no valid owner" });
           /** A confirmed action leaves the card open otherwise, so it would
            * keep reading as unanswered after the email had already gone. */
           const settleCard = (answered: "allow" | "deny") => {
             if (!cardMessage) return;
             const live = store.messagesFor(threadId).find((message) => message.id === cardMessage.id)?.card;
-            if (live) store.patchMessage(threadId, cardMessage.id, { card: { ...live, answered } });
+            if (live) store.patchMessage(threadId, cardMessage.id, { card: { ...live, answered, held: undefined } });
+          };
+          const holdCard = (notice: string) => {
+            if (!cardMessage) return;
+            const live = store.messagesFor(threadId).find((message) => message.id === cardMessage.id)?.card;
+            if (live) store.patchMessage(threadId, cardMessage.id, { card: { ...live, held: notice } });
           };
           if (behavior !== "allow") {
+            const action = connectorActions.take(requestId);
+            if (!action) return json(res, 410, { error: "this confirmation is no longer pending" });
             appendDecision(DATA_DIR, {
               threadId, requestId, botId: bot.id, botName: bot.name,
               tool: "calendar_create_event",
@@ -19702,7 +19750,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           // The action runs as the proposing bot's owner, never as the
           // triggerer, so Mercury always acts through the owner's own Google
           // connection.
-          const proposedBy = store.bot(action.botId);
+          const proposedBy = store.bot(connectorPending.botId);
           const role = proposedBy?.relayAgent;
           const toolUrl = RELAY_TOOL_URL ?? (RELAY_SHARED_WORKSPACE ? "http://127.0.0.1:8787" : undefined);
           if (!proposedBy?.ownerUserId || !role || !toolUrl) {
@@ -19710,13 +19758,14 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           }
           const tool = "calendar_create_event";
           const args = {
-            summary: action.target.summary,
-            start: action.target.start,
-            end: action.target.end,
-            attendees: action.target.attendees,
-            description: action.target.description,
-            location: action.target.location,
-            timeZone: action.target.timeZone,
+            summary: connectorPending.target.summary,
+            start: connectorPending.target.start,
+            end: connectorPending.target.end,
+            attendees: connectorPending.target.attendees,
+            description: connectorPending.target.description,
+            location: connectorPending.target.location,
+            timeZone: connectorPending.target.timeZone,
+            ...(connectorPending.target.createMeet ? { createMeet: true } : {}),
             // The confirmation this branch just verified is what asks Google
             // to email the guests.
             notify: "yes",
@@ -19730,24 +19779,45 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           } catch {
             return json(res, 500, { error: "the confirmation could not be signed" });
           }
+          // Everything that can fail without a side effect is checked BEFORE
+          // this claim, so a failed validation never consumes the confirmation.
+          const action = connectorActions.take(requestId);
+          if (!action) {
+            if (connectorActions.isInFlight(requestId)) {
+              return json(res, 409, { error: "this confirmation is already being processed" });
+            }
+            return json(res, 410, { error: "this confirmation is no longer pending" });
+          }
+          let result: unknown;
           try {
-            await callConfirmedRelayTool({ toolBaseUrl: toolUrl, agent: role, actorAssertion: assertion, tool, args });
+            result = await callConfirmedRelayTool({ toolBaseUrl: toolUrl, agent: role, actorAssertion: assertion, tool, args });
           } catch (error) {
+            const reason = (error instanceof Error ? error.message : "unknown error").slice(0, 500);
+            // Give the confirmation back: a transient failure must not destroy
+            // it, and the card must say what happened instead of staying silent.
+            connectorActions.restore(action);
+            holdCard(`Couldn't create the event: ${reason}. No invitation was sent — confirm again to retry.`);
             appendDecision(DATA_DIR, {
               threadId, requestId, botId: bot.id, botName: bot.name, tool,
-              summary: `confirmed but the action could not be completed: ${(error instanceof Error ? error.message : "unknown error").slice(0, 160)}`,
+              summary: `confirmed but the action could not be completed: ${reason.slice(0, 160)}`,
               decision: "user-approved", source: "connector-scope",
             });
-            return json(res, 502, { error: "the confirmed action could not be completed" });
+            return json(res, 502, { error: `the confirmed action could not be completed: ${reason}` });
           }
           appendDecision(DATA_DIR, {
             threadId, requestId, botId: bot.id, botName: bot.name, tool,
-            summary: "event created and invitations sent",
+            summary: connectorPending.target.createMeet
+              ? "event created with a Google Meet link and invitations sent"
+              : "event created and invitations sent",
             decision: "user-approved", source: "connector-scope",
           });
           connectorActions.settle(requestId, "created");
           settleCard("allow");
-          return json(res, 200, { ok: true, outcome: "created" });
+          const meetLink = confirmedMeetLink(result);
+          if (meetLink) {
+            store.appendMessage(threadId, { role: "bot", kind: "text", text: `Event created — Google Meet: ${meetLink}` });
+          }
+          return json(res, 200, { ok: true, outcome: "created", ...(meetLink ? { meetLink } : {}) });
         }
         // One-shot deep research: the pending job is server-side only. On
         // confirmation this opens ONE dedicated research thread through the

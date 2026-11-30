@@ -421,6 +421,10 @@ export interface BotRecord extends Omit<WireBot, "avatarUrl" | "tasks"> {
   /** The owning account's Supabase UUID, stamped at creation. A bot with none
    * is visible to no one; email is contact metadata, never an owner key. */
   ownerUserId?: string;
+  /** Shipped skill seeds already installed or deliberately skipped. Never a
+   * client field; it keeps a one-time backfill from re-adding a deleted
+   * skill on every restart. */
+  seededSkills?: string[];
 }
 
 /** BotRecord fields no client may see, plus the two the projection
@@ -428,7 +432,7 @@ export interface BotRecord extends Omit<WireBot, "avatarUrl" | "tasks"> {
  * WireTask[], avatarUrl is coerced to always-present). The exactness
  * assertion fails to compile when either side drifts, so a new server
  * field forces a decision — wire-visible or private here. */
-export type BotWirePrivateKeys = "resumeCursors" | "tasks" | "avatarUrl" | "approvalGrant" | "lastProfileRequestId" | "lastTighteningRequestId" | "lastTeamSetupReceipt" | "packageBase" | "ownerUserId";
+export type BotWirePrivateKeys = "resumeCursors" | "tasks" | "avatarUrl" | "approvalGrant" | "lastProfileRequestId" | "lastTighteningRequestId" | "lastTeamSetupReceipt" | "packageBase" | "ownerUserId" | "seededSkills";
 export type BotWireProjection = Pick<BotRecord, Exclude<keyof BotRecord, BotWirePrivateKeys>>;
 export type BotWireProjectionIsExact = AssertExact<Omit<WireBot, "avatarUrl" | "tasks">, BotWireProjection> & AssertSameKeys<Omit<WireBot, "avatarUrl" | "tasks">, BotWireProjection>;
 export const botWireProjectionIsExact: BotWireProjectionIsExact = true;
@@ -620,6 +624,12 @@ export function roomResponders<T extends { id: string; name: string; hidden?: bo
 interface ThreadState {
   messages: Message[];
   activeLeafId: string | null;
+}
+
+const STALE_RELAY_AGENT_SOUL_MARKERS = ["relay_git", "relay-git", "github_git_remote", "propose_publish"] as const;
+
+function hasStaleRelayAgentInstructions(soul: string | undefined): boolean {
+  return typeof soul === "string" && STALE_RELAY_AGENT_SOUL_MARKERS.some((marker) => soul.includes(marker));
 }
 
 export class Store {
@@ -2752,7 +2762,8 @@ export class Store {
       const next = seed.profile.soul;
       if (seed.previousSoul === undefined || next === undefined) continue;
       for (const bot of this.bots) {
-        if (bot.relayAgent !== seed.role || bot.soul !== seed.previousSoul || bot.soul === next) continue;
+        if (bot.relayAgent !== seed.role || bot.soul === next) continue;
+        if (bot.soul !== seed.previousSoul && !hasStaleRelayAgentInstructions(bot.soul)) continue;
         this.setSoul(bot.id, next);
       }
     }
@@ -2776,7 +2787,11 @@ export class Store {
         // A released default may be replaced only when the record still holds
         // exactly that default; any person edit is left untouched.
         const nextSoul = seed.profile.soul;
-        if (seed.previousSoul !== undefined && nextSoul !== undefined && existing.soul === seed.previousSoul && nextSoul !== existing.soul) {
+        if (
+          nextSoul !== undefined &&
+          nextSoul !== existing.soul &&
+          (existing.soul === seed.previousSoul || hasStaleRelayAgentInstructions(existing.soul))
+        ) {
           this.setSoul(existing.id, nextSoul);
         }
         // Server-owned default: a seeded agent runs at Auto so its sandboxed
@@ -2804,6 +2819,18 @@ export class Store {
       present.set(seed.role, bot);
     }
     return created;
+  }
+
+  /** Record a shipped skill seed after a successful install or a deliberate
+   * skip. The record lives with the bot so deleting the skill does not make it
+   * reappear. */
+  markSkillSeed(botId: string, seed: string): void {
+    const bot = this.bot(botId);
+    if (!bot) return;
+    const seeded = new Set(bot.seededSkills ?? []);
+    if (seeded.has(seed)) return;
+    seeded.add(seed);
+    this.patchBot(botId, { seededSkills: [...seeded] });
   }
 
   seedIfEmpty() {

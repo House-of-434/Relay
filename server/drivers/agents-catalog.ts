@@ -28,9 +28,9 @@ export interface CatalogProfile {
   sharedComputers: boolean;
   /** The server is a Cloud home (server/cloud-home.ts). */
   cloudHome: boolean;
-  /** Scout with an initialized workspace may run validated relay-git
-   * operations in this conversation's pinned working folder. */
-  relayGit: boolean;
+  /** Scout with an initialized workspace may clone repositories through the
+   * Relay Git broker and propose an approval-bound publish. */
+  githubGit: boolean;
   /** Written into start_thread's schema in a coordinating turn. */
   botId: string;
 }
@@ -46,7 +46,7 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     skillAuthoring: env.RELAY_SKILL_AUTHORING_ENABLED === "1",
     sharedComputers: env.RELAY_SHARED_COMPUTERS_ENABLED === "1",
     cloudHome: env.RELAY_CLOUD_HOME === "1",
-    relayGit: env.RELAY_RELAY_GIT === "1",
+    githubGit: env.RELAY_GITHUB_GIT === "1",
     botId: env.RELAY_BOT_ID ?? "",
   };
 }
@@ -363,16 +363,39 @@ const toolDefinitions = (externalRuntime: boolean) => [
     },
   },
   {
-    name: "relay_git",
+    name: "github_clone",
     description:
-      "Run one validated relay-git operation inside this conversation's working folder. Use it for the repository workflow in the repo-changes skill, never for arbitrary shell. Supported commands: auth-status; clone House-of-434/house-of-434-site; checkout relay/<branch>; commit \"<message>\"; push relay/<branch>; create-pr --branch relay/<branch> --title \"<title>\" --body \"<body>\". Repository operations are available only to Scout, are limited to the one authorized repository, and refuse main/master/production. The GitHub token stays on the Relay server and is never returned.",
+      "Open a read-only clone URL for one repository in this conversation. Returns the URL and the exact local path to clone into. The URL can fetch but cannot push. Use ordinary git in the conversation workspace; when the person asked for a pull request, publish the exact commit with github_open_pull_request.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        command: { type: "string", description: "One relay-git command, for example: relay-git checkout relay/events-poster" },
+        repo: { type: "string", description: "Repository as owner/name, for example House-of-434/house-of-434-site." },
       },
-      required: ["command"],
+      required: ["repo"],
+    },
+  },
+  {
+    name: "github_open_pull_request",
+    description:
+      "Open or update a pull request for the current local commit. Call only when the person asked for a repository change to be published as a PR, or explicitly approved publication. Relay pushes only this exact commit to a relay/ branch and never merges, force-pushes, or publishes to the default branch. Run checks first; for user-visible web changes, attach before/after screenshots with attach_file and pass their file ids. Never run git push yourself; it has no GitHub credential.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        repo: { type: "string", description: "Repository as owner/name from github_clone." },
+        branch: { type: "string", description: "Branch starting with relay/. Reuse the same branch for a follow-up on the same PR." },
+        title: { type: "string", description: "Pull request title." },
+        body: { type: "string", description: "Pull request body: what changed, checks, test status, and any check that could not run." },
+        path: { type: "string", description: "Local repository path returned by github_clone, relative to the working folder." },
+        attachments: {
+          type: "array",
+          maxItems: 12,
+          items: { type: "string", description: "A file id from attach_file, for example file_7f3k2m9q." },
+          description: "Optional before/after images or a short recording, already attached with attach_file.",
+        },
+      },
+      required: ["repo", "branch", "title", "body", "path"],
     },
   },
   {
@@ -729,7 +752,7 @@ const toolDefinitions = (externalRuntime: boolean) => [
   {
     name: "propose_calendar_invite",
     description:
-      "Ask the user to confirm creating an event with attendees on their primary calendar. Pass the complete event exactly as it should be created; the card shows the summary, time, and attendees. On confirmation the event is created and invitations are emailed together — there is no separate notify step." + PROPOSAL_OUTCOME,
+      "Ask the user to confirm creating an event with attendees on their primary calendar. Pass the complete event exactly as it should be created; the card shows the summary, time, and attendees. Set createMeet true only when the user explicitly asked for an interview, video call, or remote meeting, so Google adds a Meet link. On confirmation the event is created and invitations are emailed together — there is no separate notify step." + PROPOSAL_OUTCOME,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -758,6 +781,7 @@ const toolDefinitions = (externalRuntime: boolean) => [
         description: { type: "string", maxLength: 8000, description: "Event description." },
         location: { type: "string", maxLength: 500, description: "Event location." },
         timeZone: { type: "string", maxLength: 64, description: "IANA time zone for the event." },
+        createMeet: { type: "boolean", description: "Add a Google Meet link. Only when the user explicitly asked for an interview, video call, or remote meeting; never by default." },
         reason: { type: "string", minLength: 1, maxLength: 500, description: "One sentence the user will see explaining why." },
       },
       required: ["summary", "start", "end", "when", "attendees", "reason"],
@@ -852,14 +876,14 @@ const ROOM_REPLACED_TOOLS = new Set(["ask_bot", "delegate_bot", "check_delegatio
 const EXTERNAL_TOOL_NAMES = new Set(["list_bots", "ask_bot", "delegate_bot", "check_delegation", "wait_delegation"]);
 const WATCHER_TOOL_NAMES = new Set(["create_options_card"]);
 // Scout only, and only when this turn has an initialized workspace.
-const RELAY_GIT_TOOL_NAMES = new Set(["relay_git"]);
+const GITHUB_GIT_TOOL_NAMES = new Set(["github_clone", "github_open_pull_request"]);
 
 /** The tools one turn is shown, exactly as tools/list serializes them. */
 export function availableTools(profile: CatalogProfile) {
   const tools = catalogTools(profile);
-  return profile.relayGit
+  return profile.githubGit
     ? tools
-    : tools.filter((tool) => !RELAY_GIT_TOOL_NAMES.has(tool.name));
+    : tools.filter((tool) => !GITHUB_GIT_TOOL_NAMES.has(tool.name));
 }
 
 function catalogTools(profile: CatalogProfile) {
