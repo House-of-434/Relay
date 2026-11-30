@@ -1,3 +1,5 @@
+/** Slack renders mrkdwn, not CommonMark: *bold*, <url|label>, and escaped
+ * &/</>. Relay writes CommonMark, so this is the boundary conversion. */
 const LINK = /!?\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g;
 const CODE = /(```[\s\S]*?```|`[^`\n]+`)/g;
 

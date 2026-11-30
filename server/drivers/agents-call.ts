@@ -489,16 +489,14 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
   if (name === "attach_file") {
     const path = typeof args.path === "string" ? args.path.trim() : "";
     const fileId = typeof args.fileId === "string" ? args.fileId.trim() : "";
-    const url = typeof args.url === "string" ? args.url.trim() : "";
-    if ([path, fileId, url].filter(Boolean).length !== 1) {
-      return { text: "attach_file needs exactly one of path, fileId, or url.", isError: true };
+    if ([path, fileId].filter(Boolean).length !== 1) {
+      return { text: "attach_file needs exactly one of path or fileId.", isError: true };
     }
     const { ok, body } = await apiResponse("/api/internal/attach-file", {
       method: "POST",
       body: JSON.stringify({
         ...(path ? { path } : {}),
         ...(fileId ? { fileId } : {}),
-        ...(url ? { url } : {}),
         ...(typeof args.name === "string" ? { name: args.name } : {}),
       }),
     });

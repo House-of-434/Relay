@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 describe("Slack identity store", () => {
-  it("links a verified member and writes a private file", async () => {
+  it.skipIf(process.platform === "win32")("links a verified member and writes a private file", async () => {
     const { store } = makeStore();
     const identity = await store.link({
       teamId: "T1",
@@ -50,6 +50,12 @@ describe("Slack identity store", () => {
 
     const first = await store.authorize({ teamId: "T1", userId: "U1", email: "ada@example.test", lookup });
     expect(first.kind).toBe("member");
+    if (first.kind !== "member") throw new Error("expected a member");
+    expect(first.identity).toMatchObject({
+      userId: "U1",
+      relayUserId: "22222222-2222-4222-8222-222222222222",
+      source: "lookup",
+    });
     expect(lookups).toBe(1);
 
     const cached = await store.authorize({ teamId: "T1", userId: "U1", email: "ada@example.test", lookup });

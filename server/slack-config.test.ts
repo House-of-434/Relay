@@ -52,49 +52,6 @@ describe("Slack configuration", () => {
     expect(config.warnings.join("\n")).toContain("not a Slack team id");
   });
 
-  it("parses dev-only exact links when dev mode is on", () => {
-    const config = readSlackConfig(env({
-      RELAY_SLACK_DEV_MODE: "1",
-      RELAY_SLACK_DEV_LINKS: `U12345678=${OWNER},U23456789=33333333-3333-4333-8333-333333333333`,
-    }), TOKENS);
-    expect(config.devLinks.get("U12345678")).toBe(OWNER);
-    expect(config.devLinks.get("U23456789")).toBe("33333333-3333-4333-8333-333333333333");
-  });
-
-  it("ignores dev links unless dev mode is exactly 1", () => {
-    const config = readSlackConfig(env({
-      RELAY_SLACK_DEV_MODE: "true",
-      RELAY_SLACK_DEV_LINKS: `U12345678=${OWNER}`,
-    }), TOKENS);
-    expect(config.devLinks.size).toBe(0);
-    expect(config.warnings.join("\n")).toContain("ignored unless RELAY_SLACK_DEV_MODE=1");
-  });
-
-  it("fails startup on a malformed dev link instead of silently dropping it", () => {
-    const cases = [
-      "U12345678",
-      "not-a-user=" + OWNER,
-      "U12345678=not-a-uuid",
-      `U12345678=${OWNER}=extra`,
-      `U12345678=${OWNER},`,
-      `U12345678=${OWNER},U12345678=33333333-3333-4333-8333-333333333333`,
-    ];
-    for (const links of cases) {
-      expect(() => readSlackConfig(env({
-        RELAY_SLACK_DEV_MODE: "1",
-        RELAY_SLACK_DEV_LINKS: links,
-      }), TOKENS), links).toThrow(/RELAY_SLACK_DEV_LINKS/);
-    }
-  });
-
-  it("requires a workspace id before accepting dev links", () => {
-    expect(() => readSlackConfig(env({
-      RELAY_SLACK_TEAM_ID: "",
-      RELAY_SLACK_DEV_MODE: "1",
-      RELAY_SLACK_DEV_LINKS: `U12345678=${OWNER}`,
-    }), TOKENS)).toThrow(/RELAY_SLACK_TEAM_ID/);
-  });
-
   it("ignores the removed owner fallback and warns", () => {
     const config = readSlackConfig(env({
       RELAY_SLACK_SINGLE_USER_ID: "U12345678",
@@ -102,6 +59,7 @@ describe("Slack configuration", () => {
     }), TOKENS);
     expect("singleUser" in config).toBe(false);
     expect(config.warnings.join("\n")).toContain("RELAY_SLACK_SINGLE_USER_ID");
+    expect(config.warnings.join("\n")).toContain("verified Relay membership");
   });
 
   it("defaults and bounds the authorization cache TTL", () => {

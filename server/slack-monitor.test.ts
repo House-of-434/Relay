@@ -66,7 +66,6 @@ function config(overrides: Partial<SlackConfig> = {}): SlackConfig {
     enabled: true,
     teamId: "T1",
     channelIds: new Set(["C1"]),
-    devLinks: new Map(),
     identityCacheTtlMs: 300_000,
     warnings: [],
     ...overrides,
@@ -761,17 +760,18 @@ describe("Slack monitor", () => {
     expect(readSlackInbox("T1:D1:100.1")?.state).toBe("ignored");
   });
 
-  it("maps only the exact dev-linked Slack user without a membership lookup", async () => {
-    const { monitor, deliver } = makeMonitor({
-      config: config({ devLinks: new Map([["U1", OWNER]]) }),
-      lookupMember: async () => { throw new Error("lookup must not run"); },
-    });
+  it("deduplicates app_mention and message variants of one Slack message", async () => {
+    const { monitor, deliver } = makeMonitor();
     await started(monitor);
-    await monitor.handleEnvelope(envelope({}));
+    await monitor.handleEnvelope(envelope({}, "EvMention", "env-1"));
+    await monitor.handleEnvelope(envelope({ type: "message" }, "EvMessage", "env-2"));
     monitor.stop();
 
     await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
-    expect(deliver.mock.calls[0]?.[0].identity).toMatchObject({ relayUserId: OWNER, source: "dev-link" });
+    expect(readSlackInbox("T1:C1:100.1")).toMatchObject({
+      state: "completed",
+      eventIds: ["EvMention", "EvMessage"],
+    });
   });
 
   it("delivers one turn for a duplicate Slack event", async () => {

@@ -15,7 +15,7 @@ export interface SlackIdentity {
   email: string;
   verifiedAt: number;
   lastAuthorizedAt: number;
-  source: "lookup" | "dev-link";
+  source: "lookup";
 }
 
 export type SlackIdentityResolution =
@@ -176,7 +176,7 @@ export class SlackIdentityStore {
           typeof identity.email !== "string" ||
           typeof identity.verifiedAt !== "number" ||
           typeof identity.lastAuthorizedAt !== "number" ||
-          (identity.source !== "lookup" && identity.source !== "dev-link")
+          identity.source !== "lookup"
         ) continue;
         this.identities.set(identityKey(identity.teamId, identity.userId), identity);
       }

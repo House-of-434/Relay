@@ -2,14 +2,14 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename, resolve, sep } from "node:path";
 
-import { extensionForFileMime, extensionForMime } from "./attachments.ts";
 import {
-  MAX_MAIL_ATTACHMENTS,
-  MAX_MAIL_ATTACHMENT_BYTES,
-  MAX_MAIL_TOTAL_BYTES,
-} from "./mail-attachments.ts";
+  extensionForFileMime,
+  extensionForMime,
+  FILE_MAX_BYTES,
+  MAX_ATTACHMENT_FILES,
+} from "./attachments.ts";
+import { validateAttachmentContent } from "./attachment-content.ts";
 import { listCommandReceipts, mutateCommandReceipt, readCommandReceipt } from "./message-db.ts";
-import { validateSlackAttachmentContent } from "./slack-attachments.ts";
 import type { SlackApi } from "./slack-client.ts";
 
 export const SLACK_OUTBOX_KIND = "slack.outbox";
@@ -181,7 +181,7 @@ export function settleSlackOutboundAttachments(
       const fallback = "attachment";
       const name = displayName(candidate.name, basename(candidate.path) || fallback);
       const source = candidate.source;
-      if (attachments.length >= MAX_MAIL_ATTACHMENTS) {
+      if (attachments.length >= MAX_ATTACHMENT_FILES) {
         omitted.push(name);
         continue;
       }
@@ -197,7 +197,7 @@ export function settleSlackOutboundAttachments(
       let size: number;
       try {
         const stat = statSync(path);
-        if (!stat.isFile() || stat.size === 0 || stat.size > MAX_MAIL_ATTACHMENT_BYTES) {
+        if (!stat.isFile() || stat.size === 0 || stat.size > FILE_MAX_BYTES) {
           omitted.push(name);
           continue;
         }
@@ -206,7 +206,7 @@ export function settleSlackOutboundAttachments(
         omitted.push(name);
         continue;
       }
-      if (total + size > MAX_MAIL_TOTAL_BYTES) {
+      if (total + size > FILE_MAX_BYTES) {
         omitted.push(name);
         continue;
       }
@@ -217,7 +217,7 @@ export function settleSlackOutboundAttachments(
       }
       const bytes = readFileSync(path);
       try {
-        validateSlackAttachmentContent({ name, mime, bytes });
+        validateAttachmentContent({ mime, bytes });
       } catch {
         omitted.push(name);
         continue;
@@ -431,7 +431,7 @@ export async function drainSlackOutbox(deps: {
         markFailed(row, "attachment bytes changed after the reply was recorded", true, now);
         return;
       }
-      validateSlackAttachmentContent({ name: attachment.name, mime: attachment.mime, bytes });
+      validateAttachmentContent({ mime: attachment.mime, bytes });
       if (row.attempts > 1) {
         const reconciled = await reconcileUpload(row, deps.api);
         if (reconciled) {

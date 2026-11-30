@@ -60,6 +60,7 @@ import {
   extensionForMime,
   FILE_MAX_BYTES,
   IMAGE_MAX_BYTES,
+  MAX_ATTACHMENT_FILES,
   parseAudioRange,
   readAttachment,
   saveFile,
@@ -68,6 +69,7 @@ import {
   type SavedAttachment,
   validateAttachmentUploadId,
 } from "./attachments.ts";
+import { validateAttachmentContent, validateAttachmentStream } from "./attachment-content.ts";
 import {
   messageFileDisposition,
   messageFileDownloadName,
@@ -97,7 +99,6 @@ import { appendAboutMe, commitLearned, planLearned } from "./profile-learned.ts"
 import { canAccessTeam, canReachPeer, coordinatorSupervises, livePeerRoster, livePeerRosterBlock, peerAllowed, peerName, peerRosterSystemPrompt, peerStatus, peerStatusWords, reachablePeers, resolveTeammate, roomPeerRosterSystemPrompt, roomRosterLine, PEER_ACCESS_HELP } from "./peer-roster.ts";
 import { relayStatusSystemPrompt } from "./relay-status-capsule.ts";
 import { attachForTurn, saveBotAttachment, type SavedBotAttachment } from "./bot-attachment.ts";
-import { saveRemoteAttachment, type SavedRemoteAttachment } from "./remote-attachment.ts";
 import {
   ensureDirs,
   instanceConfigs,
@@ -1853,7 +1854,7 @@ type InternalCapability = {
   mailRouted?: boolean;
   externalRuntime?: ExternalRuntimeGrant;
 };
-const MAX_ATTACHED_FILES_PER_TURN = 10;
+const MAX_ATTACHED_FILES_PER_TURN = MAX_ATTACHMENT_FILES;
 // A capability lives for the exact provider-turn generation, including while
 // that turn is parked on a human approval. The long ceiling is only an orphan
 // backstop for an impossible-to-settle adapter; normal terminal paths revoke
@@ -14101,10 +14102,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const body = await readInternalBody();
         const requestedPathValue = typeof body.path === "string" ? body.path : "";
         const requestedFileId = typeof body.fileId === "string" ? body.fileId.trim() : "";
-        const requestedUrl = typeof body.url === "string" ? body.url.trim() : "";
         const requestedName = typeof body.name === "string" ? body.name : undefined;
-        if ([requestedPathValue, requestedFileId, requestedUrl].filter(Boolean).length !== 1) {
-          return json(res, 400, { error: "pass exactly one of path, fileId, or url" });
+        if ([requestedPathValue, requestedFileId].filter(Boolean).length !== 1) {
+          return json(res, 400, { error: "pass exactly one of path or fileId" });
         }
         if (requestedFileId && !FILE_ID_PATTERN.test(requestedFileId)) {
           return json(res, 400, { error: "fileId is invalid" });
@@ -14112,9 +14112,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const owner = from.ownerUserId?.toLowerCase();
         let requestedPath = requestedPathValue;
         let roots: string[];
-        if (requestedUrl) {
-          roots = [];
-        } else if (requestedFileId) {
+        if (requestedFileId) {
           if (!owner) return json(res, 400, { error: "this conversation has no owner, so file ids are unavailable" });
           const resolved = resolveFile(owner, requestedFileId);
           if (!resolved) return json(res, 404, { error: "no such file" });
@@ -14137,21 +14135,16 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           roots = messageFileRootsForThread(from.id, threadId).filter((root) => root !== ATTACHMENTS_DIR);
         }
         try {
-          const outcome = await attachForTurn<SavedBotAttachment | SavedRemoteAttachment>(
+          const outcome = await attachForTurn<SavedBotAttachment>(
             internalCapability,
             MAX_ATTACHED_FILES_PER_TURN,
             {
-            save: () => {
-              if (requestedUrl) {
-                return saveRemoteAttachment({ url: requestedUrl, name: requestedName });
-              }
-              return saveBotAttachment({
-                path: requestedPath,
-                name: requestedName,
-                // The attachment store is not a source: only the bot's own files are.
-                roots,
-              });
-            },
+            save: () => saveBotAttachment({
+              path: requestedPath,
+              name: requestedName,
+              // The attachment store is not a source: only the bot's own files are.
+              roots,
+            }),
             // The copy is awaited: the turn may have been stopped, replaced or
             // deleted, or the bot removed from the room, before it finished.
             stillLive: () => internalCapabilityIsActive(internalCapability) &&
@@ -14182,7 +14175,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               || ("name" in saved ? saved.name : undefined)
               || requestedPath.split(/[\\/]/).at(-1)
               || "image");
-          const fileId = requestedFileId || (!requestedUrl && owner && "sourcePath" in saved
+          const fileId = requestedFileId || (owner && saved.sourcePath
             ? mintFileId(owner, saved.sourcePath)?.id
             : undefined);
           // The store name is opaque and path-free: the model can hand it back
@@ -16786,7 +16779,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           if (settled) return;
           settled = true;
           try {
-            resolve(await saveImageUpload(Buffer.concat(chunks), mime, uploadId));
+            const bytes = Buffer.concat(chunks);
+            validateAttachmentContent({ mime, bytes });
+            resolve(await saveImageUpload(bytes, mime, uploadId));
           } catch (e) {
             reject(e instanceof Error ? e : new Error(String(e)));
           }
@@ -16836,7 +16831,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         // the caller still needs to receive the useful 4xx response when the
         // streamed byte count crosses the limit.
         const chunks = req.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>;
-        const saved = await saveFile(chunks, name, rawType ?? "", { uploadId, expectedBytes: declaredLength });
+        const saved = await saveFile(
+          validateAttachmentStream(chunks, rawType ?? ""),
+          name,
+          rawType ?? "",
+          { uploadId, expectedBytes: declaredLength },
+        );
         return json(res, 201, saved);
       } catch (error) {
         req.resume();

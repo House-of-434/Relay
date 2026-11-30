@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { parseSkillMd } from "../shared/skill-md.ts";
 import { deleteUserSkill, loadBundledSkills, loadUserSkills, mergeSkills, parseSkillManifest, selectBundledSkills, skillInstructionsFor, writeUserSkill, type BundledSkill } from "./skill-library.ts";
 
 const phone: BundledSkill = {
@@ -160,7 +161,9 @@ describe("repo changes seed", () => {
   });
 
   it("describes the native Git and direct PR publish workflow", () => {
-    expect(markdown).toMatch(/^---\nname: repo-changes\n/);
+    const parsed = parseSkillMd(markdown.replace(/\r?\n/g, "\r\n"));
+    if ("error" in parsed) throw new Error(parsed.error);
+    expect(parsed.name).toBe("repo-changes");
     expect(markdown).toContain("github_clone");
     expect(markdown).toContain("github_open_pull_request");
     expect(markdown).not.toContain("relay_git");

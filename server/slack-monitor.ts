@@ -770,26 +770,6 @@ export class SlackMonitor {
   }
 
   private async resolveIdentity(event: SlackInboundEvent): Promise<SlackIdentityResolution> {
-    const devRelayUserId = this.deps.config.devLinks.get(event.userId);
-    if (devRelayUserId) {
-      if (this.deps.config.teamId !== event.teamId) {
-        return { kind: "not_member", reason: "dev link does not match this workspace" };
-      }
-      const now = this.now();
-      return {
-        kind: "member",
-        identity: {
-          teamId: event.teamId,
-          userId: event.userId,
-          relayUserId: devRelayUserId,
-          email: `slack-${event.userId}@slack.invalid`,
-          verifiedAt: now,
-          lastAuthorizedAt: now,
-          source: "dev-link",
-        },
-      };
-    }
-
     const mapped = this.deps.identities.get(event.teamId, event.userId);
     if (mapped) {
       return this.deps.identities.authorize({

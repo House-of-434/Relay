@@ -3,6 +3,10 @@ import { randomUUID } from "node:crypto";
 import { listCommandReceipts, mutateCommandReceipt, readCommandReceipt } from "./message-db.ts";
 import type { SlackInboundEvent } from "./slack-events.ts";
 
+/** Durable inbound queue for Socket Mode. Slack needs a fast ack and retries
+ * unacknowledged envelopes; one message can arrive as both app_mention and
+ * message.*; and processing may outlive a restart. This row is the dedupe,
+ * lease, retry, and per-thread ordering record — not a second transcript. */
 export const SLACK_INBOX_KIND = "slack.inbox";
 export const SLACK_INBOX_LEASE_MS = 2 * 60_000;
 export const SLACK_INBOX_MAX_ATTEMPTS = 5;
