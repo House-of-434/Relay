@@ -1,0 +1,699 @@
+import { ATTACHMENTS_DIR } from "./attachments.ts";
+import type { SlackConfig } from "./slack-config.ts";
+import { createSlackApi, SlackSocketMode, type SlackApi, type SlackSocketEnvelope } from "./slack-client.ts";
+import { parseSlackEnvelope, stripSlackMention, type SlackInboundEvent } from "./slack-events.ts";
+import {
+  claimSlackInbox,
+  completeSlackInbox,
+  failSlackInbox,
+  persistSlackEvent,
+  type SlackInboxRow,
+} from "./slack-inbox.ts";
+import {
+  SlackIdentityStore,
+  type SlackIdentity,
+  type SlackIdentityResolution,
+  type SlackMemberLookup,
+} from "./slack-identities.ts";
+import { chunkSlackText, toSlackMarkdown } from "./slack-markdown.ts";
+import {
+  drainSlackOutbox,
+  enqueueSlackOutbox,
+  settleSlackOutboundAttachments,
+  type SlackDeliverableMessage,
+} from "./slack-outbox.ts";
+import {
+  consumeSlackPendingQuestion,
+  slackPendingForConversation,
+  type SlackPendingQuestion,
+} from "./slack-pending.ts";
+import { downloadSlackAttachments, type SlackInputAttachment } from "./slack-attachments.ts";
+import { readSlackThreadOwner, type SlackOrigin } from "./slack-routed.ts";
+
+export interface SlackThreadContextMessage {
+  userId: string;
+  text: string;
+  ts: string;
+  files?: string[];
+}
+
+export interface SlackMonitorDeps {
+  config: SlackConfig;
+  appToken: string;
+  api: SlackApi;
+  identities: SlackIdentityStore;
+  lookupMember: (email: string) => Promise<SlackMemberLookup>;
+  deliver: (input: {
+    event: SlackInboundEvent;
+    identity: SlackIdentity;
+    text: string;
+    attachments: SlackInputAttachment[];
+    context: SlackThreadContextMessage[];
+  }) => Promise<boolean>;
+  answerQuestion?: (input: {
+    pending: SlackPendingQuestion;
+    identity: SlackIdentity;
+    text: string;
+  }) => Promise<"answered" | "unavailable">;
+  relayUrl?: string;
+  attachmentsDir?: string;
+  now?: () => number;
+  log?: (event: Record<string, unknown>) => void;
+  socket?: SlackSocketMode;
+}
+
+const AUTH_NOTICE_FALLBACK = "This Slack account isn’t linked to a Relay account. Ask a Relay admin to link it.";
+const ATTACHMENT_FAILURE_NOTICE = "Relay couldn’t use one or more attachments, so it didn’t send this message. Try again with a supported file under 25 MB.";
+const STALE_QUESTION_NOTICE = "That question is no longer open. Reply in Relay if you still need help.";
+const STALE_REPLY_GRACE_MS = 30_000;
+const SLACK_CONTEXT_LIMIT = 3;
+
+function errorText(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).slice(0, 200);
+}
+
+export class SlackMonitor {
+  private readonly deps: SlackMonitorDeps;
+  private readonly socket: SlackSocketMode;
+  private readonly log: (event: Record<string, unknown>) => void;
+  private readonly now: () => number;
+  private readonly attachmentsDir: string;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private botUserId: string | undefined;
+  private workspaceTeamId: string | undefined;
+  private started = false;
+  private stopping = false;
+  private ready = false;
+  private draining = false;
+
+  constructor(deps: SlackMonitorDeps) {
+    this.deps = deps;
+    this.log = deps.log ?? (() => {});
+    this.now = deps.now ?? Date.now;
+    this.attachmentsDir = deps.attachmentsDir ?? ATTACHMENTS_DIR;
+    this.workspaceTeamId = deps.config.teamId;
+    this.socket = deps.socket ?? new SlackSocketMode({
+      appToken: deps.appToken,
+      onEnvelope: (envelope) => {
+        void this.handleEnvelope(envelope).catch((error) => {
+          this.log({ event: "slack.envelope-failed", error: errorText(error) });
+        });
+      },
+      onState: (state) => this.log({ event: "slack.socket.state", state }),
+      log: this.log,
+    });
+  }
+
+  start(): void {
+    if (this.started) return;
+    this.started = true;
+    this.stopping = false;
+    this.ready = false;
+    this.timer = setInterval(() => {
+      void this.drain();
+      void this.drainOutbox();
+    }, 1_000);
+    this.timer.unref?.();
+    void this.startConnection();
+  }
+
+  stop(): void {
+    this.started = false;
+    this.stopping = true;
+    this.ready = false;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    this.socket.stop();
+  }
+
+  async enqueueReply(input: {
+    turnId: string;
+    origin: SlackOrigin;
+    text: string;
+    attachments?: SlackDeliverableMessage["attachments"];
+  }): Promise<void> {
+    if (!this.conversationAllowed(input.origin.teamId, input.origin.channelId)) return;
+    const markdown = toSlackMarkdown(input.text).trim();
+    const chunks = markdown ? chunkSlackText(markdown) : [];
+    for (let index = 0; index < chunks.length; index += 1) {
+      enqueueSlackOutbox({
+        kind: "reply",
+        dedupeKey: `${input.turnId}:${String(index).padStart(4, "0")}`,
+        teamId: input.origin.teamId,
+        channelId: input.origin.channelId,
+        rootTs: input.origin.rootTs,
+        text: chunks[index]!,
+        metadata: { event_type: "relay", event_payload: { turnId: input.turnId, chunk: index } },
+      });
+    }
+
+    if (input.attachments?.length) {
+      const settled = settleSlackOutboundAttachments(
+        [{ turnId: input.turnId, attachments: input.attachments }],
+        input.turnId,
+        this.attachmentsDir,
+      );
+      settled.attachments.forEach((attachment, index) => {
+        enqueueSlackOutbox({
+          kind: "attachment",
+          dedupeKey: `${input.turnId}:a${String(index).padStart(4, "0")}:${attachment.hash.slice(0, 12)}`,
+          teamId: input.origin.teamId,
+          channelId: input.origin.channelId,
+          rootTs: input.origin.rootTs,
+          text: "",
+          attachment,
+          metadata: { event_type: "relay", event_payload: { turnId: input.turnId, kind: "attachment", index } },
+        });
+      });
+      if (settled.omitted.length > 0) {
+        this.log({
+          event: "slack.attachments.omitted",
+          turnId: input.turnId,
+          names: settled.omitted,
+        });
+        await this.enqueueNotice({
+          dedupeKey: `attachment-omitted:${input.turnId}`,
+          origin: input.origin,
+          text: `Relay couldn’t attach ${settled.omitted.join(", ")}. The rest of the reply is above.`,
+        });
+      }
+      if (settled.duplicates.length > 0) {
+        this.log({
+          event: "slack.attachments.duplicates",
+          turnId: input.turnId,
+          duplicates: settled.duplicates,
+        });
+      }
+    }
+    await this.drainOutbox();
+  }
+
+  async notifyApproval(input: {
+    requestId: string;
+    origin: SlackOrigin;
+    relayUrl: string | undefined;
+  }): Promise<void> {
+    const link = input.relayUrl ? ` Open Relay to decide: ${input.relayUrl}` : " Open Relay to decide.";
+    await this.enqueueNotice({
+      dedupeKey: `approval:${input.requestId}`,
+      origin: input.origin,
+      text: `Relay needs your approval before it can continue.${link}`,
+      metadata: { event_type: "relay", event_payload: { requestId: input.requestId, kind: "approval" } },
+    });
+  }
+
+  async notifyQuestion(input: {
+    requestId: string;
+    origin: SlackOrigin;
+    question: string;
+    choices?: string[];
+  }): Promise<void> {
+    const choices = input.choices?.length
+      ? `\n${input.choices.map((choice) => `- ${choice}`).join("\n")}`
+      : "";
+    await this.enqueueNotice({
+      dedupeKey: `question:${input.requestId}`,
+      origin: input.origin,
+      text: `Relay has a question for you:\n${input.question}${choices}\n\nReply in this thread to answer.`,
+      metadata: { event_type: "relay", event_payload: { requestId: input.requestId, kind: "question" } },
+    });
+  }
+
+  async notifyFailure(input: { turnId: string; origin: SlackOrigin }): Promise<void> {
+    await this.enqueueNotice({
+      dedupeKey: `failure:${input.turnId}`,
+      origin: input.origin,
+      text: "Relay could not finish this request. Open Relay for the full conversation.",
+      metadata: { event_type: "relay", event_payload: { turnId: input.turnId, kind: "failure" } },
+    });
+  }
+
+  private async enqueueNotice(input: {
+    dedupeKey: string;
+    origin: SlackOrigin;
+    text: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<void> {
+    if (!this.conversationAllowed(input.origin.teamId, input.origin.channelId)) return;
+    enqueueSlackOutbox({
+      kind: "notice",
+      dedupeKey: input.dedupeKey,
+      teamId: input.origin.teamId,
+      channelId: input.origin.channelId,
+      rootTs: input.origin.rootTs,
+      text: input.text,
+      ...(input.metadata ? { metadata: input.metadata } : {}),
+    });
+    await this.drainOutbox();
+  }
+
+  private async startConnection(): Promise<void> {
+    try {
+      const auth = await this.deps.api.authTest();
+      this.botUserId = auth.user_id;
+      if (this.deps.config.teamId && auth.team_id && auth.team_id !== this.deps.config.teamId) {
+        this.log({
+          event: "slack.disabled.team-mismatch",
+          expected: this.deps.config.teamId,
+          actual: auth.team_id,
+        });
+        this.ready = false;
+        return;
+      }
+      this.workspaceTeamId = this.deps.config.teamId ?? auth.team_id;
+      if (!this.workspaceTeamId) {
+        this.log({ event: "slack.disabled.no-team" });
+        this.ready = false;
+        return;
+      }
+      if (!this.stopping) {
+        this.ready = true;
+        this.socket.start();
+        void this.drain();
+      }
+    } catch (error) {
+      this.log({ event: "slack.auth-failed", error: errorText(error) });
+    }
+  }
+
+  async handleEnvelope(envelope: SlackSocketEnvelope): Promise<void> {
+    return this.receive(envelope);
+  }
+
+  private async receive(envelope: SlackSocketEnvelope): Promise<void> {
+    if (this.stopping) return;
+    const parsed = parseSlackEnvelope(envelope, { botUserId: this.botUserId });
+
+    if (parsed.kind === "event") {
+      if (!this.workspaceAllowed(parsed.event.teamId)) {
+        this.ack(envelope.envelope_id);
+        return;
+      }
+      if (!this.conversationAllowed(parsed.event.teamId, parsed.event.channelId)) {
+        this.persistIgnored(parsed.event, envelope.envelope_id, "channel_not_allowed");
+        return;
+      }
+      try {
+        persistSlackEvent({
+          messageKey: `${parsed.event.teamId}:${parsed.event.channelId}:${parsed.event.ts}`,
+          eventId: parsed.event.eventId,
+          envelopeId: envelope.envelope_id,
+          event: parsed.event,
+        });
+        this.ack(envelope.envelope_id);
+        void this.drain();
+      } catch (error) {
+        this.log({ event: "slack.inbox.persist-failed", error: errorText(error) });
+      }
+      return;
+    }
+
+    if (parsed.messageKey) {
+      if (parsed.teamId && !this.workspaceAllowed(parsed.teamId)) {
+        this.ack(envelope.envelope_id);
+        return;
+      }
+      try {
+        persistSlackEvent({
+          messageKey: parsed.messageKey,
+          eventId: parsed.eventId ?? envelope.envelope_id,
+          envelopeId: envelope.envelope_id,
+          reason: parsed.reason,
+        });
+        this.ack(envelope.envelope_id);
+      } catch (error) {
+        this.log({ event: "slack.inbox.persist-failed", error: errorText(error) });
+      }
+      return;
+    }
+
+    this.ack(envelope.envelope_id);
+  }
+
+  private workspaceAllowed(teamId: string): boolean {
+    return Boolean(this.deps.config.enabled && this.workspaceTeamId && this.workspaceTeamId === teamId);
+  }
+
+  private conversationAllowed(teamId: string, channelId: string): boolean {
+    if (!this.workspaceAllowed(teamId)) return false;
+    if (/^D[A-Z0-9]+$/.test(channelId)) return true;
+    return this.deps.config.channelIds.has(channelId);
+  }
+
+  private persistIgnored(event: SlackInboundEvent, envelopeId: string, reason: string): void {
+    try {
+      persistSlackEvent({
+        messageKey: `${event.teamId}:${event.channelId}:${event.ts}`,
+        eventId: event.eventId,
+        envelopeId,
+        reason,
+      });
+      this.ack(envelopeId);
+    } catch (error) {
+      this.log({ event: "slack.inbox.persist-failed", error: errorText(error) });
+    }
+  }
+
+  private ack(envelopeId: string): void {
+    try {
+      this.socket.ack(envelopeId);
+    } catch (error) {
+      this.log({ event: "slack.socket.ack-failed", error: errorText(error) });
+    }
+  }
+
+  private async drain(): Promise<void> {
+    if (this.draining || this.stopping || !this.ready) return;
+    this.draining = true;
+    try {
+      for (;;) {
+        const row = claimSlackInbox();
+        if (!row) return;
+        await this.process(row);
+      }
+    } finally {
+      this.draining = false;
+    }
+  }
+
+  private async process(row: SlackInboxRow): Promise<void> {
+    const event = row.event;
+    if (!event) {
+      completeSlackInbox(row, "ignored", row.reason ?? "no event");
+      return;
+    }
+    if (!this.conversationAllowed(event.teamId, event.channelId)) {
+      completeSlackInbox(row, "ignored", "channel_not_allowed");
+      return;
+    }
+
+    if (!event.direct) {
+      const owner = readSlackThreadOwner(event.teamId, event.channelId, event.rootTs);
+      if (!owner) {
+        // No Relay conversation owns this thread. Only an explicit mention can
+        // start one; untagged channel chatter is human-to-human.
+        if (!event.mentionsBot) {
+          completeSlackInbox(row, "ignored", "no_relay_conversation");
+          return;
+        }
+      } else {
+        // A non-owner can only enter Relay by explicitly mentioning it; that
+        // starts a separate conversation. Untagged chat stays human-to-human.
+        if (owner.slackUserId !== event.userId && !event.mentionsBot) {
+          completeSlackInbox(row, "ignored", "not_thread_owner");
+          return;
+        }
+        // The owner talking to another human is not a Relay request unless the
+        // owner also mentions Relay.
+        if (owner.slackUserId === event.userId && event.mentionsOtherUser && !event.mentionsBot) {
+          completeSlackInbox(row, "ignored", "human_conversation");
+          return;
+        }
+      }
+    }
+
+    let resolution: SlackIdentityResolution;
+    try {
+      resolution = await this.resolveIdentity(event);
+    } catch (error) {
+      failSlackInbox(row, errorText(error));
+      return;
+    }
+
+    if (resolution.kind === "unavailable") {
+      failSlackInbox(row, resolution.reason);
+      return;
+    }
+    if (resolution.kind === "not_member") {
+      await this.notifyAuth(event, row.messageKey);
+      completeSlackInbox(row, "ignored", "not_linked");
+      return;
+    }
+    const identity = resolution.identity;
+
+    const text = stripSlackMention(event.text, this.botUserId ?? "").trim();
+    const pending = await this.handlePendingQuestion({ event, identity, text, row });
+    if (pending) return;
+
+    let attachments: SlackInputAttachment[] = [];
+    if (event.files.length > 0) {
+      try {
+        attachments = await downloadSlackAttachments({ api: this.deps.api, files: event.files });
+      } catch (error) {
+        this.log({ event: "slack.attachment-rejected", error: errorText(error) });
+        await this.enqueueNotice({
+          dedupeKey: `attachment-failed:${row.messageKey}`,
+          origin: this.originFor(event),
+          text: ATTACHMENT_FAILURE_NOTICE,
+        });
+        completeSlackInbox(row, "ignored", "attachment_rejected");
+        return;
+      }
+    }
+
+    if (!text && attachments.length === 0) {
+      completeSlackInbox(row, "ignored", "empty_after_mention");
+      return;
+    }
+
+    try {
+      const context = await this.threadContext(event);
+      const delivered = await this.deps.deliver({ event, identity, text, attachments, context });
+      completeSlackInbox(row, delivered ? "completed" : "ignored", delivered ? undefined : "not_a_known_follow_up");
+    } catch (error) {
+      failSlackInbox(row, errorText(error));
+      this.log({ event: "slack.deliver-failed", error: errorText(error) });
+    }
+  }
+
+  /** Top-level Relay mentions need the three channel messages above the
+   * request. Thread replies already continue the Relay session, so their Slack
+   * history is not repeated. Top-level context keeps every author and files. */
+  private async threadContext(event: SlackInboundEvent): Promise<SlackThreadContextMessage[]> {
+    if (event.direct || event.rootTs !== event.ts) return [];
+    try {
+      const result = await this.deps.api.history({
+        channel: event.channelId,
+        latest: event.ts,
+        limit: 100,
+      });
+      const current = Number(event.ts);
+      return (result.messages ?? []).flatMap((message) => {
+        if (typeof message.ts !== "string") return [];
+        if (typeof message.subtype === "string" && message.subtype !== "file_share") return [];
+        const ts = Number(message.ts);
+        if (!Number.isFinite(ts) || ts >= current) return [];
+        const text = typeof message.text === "string" ? message.text : "";
+        const files = Array.isArray(message.files)
+          ? message.files.flatMap((entry) => {
+            if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
+            const file = entry as Record<string, unknown>;
+            const name = typeof file.name === "string" ? file.name : typeof file.title === "string" ? file.title : "";
+            return name ? [name] : [];
+          })
+          : [];
+        if (!text.trim() && files.length === 0) return [];
+        const userId = typeof message.user === "string"
+          ? message.user
+          : typeof message.bot_id === "string"
+            ? message.bot_id
+            : "unknown";
+        return [{ userId, text, ts: message.ts, ...(files.length ? { files } : {}) }];
+      }).sort((a, b) => Number(a.ts) - Number(b.ts)).slice(-SLACK_CONTEXT_LIMIT);
+    } catch (error) {
+      this.log({ event: "slack.thread-context-failed", error: errorText(error) });
+      return [];
+    }
+  }
+
+  /** Returns true when this message belonged to the question lifecycle and the
+   * inbox row was settled here. Only an active receipt for this exact
+   * conversation intercepts; a permission card has no receipt, so its reply is
+   * an ordinary follow-up and never approves anything. */
+  private async handlePendingQuestion(input: {
+    event: SlackInboundEvent;
+    identity: SlackIdentity;
+    text: string;
+    row: SlackInboxRow;
+  }): Promise<boolean> {
+    const { event, identity, text, row } = input;
+    const messageKey = row.messageKey;
+    const rows = slackPendingForConversation(event.teamId, event.channelId, event.rootTs);
+    if (rows.length === 0) return false;
+    const now = this.now();
+    const oldest = rows.find((row) => row.state === "pending" && row.expiresAt > now);
+
+    if (!oldest) {
+      const expiredPending = rows.findLast((row) => row.state === "pending" && row.expiresAt <= now);
+      if (expiredPending && expiredPending.slackUserId === event.userId && expiredPending.relayUserId === identity.relayUserId) {
+        consumeSlackPendingQuestion({
+          teamId: event.teamId,
+          channelId: event.channelId,
+          rootTs: event.rootTs,
+          slackUserId: event.userId,
+          relayUserId: identity.relayUserId,
+          now,
+        });
+        await this.notifyStaleQuestion(event, messageKey);
+        completeSlackInbox(row, "ignored", "question_expired");
+        return true;
+      }
+      const consumed = rows.findLast((row) => row.state === "consumed");
+      const expired = rows.findLast((row) => row.state === "expired");
+      const closedAt = Math.max(consumed?.consumedAt ?? 0, expired?.expiredAt ?? 0);
+      if (closedAt > 0 && now - closedAt <= STALE_REPLY_GRACE_MS) {
+        await this.notifyStaleQuestion(event, messageKey);
+        completeSlackInbox(row, "ignored", "question_closed");
+        return true;
+      }
+      return false;
+    }
+
+    if (oldest.slackUserId !== event.userId || oldest.relayUserId !== identity.relayUserId) return false;
+    if (!text) return false;
+
+    const outcome = consumeSlackPendingQuestion({
+      teamId: event.teamId,
+      channelId: event.channelId,
+      rootTs: event.rootTs,
+      slackUserId: event.userId,
+      relayUserId: identity.relayUserId,
+      now,
+    });
+
+    if (outcome.kind !== "consumed") {
+      await this.notifyStaleQuestion(event, messageKey);
+      completeSlackInbox(row, "ignored", outcome.kind === "expired" ? "question_expired" : "question_closed");
+      return true;
+    }
+    if (!this.deps.answerQuestion) {
+      this.log({ event: "slack.question.unrouted", requestId: outcome.pending.requestId });
+      await this.enqueueNotice({
+        dedupeKey: `question-unrouted:${messageKey}`,
+        origin: this.originFor(event),
+        text: STALE_QUESTION_NOTICE,
+      });
+      completeSlackInbox(row, "ignored", "question_unrouted");
+      return true;
+    }
+
+    try {
+      const answered = await this.deps.answerQuestion({ pending: outcome.pending, identity, text });
+      if (answered === "answered") {
+        completeSlackInbox(row, "completed");
+        return true;
+      }
+    } catch (error) {
+      this.log({ event: "slack.question.answer-failed", error: errorText(error) });
+    }
+    await this.notifyStaleQuestion(event, messageKey);
+    completeSlackInbox(row, "ignored", "question_unavailable");
+    return true;
+  }
+
+  private async notifyAuth(event: SlackInboundEvent, messageKey: string): Promise<void> {
+    if (event.eventType !== "app_mention" && !event.direct) return;
+    await this.enqueueNotice({
+      dedupeKey: `auth:${messageKey}`,
+      origin: this.originFor(event),
+      text: this.deps.relayUrl
+        ? `This Slack account isn’t linked to a Relay account. Sign in or create an account at ${this.deps.relayUrl}.`
+        : AUTH_NOTICE_FALLBACK,
+    });
+  }
+
+  private async notifyStaleQuestion(event: SlackInboundEvent, messageKey: string): Promise<void> {
+    await this.enqueueNotice({
+      dedupeKey: `question-closed:${messageKey}`,
+      origin: this.originFor(event),
+      text: STALE_QUESTION_NOTICE,
+    });
+  }
+
+  private originFor(event: SlackInboundEvent): SlackOrigin {
+    return {
+      teamId: event.teamId,
+      channelId: event.channelId,
+      rootTs: event.rootTs,
+      requestTs: event.ts,
+      userId: "",
+      email: "",
+      slackUserId: event.userId,
+    };
+  }
+
+  private async resolveIdentity(event: SlackInboundEvent): Promise<SlackIdentityResolution> {
+    const devRelayUserId = this.deps.config.devLinks.get(event.userId);
+    if (devRelayUserId) {
+      if (this.deps.config.teamId !== event.teamId) {
+        return { kind: "not_member", reason: "dev link does not match this workspace" };
+      }
+      const now = this.now();
+      return {
+        kind: "member",
+        identity: {
+          teamId: event.teamId,
+          userId: event.userId,
+          relayUserId: devRelayUserId,
+          email: `slack-${event.userId}@slack.invalid`,
+          verifiedAt: now,
+          lastAuthorizedAt: now,
+          source: "dev-link",
+        },
+      };
+    }
+
+    const mapped = this.deps.identities.get(event.teamId, event.userId);
+    if (mapped) {
+      return this.deps.identities.authorize({
+        teamId: event.teamId,
+        userId: event.userId,
+        email: undefined,
+        lookup: this.deps.lookupMember,
+      });
+    }
+
+    let email: string | undefined;
+    let profileFailure: string | undefined;
+    try {
+      email = await this.profileEmail(event.userId);
+    } catch (error) {
+      profileFailure = errorText(error);
+    }
+    if (profileFailure) return { kind: "unavailable", reason: profileFailure };
+    if (!email) return { kind: "not_member", reason: "Slack user has no verified email" };
+
+    return this.deps.identities.authorize({
+      teamId: event.teamId,
+      userId: event.userId,
+      email,
+      lookup: this.deps.lookupMember,
+    });
+  }
+
+  private async profileEmail(userId: string): Promise<string | undefined> {
+    const info = await this.deps.api.usersInfo(userId);
+    if (info.user.deleted || info.user.is_bot) return undefined;
+    const email = info.user.profile?.email?.trim().toLowerCase();
+    return email || undefined;
+  }
+
+  private async drainOutbox(): Promise<void> {
+    if (this.stopping) return;
+    try {
+      await drainSlackOutbox({ api: this.deps.api, log: this.log, now: this.now });
+    } catch (error) {
+      this.log({ event: "slack.outbox.drain-failed", error: errorText(error) });
+    }
+  }
+}
+
+export function createSlackMonitor(deps: Omit<SlackMonitorDeps, "api"> & {
+  botToken: string;
+  fetcher?: typeof fetch;
+}): SlackMonitor {
+  return new SlackMonitor({
+    ...deps,
+    api: createSlackApi({ botToken: deps.botToken, fetcher: deps.fetcher }),
+  });
+}

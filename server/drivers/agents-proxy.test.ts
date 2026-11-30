@@ -787,6 +787,9 @@ describe("agents-proxy MCP surface", () => {
     expect(lastAttachBody).toEqual({ path: "/home/cua/workspace/report.pdf", name: "Q3 report.pdf" });
     await callTool("attach_file", { path: "clip.mp4" });
     expect(lastAttachBody).toEqual({ path: "clip.mp4" });
+    await callTool("attach_file", { url: "https://example.com/poster.png" });
+    expect(lastAttachBody).toEqual({ url: "https://example.com/poster.png" });
+    expect((await callTool("attach_file", { path: "a.png", url: "https://example.com/a.png" })).result.isError).toBe(true);
   });
 
   it("attach_file hands a refusal to the model so it can fix the file and retry", async () => {

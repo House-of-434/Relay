@@ -403,13 +403,14 @@ const toolDefinitions = (externalRuntime: boolean) => [
   {
     name: "attach_file",
     description:
-      "Attach a finished file to the chat so the user can preview and download it: an image, video, audio clip, PDF, spreadsheet, slide deck or other document. Pass path for a file in this conversation's working folder, or fileId for a file another conversation or teammate produced. Supported: images (png, jpg, gif, webp), video (mp4, webm, mov), audio (mp3, m4a, aac, wav, ogg, opus, flac), pdf, Word/Excel/PowerPoint and OpenDocument files, and csv, tsv, txt, md, json, rtf. Up to 25 MB (images 10 MB). Finish writing the file first, then call this directly: it reports an error if the file is missing. After attaching, name the file in your reply — never quote its contents; the card already previews them. The result includes a fileId and a ref: to email that file, pass {\"source\":\"attachment\",\"ref\":<ref>} in gmail_send_email attachments.",
+      "Attach a finished file to the chat so the user can preview and download it: an image, video, audio clip, PDF, spreadsheet, slide deck or other document. Pass path for a file in this conversation's working folder, fileId for a file another conversation or teammate produced, or url for a public HTTPS image/document link. Supported: images (png, jpg, gif, webp), video (mp4, webm, mov), audio (mp3, m4a, aac, wav, ogg, opus, flac), pdf, Word/Excel/PowerPoint and OpenDocument files, and csv, tsv, txt, md, json, rtf. Up to 25 MB (images 10 MB). Finish writing the file first, then call this directly: it reports an error if the file is missing. After attaching, name the file in your reply — never quote its contents; the card already previews them. The result includes a fileId and a ref: to email that file, pass {\"source\":\"attachment\",\"ref\":<ref>} in gmail_send_email attachments.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         path: { type: "string", description: "The file's path in this conversation's working folder, for example report.pdf." },
         fileId: { type: "string", description: "A file id from list_files, attach_file, or a handoff. Use instead of path for another conversation's file." },
+        url: { type: "string", description: "A public HTTPS URL for an image or document to download and attach." },
         name: { type: "string", description: "Optional file name to show the user. Defaults to the file's own name." },
       },
     },

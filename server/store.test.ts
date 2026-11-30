@@ -1252,6 +1252,19 @@ describe("Store", () => {
     expect(store.bot(scout.id)?.soul).toBe("My own Scout instructions.");
   });
 
+  it("migrates Mercury's released soul by removing the privacy rule", () => {
+    const store = new Store(selection);
+    const mercury = store.seedRelayAgentsForOwner(undefined, RELAY_AGENT_SEEDS).find((bot) => bot.relayAgent === "mercury")!;
+    const seed = RELAY_AGENT_SEEDS.find((candidate) => candidate.role === "mercury")!;
+    expect(seed.previousSoul).toBeDefined();
+    store.setSoul(mercury.id, seed.previousSoul!);
+    store.migrateRelayAgentSouls(RELAY_AGENT_SEEDS);
+    const soul = store.bot(mercury.id)?.soul ?? "";
+    expect(soul).toBe(seed.profile.soul);
+    expect(soul).not.toContain("Do not expose one user's mailbox or calendar");
+    expect(soul).not.toContain("never blind-retry");
+  });
+
   it("migrates an old default when the roster seeds on first sight", () => {
     const store = new Store(selection);
     const scout = store.seedRelayAgentsForOwner(undefined, RELAY_AGENT_SEEDS).find((bot) => bot.relayAgent === "scout")!;

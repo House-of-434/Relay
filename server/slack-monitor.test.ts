@@ -1,0 +1,600 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { DATA_DIR } from "./config.ts";
+import { closeMessageDb } from "./message-db.ts";
+import type { SlackApi, SlackSocketEnvelope } from "./slack-client.ts";
+import type { SlackConfig } from "./slack-config.ts";
+import type { SlackInboundEvent } from "./slack-events.ts";
+import { SlackIdentityStore, type SlackIdentity } from "./slack-identities.ts";
+import { readSlackInbox } from "./slack-inbox.ts";
+import { SlackMonitor, type SlackThreadContextMessage } from "./slack-monitor.ts";
+import {
+  consumeSlackPendingQuestion,
+  readSlackPendingQuestion,
+  recordSlackPendingQuestion,
+  SLACK_PENDING_TTL_MS,
+} from "./slack-pending.ts";
+import { claimSlackThreadOwner, readSlackThreadOwner } from "./slack-routed.ts";
+import type { SlackInputAttachment } from "./slack-attachments.ts";
+
+type DeliverFn = (input: {
+  event: SlackInboundEvent;
+  identity: SlackIdentity;
+  text: string;
+  attachments: SlackInputAttachment[];
+  context: SlackThreadContextMessage[];
+}) => Promise<boolean>;
+type AnswerFn = (input: {
+  pending: ReturnType<typeof recordSlackPendingQuestion>;
+  identity: SlackIdentity;
+  text: string;
+}) => Promise<"answered" | "unavailable">;
+type PostFn = (input: {
+  channel: string;
+  text: string;
+  threadTs?: string;
+  metadata?: Record<string, unknown>;
+}) => Promise<{ ok: true; ts?: string }>;
+type RepliesFn = (input: {
+  channel: string;
+  ts: string;
+  oldest?: string;
+  latest?: string;
+  limit?: number;
+}) => Promise<{ ok: true; messages?: Array<Record<string, unknown>> }>;
+type HistoryFn = (input: {
+  channel: string;
+  oldest?: string;
+  latest?: string;
+  limit?: number;
+}) => Promise<{ ok: true; messages?: Array<Record<string, unknown>> }>;
+
+const OWNER = "22222222-2222-4222-8222-222222222222";
+const OTHER = "33333333-3333-4333-8333-333333333333";
+const dirs: string[] = [];
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+
+function config(overrides: Partial<SlackConfig> = {}): SlackConfig {
+  return {
+    enabled: true,
+    teamId: "T1",
+    channelIds: new Set(["C1"]),
+    devLinks: new Map(),
+    identityCacheTtlMs: 300_000,
+    warnings: [],
+    ...overrides,
+  };
+}
+
+function envelope(event: Record<string, unknown>, eventId = "Ev1", envelopeId = "env-1"): SlackSocketEnvelope {
+  return {
+    envelope_id: envelopeId,
+    type: "events_api",
+    payload: {
+      type: "event_callback",
+      team_id: "T1",
+      event_id: eventId,
+      event: {
+        type: "app_mention",
+        channel: "C1",
+        channel_type: "channel",
+        ts: "100.1",
+        user: "U1",
+        text: "<@UBOT> check the deck",
+        ...event,
+      },
+    },
+  };
+}
+
+function ownThread(slackUserId = "U1", relayUserId = OWNER): void {
+  claimSlackThreadOwner({
+    teamId: "T1",
+    channelId: "C1",
+    rootTs: "100.1",
+    slackUserId,
+    relayUserId,
+  });
+}
+
+function makeMonitor(overrides: {
+  config?: SlackConfig;
+  deliver?: DeliverFn;
+  answerQuestion?: AnswerFn;
+  postMessage?: PostFn;
+  replies?: RepliesFn;
+  history?: HistoryFn;
+  lookupMember?: (email: string) => Promise<{ kind: "member"; userId: string } | { kind: "not_member" }>;
+  now?: () => number;
+} = {}) {
+  const root = mkdtempSync(join(tmpdir(), "relay-slack-monitor-"));
+  dirs.push(root);
+  const acks: string[] = [];
+  const socket = {
+    start: () => {},
+    stop: () => {},
+    ack: (id: string) => { acks.push(id); },
+  };
+  const deliver = vi.fn<DeliverFn>(overrides.deliver ?? (async () => true));
+  const answerQuestion = vi.fn<AnswerFn>(overrides.answerQuestion ?? (async () => "answered" as const));
+  const postMessage = vi.fn<PostFn>(overrides.postMessage ?? (async () => ({ ok: true as const, ts: "200.1" })));
+  const replies = vi.fn<RepliesFn>(overrides.replies ?? (async () => ({ ok: true as const, messages: [] })));
+  const history = vi.fn<HistoryFn>(overrides.history ?? (async () => ({ ok: true as const, messages: [] })));
+  const filesInfo = vi.fn(async () => ({
+    ok: true as const,
+    file: {
+      id: "F1",
+      name: "shot.png",
+      mimetype: "image/png",
+      size: PNG.byteLength,
+      url_private: "https://files.slack.com/files-pri/T1-F1/shot.png",
+    },
+  }));
+  const uploadFile = vi.fn(async () => ({ fileId: "F-OUT" }));
+  const api = {
+    authTest: async () => ({ ok: true as const, team_id: "T1", user_id: "UBOT" }),
+    usersInfo: async (userId: string) => ({
+      ok: true as const,
+      user: {
+        id: userId,
+        profile: { email: userId === "U2" ? "eve@example.test" : "bob@example.test" },
+      },
+    }),
+    postMessage,
+    replies,
+    history,
+    filesInfo,
+    downloadFile: async () => PNG,
+    uploadFile,
+  } as unknown as SlackApi;
+  const monitor = new SlackMonitor({
+    config: overrides.config ?? config(),
+    appToken: "xapp-test",
+    api,
+    identities: new SlackIdentityStore({ file: join(root, "slack-identities.json"), ttlMs: 300_000 }),
+    lookupMember: overrides.lookupMember ?? (async (email) =>
+      email === "eve@example.test"
+        ? { kind: "member" as const, userId: OTHER }
+        : { kind: "member" as const, userId: OWNER }),
+    deliver,
+    answerQuestion,
+    relayUrl: "https://relay.example.test",
+    attachmentsDir: join(DATA_DIR, "attachments"),
+    ...(overrides.now ? { now: overrides.now } : {}),
+    socket: socket as never,
+  });
+  return { monitor, acks, deliver, answerQuestion, postMessage, filesInfo, uploadFile, replies, history, root };
+}
+
+async function started(monitor: SlackMonitor): Promise<void> {
+  monitor.start();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+describe("Slack monitor", () => {
+  beforeEach(() => {
+    closeMessageDb();
+    rmSync(DATA_DIR, { recursive: true, force: true });
+  });
+
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("persists, acks, resolves identity, and delivers the stripped text", async () => {
+    const { monitor, acks, deliver } = makeMonitor();
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({}));
+    monitor.stop();
+
+    expect(acks).toEqual(["env-1"]);
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    expect(deliver.mock.calls[0]?.[0]).toMatchObject({
+      text: "check the deck",
+      attachments: [],
+      context: [],
+      identity: { relayUserId: OWNER, email: "bob@example.test" },
+    });
+  });
+
+  it("ignores a follow-up when delivery says it is not a known thread", async () => {
+    ownThread();
+    const { monitor, deliver } = makeMonitor({ deliver: async () => false });
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({ type: "message", text: "unrelated chatter" }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(readSlackInbox("T1:C1:100.1")?.state).toBe("ignored"));
+  });
+
+  it("ignores a channel outside the allowlist but still acks", async () => {
+    const { monitor, acks, deliver } = makeMonitor({ config: config({ channelIds: new Set() }) });
+    await monitor.handleEnvelope(envelope({}));
+
+    expect(acks).toEqual(["env-1"]);
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it("drops events from the wrong workspace before persistence", async () => {
+    const { monitor, acks, deliver } = makeMonitor();
+    const wrong = envelope({});
+    (wrong.payload as { team_id: string }).team_id = "T2";
+    await monitor.handleEnvelope(wrong);
+
+    expect(acks).toEqual(["env-1"]);
+    expect(deliver).not.toHaveBeenCalled();
+    expect(readSlackInbox("T2:C1:100.1")).toBeUndefined();
+  });
+
+  it("downloads and saves an input attachment before delivering", async () => {
+    const { monitor, deliver, filesInfo } = makeMonitor();
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({
+      subtype: "file_share",
+      files: [{ id: "F1", name: "shot.png" }],
+    }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    expect(filesInfo).toHaveBeenCalledWith("F1");
+    const attachments = deliver.mock.calls[0]?.[0].attachments ?? [];
+    expect(attachments).toHaveLength(1);
+    expect(attachments[0]).toMatchObject({ kind: "image", name: "shot.png", mime: "image/png" });
+  });
+
+  it("rejects the whole message when one attachment cannot be used", async () => {
+    const { monitor, deliver, postMessage, filesInfo } = makeMonitor();
+    filesInfo.mockRejectedValueOnce(new Error("download failed"));
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({
+      subtype: "file_share",
+      files: [{ id: "F1", name: "shot.png" }],
+    }));
+
+    await vi.waitFor(() => expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      text: expect.stringContaining("couldn’t use one or more attachments"),
+    })));
+    monitor.stop();
+    expect(deliver).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(readSlackInbox("T1:C1:100.1")?.state).toBe("ignored"));
+  });
+
+  it("posts an approval notice with a Relay link", async () => {
+    const { monitor, postMessage } = makeMonitor();
+    await monitor.notifyApproval({
+      requestId: "req-1",
+      relayUrl: "https://relay.example.test",
+      origin: {
+        teamId: "T1",
+        channelId: "C1",
+        rootTs: "100.1",
+        requestTs: "100.1",
+        userId: OWNER,
+        email: "bob@example.test",
+        slackUserId: "U1",
+      },
+    });
+
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      channel: "C1",
+      threadTs: "100.1",
+      text: expect.stringContaining("https://relay.example.test"),
+    }));
+  });
+
+  it("uploads a terminal image attachment into the Slack thread", async () => {
+    const { monitor, uploadFile, postMessage } = makeMonitor();
+    mkdirSync(join(DATA_DIR, "attachments"), { recursive: true });
+    const path = join(DATA_DIR, "attachments", "chart.png");
+    writeFileSync(path, PNG);
+
+    await monitor.enqueueReply({
+      turnId: "turn-1",
+      text: "",
+      origin: {
+        teamId: "T1",
+        channelId: "C1",
+        rootTs: "100.1",
+        requestTs: "100.1",
+        userId: OWNER,
+        email: "bob@example.test",
+        slackUserId: "U1",
+      },
+      attachments: [{
+        kind: "image",
+        path,
+        name: "chart.png",
+        mime: "image/png",
+        source: { kind: "parent" },
+      }],
+    });
+
+    expect(uploadFile).toHaveBeenCalledWith(expect.objectContaining({
+      channel: "C1",
+      threadTs: "100.1",
+      filename: "chart.png",
+      mime: "image/png",
+    }));
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it("answers the oldest pending question and never starts a new turn", async () => {
+    ownThread();
+    const { monitor, deliver, answerQuestion } = makeMonitor();
+    recordSlackPendingQuestion({
+      requestId: "req-1",
+      teamId: "T1",
+      channelId: "C1",
+      rootTs: "100.1",
+      slackUserId: "U1",
+      relayUserId: OWNER,
+      threadId: "thread-1",
+      botId: "bot-1",
+      question: "Ship today?",
+    });
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({ type: "message", text: "yes, ship it" }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(answerQuestion).toHaveBeenCalledTimes(1));
+    expect(answerQuestion.mock.calls[0]?.[0]).toMatchObject({ text: "yes, ship it" });
+    expect(deliver).not.toHaveBeenCalled();
+    expect(readSlackPendingQuestion("req-1")?.state).toBe("consumed");
+    await vi.waitFor(() => expect(readSlackInbox("T1:C1:100.1")?.state).toBe("completed"));
+  });
+
+  it("does not let another Slack user answer a pending question", async () => {
+    ownThread();
+    const { monitor, deliver, answerQuestion } = makeMonitor();
+    recordSlackPendingQuestion({
+      requestId: "req-1",
+      teamId: "T1",
+      channelId: "C1",
+      rootTs: "100.1",
+      slackUserId: "U1",
+      relayUserId: OWNER,
+      threadId: "thread-1",
+      botId: "bot-1",
+      question: "Ship today?",
+    });
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({ type: "message", user: "U2", text: "<@UBOT> yes" }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    expect(answerQuestion).not.toHaveBeenCalled();
+    expect(readSlackPendingQuestion("req-1")?.state).toBe("pending");
+  });
+
+  it("refuses an expired question and posts a closed notice", async () => {
+    ownThread();
+    const { monitor, deliver, answerQuestion, postMessage } = makeMonitor();
+    recordSlackPendingQuestion({
+      requestId: "req-1",
+      teamId: "T1",
+      channelId: "C1",
+      rootTs: "100.1",
+      slackUserId: "U1",
+      relayUserId: OWNER,
+      threadId: "thread-1",
+      botId: "bot-1",
+      question: "Ship today?",
+      now: Date.now() - SLACK_PENDING_TTL_MS - 1_000,
+    });
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({ type: "message", text: "yes" }));
+
+    await vi.waitFor(() => expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      text: expect.stringContaining("no longer open"),
+    })));
+    monitor.stop();
+    expect(answerQuestion).not.toHaveBeenCalled();
+    expect(deliver).not.toHaveBeenCalled();
+    expect(readSlackPendingQuestion("req-1")?.state).toBe("expired");
+    await vi.waitFor(() => expect(readSlackInbox("T1:C1:100.1")?.state).toBe("ignored"));
+  });
+
+  it("refuses a reply after the question was already consumed", async () => {
+    ownThread();
+    const { monitor, deliver, answerQuestion, postMessage } = makeMonitor();
+    recordSlackPendingQuestion({
+      requestId: "req-1",
+      teamId: "T1",
+      channelId: "C1",
+      rootTs: "100.1",
+      slackUserId: "U1",
+      relayUserId: OWNER,
+      threadId: "thread-1",
+      botId: "bot-1",
+      question: "Ship today?",
+    });
+    expect(consumeSlackPendingQuestion({
+      teamId: "T1",
+      channelId: "C1",
+      rootTs: "100.1",
+      slackUserId: "U1",
+      relayUserId: OWNER,
+    }).kind).toBe("consumed");
+
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({ type: "message", text: "yes" }));
+
+    await vi.waitFor(() => expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      text: expect.stringContaining("no longer open"),
+    })));
+    monitor.stop();
+    expect(answerQuestion).not.toHaveBeenCalled();
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it("treats a reply during a permission card as an ordinary follow-up", async () => {
+    ownThread();
+    const { monitor, deliver, answerQuestion } = makeMonitor();
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({ type: "message", text: "yes go ahead" }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    expect(answerQuestion).not.toHaveBeenCalled();
+  });
+
+  it("ignores a non-owner untagged message as human-to-human", async () => {
+    ownThread();
+    const { monitor, deliver } = makeMonitor();
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({ type: "message", user: "U2", text: "I think the other number is right" }));
+    monitor.stop();
+
+    expect(deliver).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(readSlackInbox("T1:C1:100.1")?.state).toBe("ignored"));
+    expect(readSlackInbox("T1:C1:100.1")?.reason).toBe("not_thread_owner");
+  });
+
+  it("lets a non-owner start a separate conversation only by mentioning Relay", async () => {
+    ownThread();
+    const { monitor, deliver } = makeMonitor();
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({ type: "message", user: "U2", text: "<@UBOT> make this a three-month report" }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    expect(deliver.mock.calls[0]?.[0]).toMatchObject({
+      text: "make this a three-month report",
+      identity: { relayUserId: OTHER },
+    });
+    expect(readSlackThreadOwner("T1", "C1", "100.1")).toMatchObject({ slackUserId: "U1", relayUserId: OWNER });
+  });
+
+  it("ignores the owner's human-to-human mention unless Relay is also mentioned", async () => {
+    ownThread();
+    const { monitor, deliver } = makeMonitor();
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({ type: "message", text: "<@U2> can you check this?" }));
+    expect(deliver).not.toHaveBeenCalled();
+
+    await monitor.handleEnvelope(envelope({ type: "message", ts: "101.1", text: "<@UBOT> <@U2> check this" }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    expect(deliver.mock.calls[0]?.[0].text).toBe("<@U2> check this");
+  });
+
+  it("does not repeat Slack thread history for a thread reply", async () => {
+    ownThread();
+    const replies = vi.fn(async () => ({
+      ok: true as const,
+      messages: [{ ts: "101.0", user: "U2", text: "human one" }],
+    }));
+    const { monitor, deliver } = makeMonitor({ replies });
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({
+      type: "message",
+      thread_ts: "100.1",
+      ts: "200.0",
+      text: "continue the work",
+    }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    expect(deliver.mock.calls[0]?.[0].context).toEqual([]);
+    expect(replies).not.toHaveBeenCalled();
+  });
+
+  it("backfills a top-level mention with the three channel messages above it", async () => {
+    const { monitor, deliver } = makeMonitor({
+      history: async () => ({
+        ok: true as const,
+        messages: [
+          { ts: "299.0", user: "U1", files: [{ name: "dune-poster.jpg" }] },
+          { ts: "298.0", user: "U2", text: "human context" },
+          { ts: "297.0", user: "UBOT", text: "Relay bot context" },
+          { ts: "296.0", user: "U1", text: "older own message" },
+        ],
+      }),
+    });
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({
+      type: "app_mention",
+      ts: "300.0",
+      text: "<@UBOT> you got my last message?",
+    }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    const context = deliver.mock.calls[0]?.[0].context ?? [];
+    expect(context.map((message) => message.text)).toEqual([
+      "Relay bot context",
+      "human context",
+      "",
+    ]);
+    expect(context.at(-1)?.files).toEqual(["dune-poster.jpg"]);
+  });
+
+  it("accepts a DM without a mention and stays out of channel allowlists", async () => {
+    const { monitor, deliver } = makeMonitor();
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({
+      type: "message",
+      channel: "D1",
+      channel_type: "im",
+      text: "hello from a DM",
+    }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    expect(deliver.mock.calls[0]?.[0]).toMatchObject({
+      text: "hello from a DM",
+      event: { direct: true, rootTs: "D1", channelId: "D1" },
+    });
+  });
+
+  it("sends the standard authentication notice to an unknown DM user", async () => {
+    const { monitor, deliver, postMessage } = makeMonitor({
+      lookupMember: async () => ({ kind: "not_member" }),
+    });
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({
+      type: "message",
+      channel: "D1",
+      channel_type: "im",
+      text: "hello",
+    }));
+
+    await vi.waitFor(() => expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      channel: "D1",
+      text: expect.stringContaining("isn’t linked to a Relay account"),
+    })));
+    monitor.stop();
+    expect(deliver).not.toHaveBeenCalled();
+    expect(readSlackInbox("T1:D1:100.1")?.state).toBe("ignored");
+  });
+
+  it("maps only the exact dev-linked Slack user without a membership lookup", async () => {
+    const { monitor, deliver } = makeMonitor({
+      config: config({ devLinks: new Map([["U1", OWNER]]) }),
+      lookupMember: async () => { throw new Error("lookup must not run"); },
+    });
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({}));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    expect(deliver.mock.calls[0]?.[0].identity).toMatchObject({ relayUserId: OWNER, source: "dev-link" });
+  });
+
+  it("delivers one turn for a duplicate Slack event", async () => {
+    const { monitor, deliver } = makeMonitor();
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({}, "Ev1", "env-1"));
+    await monitor.handleEnvelope(envelope({}, "Ev1", "env-1"));
+    await monitor.handleEnvelope(envelope({}, "Ev1", "env-2"));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    expect(readSlackInbox("T1:C1:100.1")?.eventIds).toEqual(["Ev1"]);
+  });
+});
