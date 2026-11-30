@@ -105,12 +105,25 @@ export interface TaskRecord extends WireTask {
    * delegated turn finishing never triggers the requester's completion
    * email from the wrong thread. */
   mailRoutedVia?: { userId: string; email: string; messageId: string; subject?: string; sourceThreadId: string };
+  /** Set on conversations the Slack monitor opened: whose Slack thread this is
+   * and which Slack message most recently advanced it. Private to the server;
+   * it selects the reply destination. Approval mode stays the bot's normal
+   * mode, exactly like the website. */
+  slackRouted?: {
+    userId: string;
+    email: string;
+    teamId: string;
+    channelId: string;
+    rootTs: string;
+    requestTs: string;
+    slackUserId: string;
+  };
 }
 
 /** TaskRecord fields no client may see. Everything else must be on WireTask:
  * the exactness assertion below fails to compile when either side drifts,
  * so a new server field forces a decision — wire-visible or private here. */
-export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "mailRouted" | "mailRoutedVia";
+export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "mailRouted" | "mailRoutedVia" | "slackRouted";
 export type TaskWireProjection = Pick<TaskRecord, Exclude<keyof TaskRecord, TaskWirePrivateKeys>>;
 type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 type AssertSameKeys<A, B> = [keyof A] extends [keyof B] ? ([keyof B] extends [keyof A] ? true : never) : never;
@@ -124,7 +137,7 @@ export const taskWireProjectionIsExact: TaskWireProjectionIsExact = true;
 export function toWireTask(task: TaskRecord): WireTask {
   const { resumeCursors: _resumeCursors, lastInstanceId: _lastInstanceId, handedMessages: _handedMessages,
     appliedCompactionId: _appliedCompactionId, contextFloor: _contextFloor, lastContextModel: _lastContextModel,
-    mailRouted: _mailRouted, mailRoutedVia: _mailRoutedVia,
+    mailRouted: _mailRouted, mailRoutedVia: _mailRoutedVia, slackRouted: _slackRouted,
     ...wire } = task;
   return wire;
 }
@@ -133,7 +146,7 @@ const TASK_PATCH_FIELDS = [
   "title", "projectId", "modelSelection", "approvalMode", "autoApprove", "alwaysAllow",
   "unread", "rewound", "archivedAt", "pinned", "pinnedMessageId", "resumeCursors", "lastInstanceId", "cwd",
   "routineRunId", "snoozedUntil", "appliedCompactionId", "contextFloor", "lastContextModel",
-  "mailRouted", "mailRoutedVia",
+  "mailRouted", "mailRoutedVia", "slackRouted",
 ] as const satisfies readonly (keyof TaskRecord)[];
 export type TaskPatch = Partial<Pick<TaskRecord, typeof TASK_PATCH_FIELDS[number]>>;
 
