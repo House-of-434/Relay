@@ -59,6 +59,9 @@ services:
       # One tick is a single messages.list plus a read per unseen message.
       RELAY_MAILBOX_POLL_MINUTES: ${RELAY_MAILBOX_POLL_MINUTES:-1}
       RELAY_MAILBOX_NOTIFY: ${RELAY_MAILBOX_NOTIFY:-1}
+      # Slack credentials and workspace/channel links come from env_file
+      # (.env.secrets and .env); do not re-declare them here, because an
+      # empty root-.env substitution would override the mounted secret file.
       RELAY_SCRIBE_ENABLED: ${RELAY_SCRIBE_ENABLED:-0}
       # The harness monitor arms captures by calling the worker over the compose
       # network (capability from .env.scribe, in-memory only).
