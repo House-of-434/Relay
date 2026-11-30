@@ -534,6 +534,39 @@ describe("Slack monitor", () => {
     expect(context.at(-1)?.files).toEqual(["dune-poster.jpg"]);
   });
 
+  it("includes previous Relay thread replies in top-level context", async () => {
+    const { monitor, deliver } = makeMonitor({
+      history: async () => ({
+        ok: true as const,
+        messages: [
+          { ts: "299.0", user: "U1", text: "can you do my nvidia req", reply_count: 1, latest_reply: "299.2" },
+        ],
+      }),
+      replies: async () => ({
+        ok: true as const,
+        messages: [
+          { ts: "299.0", user: "U1", text: "can you do my nvidia req" },
+          { ts: "299.2", user: "UBOT", bot_id: "B1", text: "NVIDIA report attached" },
+        ],
+      }),
+    });
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({
+      type: "app_mention",
+      ts: "300.0",
+      text: "<@UBOT> you got it bro?",
+    }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    const context = deliver.mock.calls[0]?.[0].context ?? [];
+    expect(context.map((message) => message.text)).toEqual([
+      "can you do my nvidia req",
+      "NVIDIA report attached",
+    ]);
+    expect(context[1]?.replyToTs).toBe("299.0");
+  });
+
   it("accepts a DM without a mention and stays out of channel allowlists", async () => {
     const { monitor, deliver } = makeMonitor();
     await started(monitor);

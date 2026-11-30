@@ -8670,10 +8670,11 @@ function slackMessageText(
   const tags = attachments.length > 0 ? `\n\n${slackAttachmentTags(attachments)}` : "";
   const earlier = context.length > 0
     ? [
-      "[Earlier human messages in this Slack thread]",
+      "[Earlier messages in this Slack conversation]",
       ...context.map((message) => {
         const files = message.files?.length ? ` [attached: ${message.files.join(", ")}]` : "";
-        return `${message.userId} (${slackContextTime(message.ts)}): ${message.text}${files}`;
+        const indent = message.replyToTs ? "  ↳ " : "";
+        return `${indent}${message.userId} (${slackContextTime(message.ts)}): ${message.text}${files}`;
       }),
       "",
       "[Current message]",

@@ -35,6 +35,8 @@ export interface SlackThreadContextMessage {
   text: string;
   ts: string;
   files?: string[];
+  /** Set on a thread reply, to render it under its parent request. */
+  replyToTs?: string;
 }
 
 export interface SlackMonitorDeps {
@@ -478,32 +480,74 @@ export class SlackMonitor {
         limit: 100,
       });
       const current = Number(event.ts);
-      return (result.messages ?? []).flatMap((message) => {
-        if (typeof message.ts !== "string") return [];
-        if (typeof message.subtype === "string" && message.subtype !== "file_share") return [];
-        const ts = Number(message.ts);
-        if (!Number.isFinite(ts) || ts >= current) return [];
-        const text = typeof message.text === "string" ? message.text : "";
-        const files = Array.isArray(message.files)
-          ? message.files.flatMap((entry) => {
-            if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
-            const file = entry as Record<string, unknown>;
-            const name = typeof file.name === "string" ? file.name : typeof file.title === "string" ? file.title : "";
-            return name ? [name] : [];
-          })
-          : [];
-        if (!text.trim() && files.length === 0) return [];
-        const userId = typeof message.user === "string"
-          ? message.user
-          : typeof message.bot_id === "string"
-            ? message.bot_id
-            : "unknown";
-        return [{ userId, text, ts: message.ts, ...(files.length ? { files } : {}) }];
-      }).sort((a, b) => Number(a.ts) - Number(b.ts)).slice(-SLACK_CONTEXT_LIMIT);
+      const recent = (result.messages ?? []).flatMap((message) => {
+        const parsed = this.contextMessage(message, current);
+        if (!parsed) return [];
+        const replyCount = typeof message.reply_count === "number" ? message.reply_count : 0;
+        return [{ message: parsed, replyCount }];
+      }).sort((a, b) => Number(a.message.ts) - Number(b.message.ts)).slice(-SLACK_CONTEXT_LIMIT);
+
+      const context: SlackThreadContextMessage[] = [];
+      for (const entry of recent) {
+        context.push(entry.message);
+        if (entry.replyCount <= 0) continue;
+        try {
+          const replies = await this.deps.api.replies({
+            channel: event.channelId,
+            ts: entry.message.ts,
+            limit: 100,
+          });
+          const nested = (replies.messages ?? [])
+            .flatMap((message) => {
+              if (message.ts === entry.message.ts) return [];
+              const parsed = this.contextMessage(message, current, entry.message.ts);
+              return parsed ? [parsed] : [];
+            })
+            .sort((a, b) => Number(a.ts) - Number(b.ts))
+            .slice(-2);
+          context.push(...nested);
+        } catch (error) {
+          this.log({ event: "slack.thread-replies-failed", error: errorText(error) });
+        }
+      }
+      return context;
     } catch (error) {
       this.log({ event: "slack.thread-context-failed", error: errorText(error) });
       return [];
     }
+  }
+
+  private contextMessage(
+    message: Record<string, unknown>,
+    current: number,
+    replyToTs?: string,
+  ): SlackThreadContextMessage | undefined {
+    if (typeof message.ts !== "string") return undefined;
+    if (typeof message.subtype === "string" && message.subtype !== "file_share") return undefined;
+    const ts = Number(message.ts);
+    if (!Number.isFinite(ts) || ts >= current) return undefined;
+    const text = typeof message.text === "string" ? message.text : "";
+    const files = Array.isArray(message.files)
+      ? message.files.flatMap((entry) => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
+        const file = entry as Record<string, unknown>;
+        const name = typeof file.name === "string" ? file.name : typeof file.title === "string" ? file.title : "";
+        return name ? [name] : [];
+      })
+      : [];
+    if (!text.trim() && files.length === 0) return undefined;
+    const userId = typeof message.user === "string"
+      ? message.user
+      : typeof message.bot_id === "string"
+        ? message.bot_id
+        : "unknown";
+    return {
+      userId,
+      text,
+      ts: message.ts,
+      ...(files.length ? { files } : {}),
+      ...(replyToTs ? { replyToTs } : {}),
+    };
   }
 
   /** Returns true when this message belonged to the question lifecycle and the
