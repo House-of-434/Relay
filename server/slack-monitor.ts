@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer";
+
 import { ATTACHMENTS_DIR } from "./attachments.ts";
 import type { SlackConfig } from "./slack-config.ts";
 import { createSlackApi, SlackSocketMode, type SlackApi, type SlackSocketEnvelope } from "./slack-client.ts";
@@ -45,6 +47,10 @@ export interface SlackMonitorDeps {
   api: SlackApi;
   identities: SlackIdentityStore;
   lookupMember: (email: string) => Promise<SlackMemberLookup>;
+  hasConversation: (input: {
+    event: SlackInboundEvent;
+    identity: SlackIdentity;
+  }) => boolean | Promise<boolean>;
   deliver: (input: {
     event: SlackInboundEvent;
     identity: SlackIdentity;
@@ -69,9 +75,75 @@ const ATTACHMENT_FAILURE_NOTICE = "Relay couldn’t use one or more attachments,
 const STALE_QUESTION_NOTICE = "That question is no longer open. Reply in Relay if you still need help.";
 const STALE_REPLY_GRACE_MS = 30_000;
 const SLACK_CONTEXT_LIMIT = 3;
+const SLACK_CONTEXT_MAX_BYTES = 32 * 1024;
+const SLACK_CONTEXT_BUDGET = SLACK_CONTEXT_MAX_BYTES - 256;
+const SLACK_CONTEXT_TRUNCATED = "\n[truncated]";
 
 function errorText(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).slice(0, 200);
+}
+
+function contextMessageBytes(message: SlackThreadContextMessage): number {
+  return Buffer.byteLength(JSON.stringify(message), "utf8");
+}
+
+function truncateContextText(text: string, maxBytes: number): string {
+  const markerBytes = Buffer.byteLength(SLACK_CONTEXT_TRUNCATED, "utf8");
+  if (maxBytes <= markerBytes) return "";
+  const bytes = Buffer.from(text, "utf8").subarray(0, maxBytes - markerBytes);
+  return `${bytes.toString("utf8")}${SLACK_CONTEXT_TRUNCATED}`;
+}
+
+/** Keep the most recent context under the wire budget. Thread context keeps
+ * its root even when the cap forces the recent tail to shrink. */
+function capSlackContext(
+  messages: SlackThreadContextMessage[],
+  preserveFirst = false,
+): SlackThreadContextMessage[] {
+  if (messages.length === 0) return messages;
+  if (messages.reduce((total, message) => total + contextMessageBytes(message), 0) <= SLACK_CONTEXT_BUDGET) {
+    return messages;
+  }
+
+  const first = preserveFirst ? messages[0] : undefined;
+  const rest = preserveFirst ? messages.slice(1) : messages;
+  const selected: SlackThreadContextMessage[] = [];
+  let used = 0;
+
+  if (first) {
+    const size = contextMessageBytes(first);
+    if (size <= SLACK_CONTEXT_BUDGET) {
+      selected.push(first);
+      used = size;
+    } else {
+      const overhead = size - Buffer.byteLength(first.text, "utf8");
+      selected.push({
+        ...first,
+        text: truncateContextText(first.text, SLACK_CONTEXT_BUDGET - overhead),
+      });
+      used = SLACK_CONTEXT_BUDGET;
+    }
+  }
+
+  for (let index = rest.length - 1; index >= 0; index -= 1) {
+    const message = rest[index]!;
+    const size = contextMessageBytes(message);
+    if (used + size <= SLACK_CONTEXT_BUDGET) {
+      selected.push(message);
+      used += size;
+      continue;
+    }
+    if (selected.length === (first ? 1 : 0)) {
+      const overhead = size - Buffer.byteLength(message.text, "utf8");
+      const budget = SLACK_CONTEXT_BUDGET - used - overhead;
+      if (budget > Buffer.byteLength(SLACK_CONTEXT_TRUNCATED, "utf8")) {
+        selected.push({ ...message, text: truncateContextText(message.text, budget) });
+      }
+    }
+    break;
+  }
+
+  return selected.sort((a, b) => Number(a.ts) - Number(b.ts));
 }
 
 export class SlackMonitor {
@@ -459,7 +531,7 @@ export class SlackMonitor {
     }
 
     try {
-      const context = await this.threadContext(event);
+      const context = await this.threadContext(event, identity);
       const delivered = await this.deps.deliver({ event, identity, text, attachments, context });
       completeSlackInbox(row, delivered ? "completed" : "ignored", delivered ? undefined : "not_a_known_follow_up");
     } catch (error) {
@@ -468,53 +540,85 @@ export class SlackMonitor {
     }
   }
 
-  /** Top-level Relay mentions need the three channel messages above the
-   * request. Thread replies already continue the Relay session, so their Slack
-   * history is not repeated. Top-level context keeps every author and files. */
-  private async threadContext(event: SlackInboundEvent): Promise<SlackThreadContextMessage[]> {
-    if (event.direct || event.rootTs !== event.ts) return [];
+  /** A new Slack conversation needs the messages that give it meaning. Existing
+   * Relay conversations already carry their own history, so they get none.
+   * DMs likewise continue one persistent Relay session. */
+  private async threadContext(
+    event: SlackInboundEvent,
+    identity: SlackIdentity,
+  ): Promise<SlackThreadContextMessage[]> {
+    if (event.direct) return [];
+    if (await this.deps.hasConversation({ event, identity })) return [];
     try {
-      const result = await this.deps.api.history({
-        channel: event.channelId,
-        latest: event.ts,
-        limit: 100,
-      });
-      const current = Number(event.ts);
-      const recent = (result.messages ?? []).flatMap((message) => {
-        const parsed = this.contextMessage(message, current);
-        if (!parsed) return [];
-        const replyCount = typeof message.reply_count === "number" ? message.reply_count : 0;
-        return [{ message: parsed, replyCount }];
-      }).sort((a, b) => Number(a.message.ts) - Number(b.message.ts)).slice(-SLACK_CONTEXT_LIMIT);
-
-      const context: SlackThreadContextMessage[] = [];
-      for (const entry of recent) {
-        context.push(entry.message);
-        if (entry.replyCount <= 0) continue;
-        try {
-          const replies = await this.deps.api.replies({
-            channel: event.channelId,
-            ts: entry.message.ts,
-            limit: 100,
-          });
-          const nested = (replies.messages ?? [])
-            .flatMap((message) => {
-              if (message.ts === entry.message.ts) return [];
-              const parsed = this.contextMessage(message, current, entry.message.ts);
-              return parsed ? [parsed] : [];
-            })
-            .sort((a, b) => Number(a.ts) - Number(b.ts))
-            .slice(-2);
-          context.push(...nested);
-        } catch (error) {
-          this.log({ event: "slack.thread-replies-failed", error: errorText(error) });
-        }
-      }
-      return context;
+      return event.rootTs === event.ts
+        ? await this.channelContext(event)
+        : await this.replyContext(event);
     } catch (error) {
       this.log({ event: "slack.thread-context-failed", error: errorText(error) });
       return [];
     }
+  }
+
+  /** Top-level Relay mentions need the three channel messages above the
+   * request, including recent replies, every author, and files. */
+  private async channelContext(event: SlackInboundEvent): Promise<SlackThreadContextMessage[]> {
+    const result = await this.deps.api.history({
+      channel: event.channelId,
+      latest: event.ts,
+      limit: 100,
+    });
+    const current = Number(event.ts);
+    const recent = (result.messages ?? []).flatMap((message) => {
+      const parsed = this.contextMessage(message, current);
+      if (!parsed) return [];
+      const replyCount = typeof message.reply_count === "number" ? message.reply_count : 0;
+      return [{ message: parsed, replyCount }];
+    }).sort((a, b) => Number(a.message.ts) - Number(b.message.ts)).slice(-SLACK_CONTEXT_LIMIT);
+
+    const context: SlackThreadContextMessage[] = [];
+    for (const entry of recent) {
+      context.push(entry.message);
+      if (entry.replyCount <= 0) continue;
+      try {
+        const replies = await this.deps.api.replies({
+          channel: event.channelId,
+          ts: entry.message.ts,
+          limit: 100,
+        });
+        const nested = (replies.messages ?? [])
+          .flatMap((message) => {
+            if (message.ts === entry.message.ts) return [];
+            const parsed = this.contextMessage(message, current, entry.message.ts);
+            return parsed ? [parsed] : [];
+          })
+          .sort((a, b) => Number(a.ts) - Number(b.ts))
+          .slice(-2);
+        context.push(...nested);
+      } catch (error) {
+        this.log({ event: "slack.thread-replies-failed", error: errorText(error) });
+      }
+    }
+    return capSlackContext(context);
+  }
+
+  /** A first mention inside a thread needs its root and the three most recent
+   * eligible replies. The root always survives, even when it is also one of
+   * the recent messages. */
+  private async replyContext(event: SlackInboundEvent): Promise<SlackThreadContextMessage[]> {
+    const result = await this.deps.api.replies({
+      channel: event.channelId,
+      ts: event.rootTs,
+      latest: event.ts,
+      limit: 100,
+    });
+    const current = Number(event.ts);
+    const parsed = (result.messages ?? []).flatMap((message) => {
+      const context = this.contextMessage(message, current);
+      return context ? [context] : [];
+    }).sort((a, b) => Number(a.ts) - Number(b.ts));
+    const root = parsed.find((message) => message.ts === event.rootTs);
+    const recent = parsed.filter((message) => message.ts !== event.rootTs).slice(-SLACK_CONTEXT_LIMIT);
+    return capSlackContext(root ? [root, ...recent] : recent, Boolean(root));
   }
 
   private contextMessage(
@@ -523,7 +627,6 @@ export class SlackMonitor {
     replyToTs?: string,
   ): SlackThreadContextMessage | undefined {
     if (typeof message.ts !== "string") return undefined;
-    if (typeof message.subtype === "string" && message.subtype !== "file_share") return undefined;
     const ts = Number(message.ts);
     if (!Number.isFinite(ts) || ts >= current) return undefined;
     const text = typeof message.text === "string" ? message.text : "";

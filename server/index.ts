@@ -533,7 +533,7 @@ import { slackAttachmentTags, type SlackInputAttachment } from "./slack-attachme
 import type { SlackAttachmentSource, SlackDeliverableMessage } from "./slack-outbox.ts";
 import { closeSlackPendingQuestion, recordSlackPendingQuestion, type SlackPendingQuestion } from "./slack-pending.ts";
 import { slackTurnPrompt } from "./slack-prompt.ts";
-import { claimSlackThreadOwner, readSlackThreadOwner, recordSlackOrigin, reserveSlackThread, resolveSlackOrigin, slackArtifactCutoff, type SlackOrigin } from "./slack-routed.ts";
+import { claimSlackThreadOwner, hasRoutedSlackConversation, readSlackThreadOwner, recordSlackOrigin, reserveSlackThread, resolveSlackOrigin, slackArtifactCutoff, type SlackOrigin } from "./slack-routed.ts";
 import { createPortalSessionRoutes } from "./routes/portal-session.ts";
 import { createScribeJoinRoutes } from "./routes/scribe-join.ts";
 import { createBrowserTakeoverRoutes } from "./routes/browser-takeover.ts";
@@ -8592,6 +8592,28 @@ function ensureSlackWorkBot(relayUserId: string): string | undefined {
     ?? store.bots.find((candidate) => candidate.relayAgent === "mercury" && candidate.ownerUserId === undefined)?.id;
 }
 
+/** Looks up the authenticated Relay user's own conversation. Deliberately
+ * avoids ensureOwnerMercury: a context read must not seed a missing bot. */
+function hasSlackConversation(input: {
+  event: { teamId: string; channelId: string; rootTs: string };
+  identity: { relayUserId: string };
+}): boolean {
+  const workBotId = store.bots.find(
+    (candidate) => candidate.relayAgent === "mercury" && candidate.ownerUserId === input.identity.relayUserId,
+  )?.id ?? store.bots.find(
+    (candidate) => candidate.relayAgent === "mercury" && candidate.ownerUserId === undefined,
+  )?.id;
+  if (!workBotId) return false;
+  return hasRoutedSlackConversation({
+    store,
+    workBotId,
+    teamId: input.event.teamId,
+    channelId: input.event.channelId,
+    rootTs: input.event.rootTs,
+    relayUserId: input.identity.relayUserId,
+  });
+}
+
 function slackThreadTitle(text: string, email: string): string {
   const first = text.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
   const title = first || `Slack from ${email}`;
@@ -9135,6 +9157,7 @@ if (slackConfig.enabled && heldCapabilities.slackBotToken && heldCapabilities.sl
     botToken: heldCapabilities.slackBotToken,
     identities,
     lookupMember: lookupSlackMember,
+    hasConversation: hasSlackConversation,
     deliver: deliverSlackEvent,
     answerQuestion: answerSlackQuestion,
     ...(publicUrl() ? { relayUrl: publicUrl()! } : {}),

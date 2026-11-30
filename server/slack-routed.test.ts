@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { commandReceipt } from "./commands.ts";
 import { DATA_DIR } from "./config.ts";
 import { closeMessageDb } from "./message-db.ts";
-import { claimSlackThreadOwner, readSlackThreadOwner, recordSlackOrigin, reserveSlackThread, resolveSlackOrigin, slackArtifactCutoff, slackThreadId } from "./slack-routed.ts";
+import { claimSlackThreadOwner, hasRoutedSlackConversation, readSlackThreadOwner, recordSlackOrigin, reserveSlackThread, resolveSlackOrigin, slackArtifactCutoff, slackThreadId } from "./slack-routed.ts";
 import { Store } from "./store.ts";
 import type { ModelSelection } from "./contracts.ts";
 
@@ -88,6 +88,27 @@ describe("Slack routed conversation", () => {
     expect(slackArtifactCutoff({ requestTs: "100.1" }, 900)).toBe(900);
     expect(slackArtifactCutoff({ requestTs: "100.1" })).toBe(100_100);
     expect(slackArtifactCutoff({ requestTs: "not-a-ts" })).toBeUndefined();
+  });
+
+  it("only reports a routed conversation after its user message exists", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Mercury" });
+    const user = "22222222-2222-4222-8222-222222222222";
+    const threadId = reserve(store, bot.id);
+    const input = {
+      store,
+      workBotId: bot.id,
+      teamId: "T1",
+      channelId: "C1",
+      rootTs: "100.1",
+      relayUserId: user,
+    };
+
+    expect(hasRoutedSlackConversation(input)).toBe(false);
+    store.appendMessage(threadId, { role: "user", kind: "text", text: "education?" });
+    expect(hasRoutedSlackConversation(input)).toBe(true);
+    expect(hasRoutedSlackConversation({ ...input, relayUserId: "another-user" })).toBe(false);
+    expect(hasRoutedSlackConversation({ ...input, channelId: "C2" })).toBe(false);
   });
 
   it("refuses to rebind the conversation to another Slack user", () => {

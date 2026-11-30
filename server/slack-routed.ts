@@ -116,6 +116,30 @@ export interface ReserveSlackThreadInput {
   slackUserId: string;
 }
 
+/** True only when this Relay user's routed conversation already has a real
+ * request in the thread. A task that was created but never received a user
+ * message is not enough to skip Slack context. */
+export function hasRoutedSlackConversation(input: {
+  store: Store;
+  workBotId: string;
+  teamId: string;
+  channelId: string;
+  rootTs: string;
+  relayUserId: string;
+}): boolean {
+  const threadId = slackThreadId(input.teamId, input.channelId, input.rootTs, input.relayUserId);
+  const routed = input.store.taskByThread(input.workBotId, threadId)?.slackRouted;
+  if (
+    !routed ||
+    routed.teamId !== input.teamId ||
+    routed.channelId !== input.channelId ||
+    routed.rootTs !== input.rootTs ||
+    routed.userId !== input.relayUserId
+  ) return false;
+  return input.store.messagesFor(threadId)
+    .some((message) => message.role === "user" && message.kind === "text" && Boolean(message.text?.trim()));
+}
+
 export function reserveSlackThread(input: ReserveSlackThreadInput): string {
   const key = `${input.teamId}:${input.channelId}:${input.rootTs}:${input.userId}`;
   const deterministicThreadId = slackThreadId(input.teamId, input.channelId, input.rootTs, input.userId);

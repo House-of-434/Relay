@@ -32,6 +32,10 @@ type AnswerFn = (input: {
   identity: SlackIdentity;
   text: string;
 }) => Promise<"answered" | "unavailable">;
+type HasConversationFn = (input: {
+  event: SlackInboundEvent;
+  identity: SlackIdentity;
+}) => boolean | Promise<boolean>;
 type PostFn = (input: {
   channel: string;
   text: string;
@@ -104,6 +108,7 @@ function makeMonitor(overrides: {
   config?: SlackConfig;
   deliver?: DeliverFn;
   answerQuestion?: AnswerFn;
+  hasConversation?: HasConversationFn;
   postMessage?: PostFn;
   replies?: RepliesFn;
   history?: HistoryFn;
@@ -120,6 +125,7 @@ function makeMonitor(overrides: {
   };
   const deliver = vi.fn<DeliverFn>(overrides.deliver ?? (async () => true));
   const answerQuestion = vi.fn<AnswerFn>(overrides.answerQuestion ?? (async () => "answered" as const));
+  const hasConversation = vi.fn<HasConversationFn>(overrides.hasConversation ?? (() => false));
   const postMessage = vi.fn<PostFn>(overrides.postMessage ?? (async () => ({ ok: true as const, ts: "200.1" })));
   const replies = vi.fn<RepliesFn>(overrides.replies ?? (async () => ({ ok: true as const, messages: [] })));
   const history = vi.fn<HistoryFn>(overrides.history ?? (async () => ({ ok: true as const, messages: [] })));
@@ -161,12 +167,13 @@ function makeMonitor(overrides: {
         : { kind: "member" as const, userId: OWNER }),
     deliver,
     answerQuestion,
+    hasConversation,
     relayUrl: "https://relay.example.test",
     attachmentsDir: join(DATA_DIR, "attachments"),
     ...(overrides.now ? { now: overrides.now } : {}),
     socket: socket as never,
   });
-  return { monitor, acks, deliver, answerQuestion, postMessage, filesInfo, uploadFile, replies, history, root };
+  return { monitor, acks, deliver, answerQuestion, hasConversation, postMessage, filesInfo, uploadFile, replies, history, root };
 }
 
 async function started(monitor: SlackMonitor): Promise<void> {
@@ -483,13 +490,16 @@ describe("Slack monitor", () => {
     expect(deliver.mock.calls[0]?.[0].text).toBe("<@U2> check this");
   });
 
-  it("does not repeat Slack thread history for a thread reply", async () => {
+  it("does not repeat Slack thread history when the Relay conversation exists", async () => {
     ownThread();
     const replies = vi.fn(async () => ({
       ok: true as const,
       messages: [{ ts: "101.0", user: "U2", text: "human one" }],
     }));
-    const { monitor, deliver } = makeMonitor({ replies });
+    const { monitor, deliver, hasConversation } = makeMonitor({
+      replies,
+      hasConversation: () => true,
+    });
     await started(monitor);
     await monitor.handleEnvelope(envelope({
       type: "message",
@@ -501,7 +511,152 @@ describe("Slack monitor", () => {
 
     await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
     expect(deliver.mock.calls[0]?.[0].context).toEqual([]);
+    expect(hasConversation).toHaveBeenCalledWith(expect.objectContaining({
+      event: expect.objectContaining({ teamId: "T1", channelId: "C1", rootTs: "100.1" }),
+      identity: expect.objectContaining({ relayUserId: OWNER }),
+    }));
     expect(replies).not.toHaveBeenCalled();
+  });
+
+  it("includes a bot thread root and recent replies on the first mention in the thread", async () => {
+    const replies = vi.fn(async () => ({
+      ok: true as const,
+      messages: [
+        { ts: "100.1", bot_id: "B1", subtype: "bot_message", text: "LinkedIn report for the founder list" },
+        { ts: "110.0", user: "U1", text: "human one" },
+        { ts: "120.0", subtype: "channel_join", text: "joined the channel" },
+        { ts: "130.0", bot_id: "B1", subtype: "bot_message", text: "report attachment" },
+        { ts: "140.0", user: "U1", text: "human two" },
+        { ts: "145.0", bot_id: "B2", subtype: "bot_message", text: "New signup: Ada Lovelace" },
+        { ts: "150.0", user: "U1", text: "human three" },
+        { ts: "200.0", user: "U1", text: "<@UBOT> education?" },
+      ],
+    }));
+    const { monitor, deliver } = makeMonitor({ replies });
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({
+      type: "message",
+      thread_ts: "100.1",
+      ts: "200.0",
+      text: "<@UBOT> education?",
+    }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    const context = deliver.mock.calls[0]?.[0].context ?? [];
+    expect(context.map((message) => message.text)).toEqual([
+      "LinkedIn report for the founder list",
+      "human two",
+      "New signup: Ada Lovelace",
+      "human three",
+    ]);
+    expect(replies).toHaveBeenCalledWith(expect.objectContaining({
+      channel: "C1",
+      ts: "100.1",
+      latest: "200.0",
+    }));
+  });
+
+  it("uses the human thread root for a bare mention in an old untagged thread", async () => {
+    const replies = vi.fn(async () => ({
+      ok: true as const,
+      messages: [
+        { ts: "100.1", user: "U1", text: "ask me a random question" },
+        { ts: "200.0", user: "U1", text: "<@UBOT>?" },
+      ],
+    }));
+    const { monitor, deliver } = makeMonitor({ replies });
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({
+      type: "message",
+      thread_ts: "100.1",
+      ts: "200.0",
+      text: "<@UBOT>?",
+    }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    expect(deliver.mock.calls[0]?.[0].context.map((message) => message.text))
+      .toEqual(["ask me a random question"]);
+  });
+
+  it("gives a guest the Slack thread root without the owner's Relay session", async () => {
+    ownThread();
+    const replies = vi.fn(async () => ({
+      ok: true as const,
+      messages: [
+        { ts: "100.1", user: "U1", text: "the owner's question" },
+        { ts: "110.0", user: "U2", text: "a guest's follow-up" },
+      ],
+    }));
+    const { monitor, deliver, hasConversation } = makeMonitor({ replies });
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({
+      type: "message",
+      user: "U2",
+      thread_ts: "100.1",
+      ts: "200.0",
+      text: "<@UBOT> what does this mean?",
+    }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    expect(deliver.mock.calls[0]?.[0].identity).toMatchObject({ relayUserId: OTHER });
+    expect(deliver.mock.calls[0]?.[0].context.map((message) => message.text))
+      .toEqual(["the owner's question", "a guest's follow-up"]);
+    expect(hasConversation).toHaveBeenCalledWith(expect.objectContaining({
+      identity: expect.objectContaining({ relayUserId: OTHER }),
+    }));
+  });
+
+  it("keeps the root plus three recent messages even when the root is among them", async () => {
+    const replies = vi.fn(async () => ({
+      ok: true as const,
+      messages: [
+        { ts: "100.1", user: "U1", text: "root" },
+        { ts: "110.0", user: "U1", text: "reply one" },
+        { ts: "120.0", user: "U1", text: "reply two" },
+        { ts: "130.0", user: "U1", text: "reply three" },
+        { ts: "140.0", user: "U1", text: "reply four" },
+      ],
+    }));
+    const { monitor, deliver } = makeMonitor({ replies });
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({
+      type: "message",
+      thread_ts: "100.1",
+      ts: "200.0",
+      text: "<@UBOT> continue",
+    }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    expect(deliver.mock.calls[0]?.[0].context.map((message) => message.text))
+      .toEqual(["root", "reply two", "reply three", "reply four"]);
+  });
+
+  it("caps a large thread payload while preserving the root", async () => {
+    const replies = vi.fn(async () => ({
+      ok: true as const,
+      messages: [
+        { ts: "100.1", bot_id: "B1", text: "root ".repeat(10_000) },
+        { ts: "110.0", user: "U1", text: "recent ".repeat(10_000) },
+      ],
+    }));
+    const { monitor, deliver } = makeMonitor({ replies });
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({
+      type: "message",
+      thread_ts: "100.1",
+      ts: "200.0",
+      text: "<@UBOT> summarize",
+    }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    const context = deliver.mock.calls[0]?.[0].context ?? [];
+    expect(context[0]?.text.startsWith("root ")).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(context), "utf8")).toBeLessThanOrEqual(32 * 1024);
   });
 
   it("backfills a top-level mention with the three channel messages above it", async () => {
