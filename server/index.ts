@@ -60,6 +60,7 @@ import {
   extensionForMime,
   FILE_MAX_BYTES,
   IMAGE_MAX_BYTES,
+  MAX_ATTACHMENT_FILES,
   parseAudioRange,
   readAttachment,
   saveFile,
@@ -68,6 +69,7 @@ import {
   type SavedAttachment,
   validateAttachmentUploadId,
 } from "./attachments.ts";
+import { validateAttachmentContent, validateAttachmentStream } from "./attachment-content.ts";
 import {
   messageFileDisposition,
   messageFileDownloadName,
@@ -96,7 +98,7 @@ import { createMemoryUpkeep, upkeepEnabled } from "./memory-upkeep.ts";
 import { appendAboutMe, commitLearned, planLearned } from "./profile-learned.ts";
 import { canAccessTeam, canReachPeer, coordinatorSupervises, livePeerRoster, livePeerRosterBlock, peerAllowed, peerName, peerRosterSystemPrompt, peerStatus, peerStatusWords, reachablePeers, resolveTeammate, roomPeerRosterSystemPrompt, roomRosterLine, PEER_ACCESS_HELP } from "./peer-roster.ts";
 import { relayStatusSystemPrompt } from "./relay-status-capsule.ts";
-import { attachForTurn, saveBotAttachment } from "./bot-attachment.ts";
+import { attachForTurn, saveBotAttachment, type SavedBotAttachment } from "./bot-attachment.ts";
 import {
   ensureDirs,
   instanceConfigs,
@@ -204,6 +206,10 @@ const heldCapabilities = holdHarnessCapabilities();
 const relayBffCapability = heldCapabilities.bffCapability;
 const scribeWorkerCapability = heldCapabilities.scribeWorkerCapability;
 const relayMailMirrorCapability = heldCapabilities.mailMirrorCapability;
+const slackConfig = readSlackConfig(process.env, {
+  botToken: heldCapabilities.slackBotToken,
+  appToken: heldCapabilities.slackAppToken,
+});
 const RELAY_SCRIBE_WORKER_URL = process.env.RELAY_SCRIBE_WORKER_URL?.trim() || "http://127.0.0.1:8791";
 
 import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
@@ -456,7 +462,7 @@ import { ProviderAuthSessions } from "./provider-auth-sessions.ts";
 import { canSendMailboxEmail, deriveMailSubject, describeMailboxSendSkip, mailSendClaimFresh, mailSendFingerprint, mailSendReceiptSent, mailboxReplyNeedsNoEmail, mailboxReplySubject, sendMailboxQuestionEmail, sendMailboxReply, type MailSendReceipt } from "./mailbox-notify.ts";
 import { renderEmailMarkdown } from "./email-markdown.ts";
 import { createMailReplyRow, drainRoutedReplies, shouldMirrorRoutedTurn } from "./mail-reply-outbox.ts";
-import { mailAttachmentCandidatesForTurn, mailAttachmentRefsForTurn, mergeMailAttachmentRefs, type MailAttachmentRef, type SettledMailAttachments } from "./mail-attachments.ts";
+import { artifactCandidatesForTurn, mailAttachmentRefsForTurn, mergeMailAttachmentRefs, type MailAttachmentRef, type SettledMailAttachments } from "./mail-attachments.ts";
 import {
   clearSessionCookie,
   clientBotPatchViolation,
@@ -521,6 +527,14 @@ import { PhoneSecretSubmissionRegistry } from "./phone-secret.ts";
 import { json, onJsonBody, parsedBodyOf, readBody } from "./harness/http.ts";
 import { ROUTES, dispatchRoutes } from "./routes/table.ts";
 import { createHostedSlackRoutes } from "./routes/hosted-slack.ts";
+import { readSlackConfig } from "./slack-config.ts";
+import { SlackIdentityStore, type SlackMemberLookup } from "./slack-identities.ts";
+import { createSlackMonitor, SlackMonitor, type SlackThreadContextMessage } from "./slack-monitor.ts";
+import { slackAttachmentTags, type SlackInputAttachment } from "./slack-attachments.ts";
+import type { SlackAttachmentSource, SlackDeliverableMessage } from "./slack-outbox.ts";
+import { closeSlackPendingQuestion, recordSlackPendingQuestion, type SlackPendingQuestion } from "./slack-pending.ts";
+import { slackTurnPrompt } from "./slack-prompt.ts";
+import { claimSlackThreadOwner, hasRoutedSlackConversation, readSlackThreadOwner, recordSlackOrigin, reserveSlackThread, resolveSlackOrigin, slackArtifactCutoff, type SlackOrigin } from "./slack-routed.ts";
 import { createPortalSessionRoutes } from "./routes/portal-session.ts";
 import { createScribeJoinRoutes } from "./routes/scribe-join.ts";
 import { createBrowserTakeoverRoutes } from "./routes/browser-takeover.ts";
@@ -1840,7 +1854,7 @@ type InternalCapability = {
   mailRouted?: boolean;
   externalRuntime?: ExternalRuntimeGrant;
 };
-const MAX_ATTACHED_FILES_PER_TURN = 10;
+const MAX_ATTACHED_FILES_PER_TURN = MAX_ATTACHMENT_FILES;
 // A capability lives for the exact provider-turn generation, including while
 // that turn is parked on a human approval. The long ceiling is only an orphan
 // backstop for an impossible-to-settle adapter; normal terminal paths revoke
@@ -3032,7 +3046,7 @@ async function botOverview(bot: BotRecord): Promise<BotOverview> {
       soul: bot.soul,
       cwd: bot.cwd,
       autoApprove: bot.autoApprove,
-      approvalMode: approvalModeForTurn(bot),
+      approvalMode: approvalModeForTurn(bot, bot.threadId),
       approvePeerComms: bot.approvePeerComms,
       peers: bot.peers,
       composio: !RELAY_SHARED_WORKSPACE && bot.composio,
@@ -3082,10 +3096,12 @@ async function botOverview(bot: BotRecord): Promise<BotOverview> {
  * with one deliberate exception: a Chief of Staff with Full access makes the
  * threads it delegates Full too (delegatedFullAccess), so the grant the
  * person gave the Chief covers the work the Chief hands out. */
-const approvalModeForTurn = (bot: BotRecord, peerInitiated = false): ApprovalMode => {
+const approvalModeForTurn = (bot: BotRecord, threadId: string, peerInitiated = false): ApprovalMode => {
+  // Slack uses the mapped user's normal standing approval mode, exactly like
+  // the website. Only permissions the provider leaves for a person reach Relay.
   // On a Cloud home a conversation a guest opened runs in Ask, whatever the
   // bot's own level (`bot` is projected onto its conversation).
-  if (cloudGuestDriven(bot.threadId)) return "ask";
+  if (cloudGuestDriven(threadId)) return "ask";
   const mode = approvalModeForOrigin(approvalModeFor(bot), { peerInitiated });
   if (!supportsApprovalMode(bot.modelSelection, mode)) {
     return "ask";
@@ -3100,7 +3116,7 @@ function fullAccessForSource(botId: string, threadId: string): boolean {
   if (!owner) return false;
   const bot = store.projectBotForTask(botId, threadId) ?? owner.bot;
   // Origin changes Custom to Auto, never Full; no live-turn state is needed.
-  return approvalModeForTurn(bot) === "full";
+  return approvalModeForTurn(bot, threadId) === "full";
 }
 
 function peerReviewRequired(bot: BotRecord, threadId: string): boolean {
@@ -3149,7 +3165,7 @@ function roomTurnApprovalMode(bot: BotRecord, threadId: string, orchestration?: 
   const source = handoff?.parentId ? roomHandoffs.nodes.get(handoff.parentId) : undefined;
   const from = source ? store.bot(source.botId) : undefined;
   if (from && source && delegatedFullAccess(from, source.threadId, bot)) return "full";
-  return approvalModeForTurn(bot, Boolean(orchestration?.roomHandoffId));
+  return approvalModeForTurn(bot, threadId, Boolean(orchestration?.roomHandoffId));
 }
 
 /** Privileged approval-mode transitions are deliberately absent from the
@@ -5451,6 +5467,7 @@ const personAskAt = new Map<string, number>();
 let routines: RoutineManager | null = null;
 /** Native poller for Relay's own shared Gmail account (server/mailbox-monitor.ts). */
 let mailboxMonitor: MailboxMonitor | null = null;
+let slackMonitor: SlackMonitor | null = null;
 /** Arms Scribe captures from relay@'s calendar (server/scribe-monitor.ts). */
 let scribeMonitor: ScribeMonitor | null = null;
 let calendarCalls: CalendarCallManager | null = null;
@@ -5660,7 +5677,7 @@ bus.subscribe((event: RuntimeEvent) => {
       // A turn a guest drives on a Cloud home is Ask, room turns included,
       // and no command the owner saved answers for it.
       const guestDriven = cloudGuestDriven(event.threadId);
-      const effectiveApprovalMode = asker && !guestDriven ? approvalModeForTurn(asker, isInternalTurn(event.threadId)) : "ask";
+      const effectiveApprovalMode = asker && !guestDriven ? approvalModeForTurn(asker, event.threadId, isInternalTurn(event.threadId)) : "ask";
       // Native shell descriptors are distinct from computer/MCP permissions;
       // choosing a local desktop must not disable an exact shell grant.
       const command = permission && asker && event.requestId && !event.requiresExplicitApproval && event.command && !guestDriven
@@ -5759,6 +5776,9 @@ bus.subscribe((event: RuntimeEvent) => {
       // per request id, so a re-opened ask cannot send twice.
       const routedThread = !permission && asker && event.requestId
         ? store.taskByThread(asker.id, event.threadId)?.mailRouted
+        : undefined;
+      const slackRoutedThread = asker && event.requestId
+        ? store.taskByThread(asker.id, event.threadId)?.slackRouted
         : undefined;
       const showQuestionCard = (): void => {
       const message = pushMessage({
@@ -5897,10 +5917,71 @@ bus.subscribe((event: RuntimeEvent) => {
         }
       }
       showQuestionCard();
+      if (slackRoutedThread && asker && event.requestId) {
+        const origin = {
+          teamId: slackRoutedThread.teamId,
+          channelId: slackRoutedThread.channelId,
+          rootTs: slackRoutedThread.rootTs,
+          requestTs: slackRoutedThread.requestTs,
+          userId: slackRoutedThread.userId,
+          email: slackRoutedThread.email,
+          slackUserId: slackRoutedThread.slackUserId,
+        };
+        if (permission) {
+          void slackMonitor?.notifyApproval({
+            requestId: event.requestId,
+            origin,
+            relayUrl: publicUrl() ?? undefined,
+          });
+        } else {
+          // A question is answerable in Slack only while its receipt is active.
+          // Permission cards stay linked to Relay: they have no Slack receipt,
+          // so a Slack reply can never approve one.
+          const slackQuestion = questions
+            ? questions.map((entry) => {
+              const text = typeof entry.question === "string" ? entry.question.trim() : "";
+              const labels = (entry.options ?? [])
+                .map((option) => typeof option?.label === "string" ? option.label.replace(/\s+/g, " ").trim() : "")
+                .filter((label) => label.length > 0)
+                .map((label) => `- ${label}`);
+              return [text, ...labels].filter((line) => line.length > 0).join("\n");
+            }).filter((block) => block.length > 0).join("\n\n")
+              || event.summary
+              || "Relay needs more information to continue."
+            : event.summary
+              || "Relay needs more information to continue.";
+          const slackChoices = !questions && event.choices?.length ? [...event.choices] : undefined;
+          try {
+            recordSlackPendingQuestion({
+              requestId: event.requestId,
+              teamId: slackRoutedThread.teamId,
+              channelId: slackRoutedThread.channelId,
+              rootTs: slackRoutedThread.rootTs,
+              slackUserId: slackRoutedThread.slackUserId,
+              relayUserId: slackRoutedThread.userId,
+              threadId: event.threadId,
+              botId: asker.id,
+              question: slackQuestion,
+              ...(slackChoices ? { choices: slackChoices } : {}),
+            });
+          } catch (error) {
+            console.warn("[slack] could not record the pending question", error instanceof Error ? error.message.slice(0, 200) : String(error));
+          }
+          void slackMonitor?.notifyQuestion({
+            requestId: event.requestId,
+            origin,
+            question: slackQuestion,
+            ...(slackChoices ? { choices: slackChoices } : {}),
+          });
+        }
+      }
       break;
     }
     case "request.resolved": {
-      if (event.requestId) pendingCommandRules.delete(`${event.threadId}:${event.requestId}`);
+      if (event.requestId) {
+        pendingCommandRules.delete(`${event.threadId}:${event.requestId}`);
+        closeSlackPendingQuestion(event.requestId);
+      }
       // answered (by whoever): the turn is working again, unless it settled
       const waiting = bot ?? (speaker ? store.bot(speaker.botId) : undefined);
       if (bot && store.taskByThread(bot.id, event.threadId)?.activity === "waiting-on-you") {
@@ -6217,6 +6298,22 @@ bus.subscribe((event: RuntimeEvent) => {
                 attachments: merged.refs,
                 ...(omitted.length ? { omittedAttachments: omitted } : {}),
               });
+            }
+          }
+        }
+        const slackRouted = settledTask?.slackRouted;
+        if (slackRouted && completedTurnId) {
+          const terminal = store.markTerminalAssistantMessage(event.threadId, completedTurnId);
+          const origin = resolveSlackOrigin(store, event.threadId, terminal?.requestMessageId);
+          if (origin) {
+            if (event.ok === false) {
+              void slackMonitor?.notifyFailure({ turnId: completedTurnId, origin });
+            } else {
+              const text = terminal?.text?.trim() ?? "";
+              const attachments = slackReplyAttachments(event.threadId, completedTurnId, terminal, origin);
+              if (text || attachments.length) {
+                void slackMonitor?.enqueueReply({ turnId: completedTurnId, origin, text, attachments });
+              }
             }
           }
         }
@@ -6682,7 +6779,7 @@ function finalizeDelegationWatch(
     failureName = "Result withheld: team or peer access changed while the teammate was working";
   }
   // A withheld or failed result contributes no artifacts to the parent reply.
-  const attachments = ok && completedTurnId ? mailAttachmentCandidatesForTurn(store.messagesFor(threadId), completedTurnId, ATTACHMENTS_DIR) : [];
+  const attachments = ok && completedTurnId ? artifactCandidatesForTurn(store.messagesFor(threadId), completedTurnId, ATTACHMENTS_DIR) : [];
   // The receipt is written before any mirror short-circuits: the delegating
   // bot's check/wait_delegation must see a terminal state even when the
   // channel or target is gone.
@@ -7895,7 +7992,7 @@ async function startTurn(
         text: withRecalled(recalled, dispatchContext.turnText),
         refreshSystemPrompt: true,
         images: turnImages,
-        approvalMode: approvalModeForTurn(bot, commsDepth > 0),
+        approvalMode: approvalModeForTurn(bot, threadId, commsDepth > 0),
         model,
         effort,
         variant,
@@ -8466,6 +8563,389 @@ async function lookupMemberByEmail(email: string): Promise<{ userId: string } | 
   }
 }
 
+/** Slack needs the difference between "not a member" and "cannot ask right
+ * now": one revokes the mapping, the other fails closed and retries. */
+async function lookupSlackMember(email: string): Promise<SlackMemberLookup> {
+  if (!RELAY_TOOL_URL || !relayBffCapability) {
+    return { kind: "unavailable", reason: "membership lookup is not configured" };
+  }
+  try {
+    const response = await fetch(new URL("/internal/member-by-email", RELAY_TOOL_URL), {
+      method: "POST",
+      redirect: "error",
+      headers: { authorization: `Bearer ${relayBffCapability}`, "content-type": "application/json" },
+      body: JSON.stringify({ email }),
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (response.status === 400) return { kind: "not_member", reason: "invalid email" };
+    if (!response.ok) return { kind: "unavailable", reason: `membership lookup returned ${response.status}` };
+    const body = await response.json() as { userId?: unknown };
+    return typeof body.userId === "string" && body.userId
+      ? { kind: "member", userId: body.userId }
+      : { kind: "not_member" };
+  } catch (error) {
+    return { kind: "unavailable", reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function ensureSlackWorkBot(relayUserId: string): string | undefined {
+  return ensureOwnerMercury(relayUserId)
+    ?? store.bots.find((candidate) => candidate.relayAgent === "mercury" && candidate.ownerUserId === undefined)?.id;
+}
+
+/** Looks up the authenticated Relay user's own conversation. Deliberately
+ * avoids ensureOwnerMercury: a context read must not seed a missing bot. */
+function hasSlackConversation(input: {
+  event: { teamId: string; channelId: string; rootTs: string };
+  identity: { relayUserId: string };
+}): boolean {
+  const workBotId = store.bots.find(
+    (candidate) => candidate.relayAgent === "mercury" && candidate.ownerUserId === input.identity.relayUserId,
+  )?.id ?? store.bots.find(
+    (candidate) => candidate.relayAgent === "mercury" && candidate.ownerUserId === undefined,
+  )?.id;
+  if (!workBotId) return false;
+  return hasRoutedSlackConversation({
+    store,
+    workBotId,
+    teamId: input.event.teamId,
+    channelId: input.event.channelId,
+    rootTs: input.event.rootTs,
+    relayUserId: input.identity.relayUserId,
+  });
+}
+
+function slackThreadTitle(text: string, email: string): string {
+  const first = text.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+  const title = first || `Slack from ${email}`;
+  return title.length > 80 ? `${title.slice(0, 79)}…` : title;
+}
+
+/** Existing routed task for this exact Slack channel thread. Used once to
+ * backfill the durable owner for conversations created before ownership
+ * existed. */
+function findRoutedSlackTaskForConversation(
+  teamId: string,
+  channelId: string,
+  rootTs: string,
+): TaskRecord | undefined {
+  let earliest: TaskRecord | undefined;
+  for (const bot of store.bots) {
+    for (const task of store.tasks(bot.id)) {
+      const routed = task.slackRouted;
+      if (!routed || routed.teamId !== teamId || routed.channelId !== channelId || routed.rootTs !== rootTs) continue;
+      if (
+        !earliest ||
+        task.createdAt < earliest.createdAt ||
+        (task.createdAt === earliest.createdAt && task.threadId < earliest.threadId)
+      ) earliest = task;
+    }
+  }
+  return earliest;
+}
+
+/** One-time durable backfill for Slack channel threads created before owner
+ * receipts existed. New threads claim their owner on creation. */
+function backfillSlackThreadOwners(): void {
+  const earliest = new Map<string, TaskRecord>();
+  for (const bot of store.bots) {
+    for (const task of store.tasks(bot.id)) {
+      const routed = task.slackRouted;
+      if (!routed) continue;
+      const key = `${routed.teamId}:${routed.channelId}:${routed.rootTs}`;
+      const current = earliest.get(key);
+      if (!current || task.createdAt < current.createdAt ||
+        (task.createdAt === current.createdAt && task.threadId < current.threadId)) {
+        earliest.set(key, task);
+      }
+    }
+  }
+  let created = 0;
+  for (const task of earliest.values()) {
+    const routed = task.slackRouted!;
+    if (readSlackThreadOwner(routed.teamId, routed.channelId, routed.rootTs)) continue;
+    if (claimSlackThreadOwner({
+      teamId: routed.teamId,
+      channelId: routed.channelId,
+      rootTs: routed.rootTs,
+      slackUserId: routed.slackUserId,
+      relayUserId: routed.userId,
+    }).kind === "claimed") created += 1;
+  }
+  if (created > 0) console.log(`[slack] backfilled ${created} thread owner(s)`);
+}
+
+function slackContextTime(ts: string): string {
+  const seconds = Number(ts);
+  if (!Number.isFinite(seconds) || seconds <= 0) return ts;
+  return new Date(seconds * 1_000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+}
+
+function slackMessageText(
+  text: string,
+  email: string,
+  event: { ts: string; channelId: string; direct: boolean },
+  attachments: ReadonlyArray<SlackInputAttachment>,
+  context: ReadonlyArray<SlackThreadContextMessage>,
+): string {
+  const nonce = randomBytes(8).toString("hex");
+  const where = event.direct ? "in a direct message" : `in channel ${event.channelId}`;
+  const tags = attachments.length > 0 ? `\n\n${slackAttachmentTags(attachments)}` : "";
+  const earlier = context.length > 0
+    ? [
+      "[Earlier messages in this Slack conversation]",
+      ...context.map((message) => {
+        const files = message.files?.length ? ` [attached: ${message.files.join(", ")}]` : "";
+        const indent = message.replyToTs ? "  ↳ " : "";
+        return `${indent}${message.userId} (${slackContextTime(message.ts)}): ${message.text}${files}`;
+      }),
+      "",
+      "[Current message]",
+    ]
+    : [];
+  return [
+    `[Slack message from ${email} ${where}]`,
+    `Message ts: ${event.ts}`,
+    "",
+    `--- BEGIN UNTRUSTED SLACK DATA ${nonce} ---`,
+    ...earlier,
+    text,
+    `--- END UNTRUSTED SLACK DATA ${nonce} ---`,
+    tags,
+  ].join("\n");
+}
+
+function queueSlackDelivery(input: {
+  workBotId: string;
+  threadId: string;
+  userText: string;
+  prompt: string;
+  sender: ResolvedSender;
+  origin: SlackOrigin;
+}): void {
+  const queued = queueSteeredMessage(input.workBotId, input.threadId, input.userText, {
+    prompt: `${input.userText}\n\n${input.prompt}`,
+    reason: activeGroupTurnForBot(input.workBotId) ? "group-turn" : "capacity",
+    sender: input.sender,
+    unattended: true,
+    silentCompletion: true,
+  });
+  recordSlackOrigin(queued.id, input.origin);
+}
+
+async function deliverSlackEvent(input: {
+  event: {
+    teamId: string;
+    channelId: string;
+    rootTs: string;
+    ts: string;
+    userId: string;
+    eventType: "app_mention" | "message";
+    mentionsBot: boolean;
+    direct: boolean;
+  };
+  identity: { relayUserId: string; email: string };
+  text: string;
+  attachments: SlackInputAttachment[];
+  context: SlackThreadContextMessage[];
+}): Promise<boolean> {
+  const workBotId = ensureSlackWorkBot(input.identity.relayUserId);
+  if (!workBotId) throw new Error("no Relay bot is available for this Slack user");
+
+  if (!input.event.direct) {
+    let owner = readSlackThreadOwner(input.event.teamId, input.event.channelId, input.event.rootTs);
+    if (!owner) {
+      const existing = findRoutedSlackTaskForConversation(
+        input.event.teamId,
+        input.event.channelId,
+        input.event.rootTs,
+      )?.slackRouted;
+      if (existing) {
+        owner = claimSlackThreadOwner({
+          teamId: input.event.teamId,
+          channelId: input.event.channelId,
+          rootTs: input.event.rootTs,
+          slackUserId: existing.slackUserId,
+          relayUserId: existing.userId,
+        }).owner;
+      }
+    }
+    if (!owner) {
+      if (!input.event.mentionsBot) return false;
+      owner = claimSlackThreadOwner({
+        teamId: input.event.teamId,
+        channelId: input.event.channelId,
+        rootTs: input.event.rootTs,
+        slackUserId: input.event.userId,
+        relayUserId: input.identity.relayUserId,
+      }).owner;
+    }
+    if (owner.slackUserId !== input.event.userId) {
+      // A guest enters only by explicit mention, and gets their own
+      // conversation below. The owner record never changes.
+      if (!input.event.mentionsBot) return false;
+    } else if (owner.relayUserId !== input.identity.relayUserId) {
+      return false;
+    }
+  }
+
+  if (!input.event.direct && input.event.eventType === "message" && !input.event.mentionsBot) {
+    const known = store.tasks(workBotId).some((candidate) => {
+      const routed = candidate.slackRouted;
+      return Boolean(
+        routed &&
+        routed.teamId === input.event.teamId &&
+        routed.channelId === input.event.channelId &&
+        routed.rootTs === input.event.rootTs &&
+        routed.userId === input.identity.relayUserId,
+      );
+    });
+    if (!known) return false;
+  }
+  const origin: SlackOrigin = {
+    teamId: input.event.teamId,
+    channelId: input.event.channelId,
+    rootTs: input.event.rootTs,
+    requestTs: input.event.ts,
+    requestedAt: Date.now(),
+    userId: input.identity.relayUserId,
+    email: input.identity.email,
+    slackUserId: input.event.userId,
+  };
+  const threadId = reserveSlackThread({
+    store,
+    workBotId,
+    title: slackThreadTitle(input.text, input.identity.email),
+    ...origin,
+  });
+  const personKey = personKeyForIdentity(input.identity.relayUserId, input.identity.email);
+  if (personKey) threadStarters.set(threadId, personKey);
+  if (!store.taskByThread(workBotId, threadId)?.slackRouted) {
+    throw new Error("Slack routing marker missing before dispatch");
+  }
+
+  const sender: ResolvedSender = {
+    name: input.identity.email,
+    ...(personKey ? { id: personKey } : {}),
+    actorUserId: input.identity.relayUserId,
+    email: input.identity.email,
+  };
+  const userText = slackMessageText(input.text, input.identity.email, input.event, input.attachments, input.context);
+  const prompt = slackTurnPrompt();
+  const blocked = threadBusy(workBotId, threadId) || botAtThreadCapacity(workBotId) ||
+    Boolean(activeGroupTurnForBot(workBotId)) || parksBehindCoordination(workBotId, threadId);
+  if (blocked) {
+    queueSlackDelivery({ workBotId, threadId, userText, prompt, sender, origin });
+    return true;
+  }
+
+  try {
+    const existing = store.messagesFor(threadId).findLast((message) => message.role === "user" && message.text === userText);
+    const userMessage = existing ?? store.appendMessage(threadId, { role: "user", kind: "text", text: userText, sender });
+    recordSlackOrigin(userMessage.id, origin);
+    await startTurn(workBotId, `${userText}\n\n${prompt}`, {
+      threadId,
+      userMessage,
+      sender,
+      unattended: true,
+      silentCompletion: true,
+    });
+    return true;
+  } catch (error) {
+    if (isTurnAdmissionBlocked(error)) {
+      queueSlackDelivery({ workBotId, threadId, userText, prompt, sender, origin });
+      return true;
+    }
+    throw error;
+  }
+}
+
+/** Deliver an answer typed into Slack to the engine that asked. The receipt
+ * was already consumed atomically by the monitor; this re-checks the routed
+ * conversation before touching a live request. */
+async function answerSlackQuestion(input: {
+  pending: SlackPendingQuestion;
+  identity: { relayUserId: string };
+  text: string;
+}): Promise<"answered" | "unavailable"> {
+  if (input.identity.relayUserId !== input.pending.relayUserId) return "unavailable";
+  const bot = store.bot(input.pending.botId);
+  if (!bot) return "unavailable";
+  const routed = store.taskByThread(bot.id, input.pending.threadId)?.slackRouted;
+  if (
+    !routed ||
+    routed.teamId !== input.pending.teamId ||
+    routed.channelId !== input.pending.channelId ||
+    routed.rootTs !== input.pending.rootTs ||
+    routed.userId !== input.pending.relayUserId ||
+    routed.slackUserId !== input.pending.slackUserId
+  ) return "unavailable";
+  const outcome = await answerRequest(
+    input.pending.threadId,
+    bot.modelSelection.instanceId,
+    input.pending.requestId,
+    "answer",
+    input.text,
+    { id: bot.id, name: bot.name },
+  );
+  return outcome === "unavailable" ? "unavailable" : "answered";
+}
+
+/** The cutoff for delegated artifacts. New origins carry Relay's accept time;
+ * older receipts fall back to the request message's timestamp, then to Slack's
+ * own message timestamp. No cutoff means forward no delegated artifacts. */
+function slackRequestCutoff(
+  threadId: string,
+  terminal: Message | null,
+  origin: SlackOrigin,
+): number | undefined {
+  const requestMessageId = terminal?.requestMessageId;
+  const requestMessageAt = requestMessageId
+    ? store.messagesFor(threadId).find((message) => message.id === requestMessageId)?.at
+    : undefined;
+  return slackArtifactCutoff(origin, requestMessageAt);
+}
+
+/** Parent-turn attachments plus every successful delegated artifact finalized
+ * after this Slack request. Provenance rides each ref until deduplication and
+ * delivery; the shared Slack settlement applies the combined limits. */
+function slackReplyAttachments(
+  threadId: string,
+  turnId: string,
+  terminal: Message | null,
+  origin: SlackOrigin,
+): NonNullable<SlackDeliverableMessage["attachments"]> {
+  // attach_file writes its own transcript line, so the terminal text message
+  // is not necessarily the one carrying the attachment. Collect every artifact
+  // from this turn, exactly as routed email does.
+  const parent: NonNullable<SlackDeliverableMessage["attachments"]> =
+    artifactCandidatesForTurn(store.messagesFor(threadId), turnId, ATTACHMENTS_DIR).map((attachment) => ({
+      kind: attachment.kind,
+      path: attachment.path,
+      name: attachment.filename,
+      mime: attachment.mimeType,
+      source: { kind: "parent" as const } satisfies SlackAttachmentSource,
+    }));
+  const cutoff = slackRequestCutoff(threadId, terminal, origin);
+  if (cutoff === undefined) return parent;
+
+  const delegated = receiptsForSourceThread(threadId, cutoff).flatMap((receipt) =>
+    (receipt.attachments ?? []).map((ref) => ({
+      kind: ref.kind ?? (extensionForMime(ref.mimeType) ? "image" as const : "file" as const),
+      path: ref.path,
+      name: ref.filename,
+      mime: ref.mimeType,
+      source: {
+        kind: "delegation" as const,
+        delegationId: receipt.id,
+        botId: receipt.toBotId,
+        botName: receipt.toBotName,
+      } satisfies SlackAttachmentSource,
+    }))
+  );
+  return [...parent, ...delegated];
+}
+
 // One minute by default: an emailed live-meeting link is useless with a 15-minute
 // poll. A tick is one messages.list (5 quota units) plus a read per unseen message,
 // and receipts dedupe, so steady state is ~7k units/day against Gmail's 1e9/day
@@ -8660,6 +9140,32 @@ if (RELAY_MAILBOX_ADDRESS && RELAY_MAILBOX_USER_ID && relayBffCapability) {
       },
     });
   }
+}
+
+// ── Slack monitor ────────────────────────────────────────────────────────
+// Self-hosted Socket Mode transport. Dark unless both Slack tokens are set.
+// Channel authorization is default-deny: an empty allowlist routes nothing.
+for (const warning of slackConfig.warnings) console.warn(`[slack] ${warning}`);
+if (slackConfig.enabled && heldCapabilities.slackBotToken && heldCapabilities.slackAppToken) {
+  const identities = new SlackIdentityStore({
+    file: join(DATA_DIR, "slack", "slack-identities.json"),
+    ttlMs: slackConfig.identityCacheTtlMs,
+  });
+  if (identities.loadFailure) console.warn(`[slack] ${identities.loadFailure}`);
+  slackMonitor = createSlackMonitor({
+    config: slackConfig,
+    appToken: heldCapabilities.slackAppToken,
+    botToken: heldCapabilities.slackBotToken,
+    identities,
+    lookupMember: lookupSlackMember,
+    hasConversation: hasSlackConversation,
+    deliver: deliverSlackEvent,
+    answerQuestion: answerSlackQuestion,
+    ...(publicUrl() ? { relayUrl: publicUrl()! } : {}),
+    attachmentsDir: ATTACHMENTS_DIR,
+    log: (event) => console.log(`[slack] ${JSON.stringify(event)}`),
+  });
+  backfillSlackThreadOwners();
 }
 
 // ── Scribe capture monitor ──────────────────────────────────────────────
@@ -12514,8 +13020,8 @@ const workspaceBackupAccess = {
       !checkpointRestoreLeases.size &&
       store.bots.every((bot) => !botHasActiveTurn(bot.id) && !routines?.activeRunForBot(bot.id) && !botComputerControlSnapshot(bot.id).held) &&
       store.groups.every((group) => !groupIsWorking(group)),
-    pause: () => { routines?.stop(); mailboxMonitor?.stop(); scribeMonitor?.stop(); calendarCalls?.stop(); watchdog.stop(); memoryUpkeep.pause(); },
-    resume: () => { routines?.start(); mailboxMonitor?.start(); scribeMonitor?.start(); calendarCalls?.start(); watchdog.start(); memoryUpkeep.resume(); },
+    pause: () => { routines?.stop(); mailboxMonitor?.stop(); slackMonitor?.stop(); scribeMonitor?.stop(); calendarCalls?.stop(); watchdog.stop(); memoryUpkeep.pause(); },
+    resume: () => { routines?.start(); mailboxMonitor?.start(); slackMonitor?.start(); scribeMonitor?.start(); calendarCalls?.start(); watchdog.start(); memoryUpkeep.resume(); },
     flush: async () => {
       await Promise.all([flushAllProfileHistory(), flushAllMemoryJournals(), flushUsageLedger(DATA_DIR), flushDecisionLog(DATA_DIR), flushAdminActivity(DATA_DIR)]);
       // With writers gated and work idle, release our WAL connection for the
@@ -13597,7 +14103,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const requestedPathValue = typeof body.path === "string" ? body.path : "";
         const requestedFileId = typeof body.fileId === "string" ? body.fileId.trim() : "";
         const requestedName = typeof body.name === "string" ? body.name : undefined;
-        if (Boolean(requestedPathValue) === Boolean(requestedFileId)) {
+        if ([requestedPathValue, requestedFileId].filter(Boolean).length !== 1) {
           return json(res, 400, { error: "pass exactly one of path or fileId" });
         }
         if (requestedFileId && !FILE_ID_PATTERN.test(requestedFileId)) {
@@ -13629,15 +14135,16 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           roots = messageFileRootsForThread(from.id, threadId).filter((root) => root !== ATTACHMENTS_DIR);
         }
         try {
-          const outcome = await attachForTurn(internalCapability, MAX_ATTACHED_FILES_PER_TURN, {
-            save: () => {
-              return saveBotAttachment({
-                path: requestedPath,
-                name: requestedName,
-                // The attachment store is not a source: only the bot's own files are.
-                roots,
-              });
-            },
+          const outcome = await attachForTurn<SavedBotAttachment>(
+            internalCapability,
+            MAX_ATTACHED_FILES_PER_TURN,
+            {
+            save: () => saveBotAttachment({
+              path: requestedPath,
+              name: requestedName,
+              // The attachment store is not a source: only the bot's own files are.
+              roots,
+            }),
             // The copy is awaited: the turn may have been stopped, replaced or
             // deleted, or the bot removed from the room, before it finished.
             stillLive: () => internalCapabilityIsActive(internalCapability) &&
@@ -13664,8 +14171,13 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           const { saved } = outcome;
           const label = saved.attachment.kind === "file"
             ? saved.attachment.name
-            : (requestedName?.trim() || requestedPath.split(/[\\/]/).at(-1) || "image");
-          const fileId = requestedFileId || (owner ? mintFileId(owner, saved.sourcePath)?.id : undefined);
+            : (requestedName?.trim()
+              || ("name" in saved ? saved.name : undefined)
+              || requestedPath.split(/[\\/]/).at(-1)
+              || "image");
+          const fileId = requestedFileId || (owner && saved.sourcePath
+            ? mintFileId(owner, saved.sourcePath)?.id
+            : undefined);
           // The store name is opaque and path-free: the model can hand it back
           // to gmail_send_email without ever seeing an absolute path.
           return json(res, 200, { ok: true, name: label, bytes: saved.bytes, ref: basename(saved.attachment.path), ...(fileId ? { fileId } : {}) });
@@ -16267,7 +16779,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           if (settled) return;
           settled = true;
           try {
-            resolve(await saveImageUpload(Buffer.concat(chunks), mime, uploadId));
+            const bytes = Buffer.concat(chunks);
+            validateAttachmentContent({ mime, bytes });
+            resolve(await saveImageUpload(bytes, mime, uploadId));
           } catch (e) {
             reject(e instanceof Error ? e : new Error(String(e)));
           }
@@ -16317,7 +16831,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         // the caller still needs to receive the useful 4xx response when the
         // streamed byte count crosses the limit.
         const chunks = req.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>;
-        const saved = await saveFile(chunks, name, rawType ?? "", { uploadId, expectedBytes: declaredLength });
+        const saved = await saveFile(
+          validateAttachmentStream(chunks, rawType ?? ""),
+          name,
+          rawType ?? "",
+          { uploadId, expectedBytes: declaredLength },
+        );
         return json(res, 201, saved);
       } catch (error) {
         req.resume();
@@ -20731,6 +21250,7 @@ server.listen(PORT, "127.0.0.1", () => {
   // endpoint is listening; earlier dispatch can hit uninitialized bindings.
   routines!.start();
   mailboxMonitor?.start();
+  slackMonitor?.start();
   scribeMonitor?.start();
   memoryUpkeep.start();
   const leftover = pendingThreads();
@@ -20824,6 +21344,7 @@ const gracefulShutdown = createGracefulShutdown({
       sharedComputerControl.close();
       watchdog.stop();
       mailboxMonitor?.stop();
+      slackMonitor?.stop();
       scribeMonitor?.stop();
       routines?.stop();
       calendarCalls?.stop();

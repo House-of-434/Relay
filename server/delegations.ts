@@ -18,6 +18,7 @@ import { writeFileAtomic } from "./atomic.ts";
 import { getOrCreateChannel, mirrorExchange, type CommsBus } from "./comms-visibility.ts";
 import { DATA_DIR } from "./config.ts";
 import { newId } from "./contracts.ts";
+import type { ArtifactKind } from "./mail-attachments.ts";
 import { peerApprovalFailure, requestPeerApproval, type ApprovalBus, type PeerApprovalFailure } from "./peer-approval.ts";
 import { canAccessTeam, peerAllowed } from "./peer-roster.ts";
 import { type BotRecord, type GroupRecord, type Message, type Store } from "./store.ts";
@@ -82,6 +83,9 @@ export interface DelegationAttachmentRef {
   path: string;
   filename: string;
   mimeType: string;
+  /** Added with the all-artifact collector. Older receipts have no kind and
+   * stay documents. */
+  kind?: ArtifactKind;
 }
 
 /** The durable terminal record of one handoff: what the delegating bot reads
@@ -217,11 +221,12 @@ function cleanAttachments(value: unknown): DelegationAttachmentRef[] | undefined
   const seen = new Set<string>();
   for (const entry of value) {
     if (!isRecord(entry)) continue;
-    const { path, filename, mimeType } = entry;
+    const { path, filename, mimeType, kind } = entry;
     if (typeof path !== "string" || !path || typeof filename !== "string" || !filename ||
         typeof mimeType !== "string" || !mimeType || seen.has(path)) continue;
+    if (kind !== undefined && kind !== "image" && kind !== "file" && kind !== "audio") continue;
     seen.add(path);
-    out.push({ path, filename, mimeType });
+    out.push({ path, filename, mimeType, ...(kind ? { kind } : {}) });
     if (out.length >= 10) break;
   }
   return out.length ? out : undefined;
@@ -384,12 +389,16 @@ export function findDelegationReceipt(id: string): DelegationReceipt | null {
   return receipts.find((receipt) => receipt.id === id) ?? null;
 }
 
-/** Receipts for one source thread that finalized at or after `sinceMs` and
- * carry explicit artifacts. Used to aggregate every child reply into the
- * parent turn's email, even when several delegations settle concurrently. */
+/** Receipts for one source thread that finished successfully at or after
+ * `sinceMs` and carry explicit artifacts. Used to aggregate every child reply
+ * into the parent turn's reply, even when several delegations settle
+ * concurrently. Failed or abandoned work contributes nothing. */
 export function receiptsForSourceThread(sourceThreadId: string, sinceMs: number): DelegationReceipt[] {
   return receipts.filter((receipt) =>
-    receipt.sourceThreadId === sourceThreadId && receipt.finishedAt >= sinceMs && Boolean(receipt.attachments?.length));
+    receipt.sourceThreadId === sourceThreadId &&
+    receipt.status === "done" &&
+    receipt.finishedAt >= sinceMs &&
+    Boolean(receipt.attachments?.length));
 }
 
 /** A still-queued task's routing info, or null once it dispatched/settled. */
@@ -1195,6 +1204,7 @@ export function buildDelegationRevivalPrompt(targetName: string): string {
   return [
     "[A delegated task just completed]",
     `The task you delegated to @${targetName} has finished, and their reply is now in this conversation.`,
+    "Files produced by successful delegated tasks are automatically carried forward with the delegation result and delivered to the originating conversation when applicable. You do not need to recreate or reattach those files. You can reference them in your final response.",
     "Pick the work back up: review the reply, then answer the user with the outcome — lead with the concrete result and say what happens next. Do not re-delegate the same task.",
   ].join("\n\n");
 }

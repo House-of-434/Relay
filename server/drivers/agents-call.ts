@@ -489,10 +489,16 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
   if (name === "attach_file") {
     const path = typeof args.path === "string" ? args.path.trim() : "";
     const fileId = typeof args.fileId === "string" ? args.fileId.trim() : "";
-    if (!path === !fileId) return { text: "attach_file needs exactly one of path or fileId.", isError: true };
+    if ([path, fileId].filter(Boolean).length !== 1) {
+      return { text: "attach_file needs exactly one of path or fileId.", isError: true };
+    }
     const { ok, body } = await apiResponse("/api/internal/attach-file", {
       method: "POST",
-      body: JSON.stringify({ ...(path ? { path } : {}), ...(fileId ? { fileId } : {}), ...(typeof args.name === "string" ? { name: args.name } : {}) }),
+      body: JSON.stringify({
+        ...(path ? { path } : {}),
+        ...(fileId ? { fileId } : {}),
+        ...(typeof args.name === "string" ? { name: args.name } : {}),
+      }),
     });
     if (!ok) return { text: String(body.error ?? "Could not attach that file."), isError: true };
     const name = String(body.name ?? "the file");

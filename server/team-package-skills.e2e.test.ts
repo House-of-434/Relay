@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-relay.ts";
@@ -37,6 +37,10 @@ it("transfers only selected skills disabled, preserves originals, and rolls back
     // Fail the protected skill write after bot creation, using only this
     // fixture's disposable filesystem. The import must remove its new bot.
     const obstacle = join(fixture.info.dataDir, "skill-state");
+    // The fixture boots with shipped agents, which create this directory for
+    // their skill state. Clear it so the import's new bot still hits the
+    // deliberate write failure.
+    rmSync(obstacle, { recursive: true, force: true });
     expect(existsSync(obstacle)).toBe(false);
     writeFileSync(obstacle, "fixture-only write failure", { mode: 0o600 });
     await expect(post("/api/teams/import", document)).rejects.toThrow();

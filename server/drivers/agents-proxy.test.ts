@@ -787,6 +787,7 @@ describe("agents-proxy MCP surface", () => {
     expect(lastAttachBody).toEqual({ path: "/home/cua/workspace/report.pdf", name: "Q3 report.pdf" });
     await callTool("attach_file", { path: "clip.mp4" });
     expect(lastAttachBody).toEqual({ path: "clip.mp4" });
+    expect((await callTool("attach_file", { path: "a.png", fileId: "file_abc123" })).result.isError).toBe(true);
   });
 
   it("attach_file hands a refusal to the model so it can fix the file and retry", async () => {

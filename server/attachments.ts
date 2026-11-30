@@ -22,6 +22,10 @@ export const ATTACHMENTS_DIR = join(DATA_DIR, "attachments");
  * is ever buffered, matching the composer's existing size discipline. */
 export const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
+/** One message or turn may carry at most this many attachments. Shared by the
+ * composer, Slack input, and bot attach_file paths. */
+export const MAX_ATTACHMENT_FILES = 10;
+
 /** Shared documents are deliberately smaller than Cloudflare's transport
  * ceiling. This is a local inbox, not unbounded remote storage. */
 export const FILE_MAX_BYTES = 25 * 1024 * 1024;
@@ -67,7 +71,7 @@ function invalidateAttachmentAccounting(): void {
 
 /** Mimes the endpoint accepts, mapped to the extension stored on disk.
  * Sniffing is not attempted — a lie here only changes the filename. */
-const IMAGE_MIMES: Record<string, string> = {
+export const IMAGE_MIMES: Readonly<Record<string, string>> = {
   "image/png": ".png",
   "image/jpeg": ".jpg",
   "image/gif": ".gif",
@@ -79,7 +83,7 @@ const IMAGE_MIMES: Record<string, string> = {
  * out. Office/OpenDocument packages are allowed because they are documents,
  * despite using ZIP internally. The claimed mime determines the extension;
  * an attacker-controlled filename never does. */
-const FILE_MIMES: Readonly<Record<string, string>> = {
+export const FILE_MIMES: Readonly<Record<string, string>> = {
   "image/png": ".png",
   "image/jpeg": ".jpg",
   "image/gif": ".gif",

@@ -324,6 +324,7 @@ describe("routed mail message and prompt", () => {
     expect(prompt).toContain("approve for me");
     expect(prompt).toContain("Website or code work goes to Scout via coordinate_bots");
     expect(prompt).toContain("Scout cannot see this email");
+    expect(prompt).toContain("Don't use OpenUI.");
     expect(prompt).not.toContain(body);
     expect(prompt).not.toContain("Pitch deck");
     expect(prompt).not.toContain(BOB.email);

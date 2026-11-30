@@ -1168,7 +1168,7 @@
     },
     {
       "name": "propose_calendar_invite",
-      "description": "Ask the user to confirm creating an event with attendees on their primary calendar. Pass the complete event exactly as it should be created; the card shows the summary, time, and attendees. On confirmation the event is created and invitations are emailed together — there is no separate notify step. Read the result: granted Full Access may apply the change immediately. If applied, continue the requested work without another confirmation. Only a pending result requires ending the turn and waiting for the in-app decision. Never claim success from the permission mode alone; report failed or cancelled results honestly. This does not elevate another bot's execution permissions.",
+      "description": "Ask the user to confirm creating an event with attendees on their primary calendar. Pass the complete event exactly as it should be created; the card shows the summary, time, and attendees. Set createMeet true only when the user explicitly asked for an interview, video call, or remote meeting, so Google adds a Meet link. On confirmation the event is created and invitations are emailed together — there is no separate notify step. Read the result: granted Full Access may apply the change immediately. If applied, continue the requested work without another confirmation. Only a pending result requires ending the turn and waiting for the in-app decision. Never claim success from the permission mode alone; report failed or cancelled results honestly. This does not elevate another bot's execution permissions.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1253,6 +1253,10 @@
             "type": "string",
             "maxLength": 64,
             "description": "IANA time zone for the event."
+          },
+          "createMeet": {
+            "type": "boolean",
+            "description": "Add a Google Meet link. Only when the user explicitly asked for an interview, video call, or remote meeting; never by default."
           },
           "reason": {
             "type": "string",

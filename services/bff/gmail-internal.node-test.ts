@@ -15,6 +15,7 @@ import {
   __resetGmailMessageCacheForTests,
   evictCachedGmailMessage,
   getCachedGmailMessage,
+  gmailFailure,
   handleInternalGmail,
   INTERNAL_GMAIL_MESSAGES_GET,
   INTERNAL_GMAIL_MESSAGES_LIST,
@@ -298,6 +299,25 @@ test("search and read require only gmail.readonly while drafts require gmail.com
     ],
   );
   assert.equal(calls.some((call) => call.operation === "drafts.send"), false);
+});
+
+test("Gmail failures are classified without echoing provider text", () => {
+  assert.deepEqual(
+    gmailFailure(Object.assign(new Error("invalid_grant refresh-token-for-secret"), { code: 401 })),
+    { status: 401, error: "Gmail authorization failed; reconnect Gmail in Relay." },
+  );
+  assert.deepEqual(
+    gmailFailure(Object.assign(new Error("quota secret"), { response: { status: 429 } })),
+    { status: 429, error: "Gmail rate limited the request; retry shortly." },
+  );
+  assert.deepEqual(
+    gmailFailure(Object.assign(new Error("provider exploded"), { code: 503 })),
+    { status: 502, error: "Gmail is temporarily unavailable; retry shortly." },
+  );
+  assert.deepEqual(
+    gmailFailure(new Error("provider exploded with a secret token in it")),
+    { status: 502, error: "Gmail request failed." },
+  );
 });
 
 test("no token or raw provider error escapes the BFF", async () => {

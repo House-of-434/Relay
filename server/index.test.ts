@@ -28,7 +28,7 @@ import {
   TEST_OWNER_USER_ID,
   TEST_TOOL_ACTOR_SECRET,
 } from "./testing/owner.ts";
-import { FILE_MAX_BYTES } from "./attachments.ts";
+import { ATTACHMENTS_DIR, FILE_MAX_BYTES } from "./attachments.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SERVER_DIR, "..");
@@ -258,10 +258,13 @@ const storedMessageCount = (threadId: string): number => {
 };
 
 const uploadAvatar = async (mime = "image/png"): Promise<string> => {
+  const body = mime === "image/webp"
+    ? Buffer.from([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50])
+    : Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
   const response = await fetch(`${BASE}/api/attachments`, {
     method: "POST",
     headers: { "content-type": mime },
-    body: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+    body: new Uint8Array(body),
   });
   expect(response.status).toBe(201);
   const saved = (await response.json()) as { path: string };
@@ -2792,6 +2795,15 @@ describe("harness HTTP API", () => {
       body: Buffer.from("archive"),
     });
     expect(unsupported.status).toBe(400);
+
+    const mismatchId = "33333333-3333-4333-8333-333333333333";
+    const mismatch = await fetch(`${BASE}/api/files?name=report.pdf&uploadId=${mismatchId}`, {
+      method: "POST",
+      headers: { "content-type": "application/pdf" },
+      body: Buffer.from("<!doctype html><html>not a pdf</html>"),
+    });
+    expect(mismatch.status).toBe(400);
+    expect(existsSync(join(ATTACHMENTS_DIR, `${mismatchId}.pdf`))).toBe(false);
 
     const missingName = await fetch(`${BASE}/api/files`, {
       method: "POST",

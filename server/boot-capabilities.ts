@@ -19,15 +19,22 @@ export interface HeldHarnessCapabilities {
   scribeWorkerCapability?: string;
   /** Shared only with the BFF for the trusted mailbox reply route. */
   mailMirrorCapability?: string;
+  /** Slack Socket Mode credentials: the bot token and the app-level token. */
+  slackBotToken?: string;
+  slackAppToken?: string;
 }
 
 export function holdHarnessCapabilities(env: NodeJS.ProcessEnv = process.env): HeldHarnessCapabilities {
   const bffCapability = env.RELAY_BFF_CAPABILITY;
   const scribeWorkerCapability = env.RELAY_SCRIBE_WORKER_CAPABILITY;
   const mailMirrorCapability = env.RELAY_MAIL_MIRROR_CAPABILITY;
+  const slackBotToken = env.RELAY_SLACK_BOT_TOKEN;
+  const slackAppToken = env.RELAY_SLACK_APP_TOKEN;
   delete env.RELAY_BFF_CAPABILITY;
   delete env.RELAY_SCRIBE_WORKER_CAPABILITY;
   delete env.RELAY_MAIL_MIRROR_CAPABILITY;
   delete env.RELAY_INGEST_CAPABILITY;
-  return { bffCapability, scribeWorkerCapability, mailMirrorCapability };
+  delete env.RELAY_SLACK_BOT_TOKEN;
+  delete env.RELAY_SLACK_APP_TOKEN;
+  return { bffCapability, scribeWorkerCapability, mailMirrorCapability, slackBotToken, slackAppToken };
 }

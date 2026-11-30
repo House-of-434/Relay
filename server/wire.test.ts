@@ -40,6 +40,7 @@ const fullTask: TaskRecord = {
   lastInstanceId: "claude",
   mailRouted: { userId: "u1", email: "a@test", messageId: "m1" },
   mailRoutedVia: { userId: "u1", email: "a@test", messageId: "m1", sourceThreadId: "t0" },
+  slackRouted: { userId: "u1", email: "a@test", teamId: "T1", channelId: "C1", rootTs: "1.1", requestTs: "1.1", slackUserId: "U1" },
 };
 
 describe("shared wire model", () => {
@@ -55,12 +56,14 @@ describe("shared wire model", () => {
     expect(wire).not.toHaveProperty("lastInstanceId");
     expect(wire).not.toHaveProperty("mailRouted");
     expect(wire).not.toHaveProperty("mailRoutedVia");
+    expect(wire).not.toHaveProperty("slackRouted");
     expect(wire).toEqual({
       ...fullTask,
       resumeCursors: undefined,
       lastInstanceId: undefined,
       mailRouted: undefined,
       mailRoutedVia: undefined,
+      slackRouted: undefined,
     });
     expect(fullTask.resumeCursors).toEqual({ claude: "cursor" });
     expect(fullTask.lastInstanceId).toBe("claude");
