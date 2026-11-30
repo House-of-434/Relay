@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { mailAttachmentCandidatesForTurn, mailAttachmentRefsForTurn, mergeMailAttachmentRefs } from "./mail-attachments.ts";
+import { artifactCandidatesForTurn, mailAttachmentCandidatesForTurn, mailAttachmentRefsForTurn, mergeMailAttachmentRefs } from "./mail-attachments.ts";
 
 let root: string;
 
@@ -86,6 +86,51 @@ describe("routed reply attachment refs", () => {
     expect(mailAttachmentCandidatesForTurn([
       { turnId: "child-turn", attachments: [{ kind: "file", path: childFile, name: "report.md", mime: "text/markdown" }] },
     ], "child-turn", root)).toEqual([{ path: childFile, filename: "report.md", mimeType: "text/markdown" }]);
+  });
+
+  it("collects artifacts from any message in a turn, not only the terminal text", () => {
+    const doc = join(root, "report.pdf");
+    const image = join(root, "chart.png");
+    writeFileSync(doc, "%PDF-1.7\n");
+    writeFileSync(image, "image");
+    expect(artifactCandidatesForTurn([
+      { turnId: "turn-1", attachments: [{ kind: "file", path: doc, name: "report.pdf", mime: "application/pdf" }] },
+      { turnId: "turn-1", attachments: [{ kind: "image", path: image, name: "chart.png", mime: "image/png" }] },
+      { turnId: "turn-2", attachments: [{ kind: "file", path: doc, name: "other.pdf", mime: "application/pdf" }] },
+    ], "turn-1", root).map((ref) => ref.filename)).toEqual(["report.pdf", "chart.png"]);
+  });
+
+  it("keeps email file-only while the all-artifact collector preserves kinds", () => {
+    const image = join(root, "chart.png");
+    const audio = join(root, "note.mp3");
+    const doc = join(root, "report.pdf");
+    writeFileSync(image, "image");
+    writeFileSync(audio, "audio");
+    writeFileSync(doc, "%PDF-1.7\n");
+    const messages = [{
+      turnId: "child-turn",
+      attachments: [
+        { kind: "image", path: image, name: "chart.png", mime: "image/png" },
+        { kind: "audio", path: audio, name: "note.mp3", mime: "audio/mpeg" },
+        { kind: "file", path: doc, name: "report.pdf", mime: "application/pdf" },
+      ],
+    }];
+    expect(artifactCandidatesForTurn(messages, "child-turn", root).map((ref) => ref.kind))
+      .toEqual(["image", "audio", "file"]);
+    expect(mailAttachmentCandidatesForTurn(messages, "child-turn", root).map((ref) => ref.filename))
+      .toEqual(["report.pdf"]);
+  });
+
+  it("drops delegated images and audio from the email merge", () => {
+    const image = join(root, "chart.png");
+    const doc = join(root, "report.pdf");
+    writeFileSync(image, "image");
+    writeFileSync(doc, "%PDF-1.7\n");
+    expect(mergeMailAttachmentRefs([[
+      { path: image, filename: "chart.png", mimeType: "image/png", kind: "image" },
+      { path: doc, filename: "report.pdf", mimeType: "application/pdf", kind: "file" },
+      { path: doc, filename: "legacy.pdf", mimeType: "application/pdf" },
+    ]], root).refs.map((ref) => ref.filename)).toEqual(["report.pdf"]);
   });
 
   it("merges parent and child refs without duplicates", () => {

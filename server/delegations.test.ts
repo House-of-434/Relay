@@ -924,6 +924,47 @@ describe("delegations survive a restart", () => {
     expect(receiptsForSourceThread("source-1", 0)).toHaveLength(1);
   });
 
+  it("keeps artifact kinds and excludes old or failed receipts from a turn", () => {
+    const base = Date.now();
+    recordDelegationReceipt({
+      id: "new-task",
+      sourceThreadId: "source-1",
+      toBotId: "bot-b",
+      toBotName: "Scout",
+      status: "done",
+      finishedAt: base + 2_000,
+      attachments: [
+        { path: "/chart.png", filename: "chart.png", mimeType: "image/png", kind: "image" },
+        { path: "/note.mp3", filename: "note.mp3", mimeType: "audio/mpeg", kind: "audio" },
+        { path: "/report.pdf", filename: "report.pdf", mimeType: "application/pdf", kind: "file" },
+      ],
+    });
+    recordDelegationReceipt({
+      id: "old-task",
+      sourceThreadId: "source-1",
+      toBotId: "bot-b",
+      toBotName: "Scout",
+      status: "done",
+      finishedAt: base + 1_000,
+      attachments: [{ path: "/old.pdf", filename: "old.pdf", mimeType: "application/pdf" }],
+    });
+    recordDelegationReceipt({
+      id: "failed-task",
+      sourceThreadId: "source-1",
+      toBotId: "bot-b",
+      toBotName: "Scout",
+      status: "failed",
+      finishedAt: base + 3_000,
+      attachments: [{ path: "/failed.pdf", filename: "failed.pdf", mimeType: "application/pdf" }],
+    });
+
+    expect(findDelegationReceipt("new-task")?.attachments?.map((ref) => ref.kind))
+      .toEqual(["image", "audio", "file"]);
+    expect(receiptsForSourceThread("source-1", base + 1_500).map((receipt) => receipt.id))
+      .toEqual(["new-task"]);
+    expect(receiptsForSourceThread("source-1", base + 2_500)).toEqual([]);
+  });
+
   it("drops corrupt watch and wake entries instead of trusting them", () => {
     const { mkdirSync, writeFileSync } = require("node:fs") as typeof import("node:fs");
     mkdirSync(DATA_DIR, { recursive: true });
@@ -1609,6 +1650,8 @@ describe("peer wake helpers", () => {
     expect(prompt).toContain("@Helper");
     expect(prompt).toContain("answer the user with the outcome");
     expect(prompt).toContain("Do not re-delegate the same task");
+    expect(prompt).toContain("automatically carried forward");
+    expect(prompt).toContain("You do not need to recreate or reattach");
   });
 
   it("buildDelegationFailurePrompt carries the reason and forbids an unchanged retry", () => {

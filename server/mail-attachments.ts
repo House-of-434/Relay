@@ -8,10 +8,19 @@
 import { statSync } from "node:fs";
 import { resolve, sep } from "node:path";
 
+export type ArtifactKind = "image" | "file" | "audio";
+
 export interface MailAttachmentRef {
   path: string;
   filename: string;
   mimeType: string;
+  /** Present on delegated artifacts so each interface can filter by kind.
+   * Older refs have no kind and are treated as documents. */
+  kind?: ArtifactKind;
+}
+
+export interface ArtifactAttachmentRef extends MailAttachmentRef {
+  kind: ArtifactKind;
 }
 
 export interface SettledMailAttachments {
@@ -90,30 +99,44 @@ function settleCandidates(candidates: MailAttachmentRef[]): SettledMailAttachmen
   return { refs, omitted };
 }
 
-/** Containment-only candidates for one turn. Delegation receipts persist
- * these ungated so the parent merge applies the size gates once and the
- * drain can disclose every drop. */
-export function mailAttachmentCandidatesForTurn(
+/** Every explicit artifact from one turn, confined to the attachment store.
+ * Delegation receipts persist all kinds; each delivery interface decides what
+ * it can send. */
+export function artifactCandidatesForTurn(
   messages: Iterable<MailAttachmentMessage>,
   turnId: string,
   attachmentsDir: string,
-): MailAttachmentRef[] {
-  const candidates: MailAttachmentRef[] = [];
+): ArtifactAttachmentRef[] {
+  const candidates: ArtifactAttachmentRef[] = [];
   const attachmentsRoot = `${resolve(attachmentsDir)}${sep}`;
   for (const message of messages) {
     if (message.turnId !== turnId) continue;
     for (const attachment of message.attachments ?? []) {
-      if (attachment.kind !== "file") continue;
+      if (attachment.kind !== "image" && attachment.kind !== "file" && attachment.kind !== "audio") continue;
       const resolved = resolve(attachment.path);
       if (!resolved.startsWith(attachmentsRoot)) continue;
       candidates.push({
         path: resolved,
         filename: cleanFilename(attachment.name, resolved.split(/[\\/]/).pop() || "attachment"),
         mimeType: cleanMime(attachment.mime),
+        kind: attachment.kind,
       });
     }
   }
   return candidates;
+}
+
+/** Containment-only document candidates for one turn. Delegation receipts
+ * persist these ungated so the parent merge applies the size gates once and
+ * the drain can disclose every drop. Email stays file-only. */
+export function mailAttachmentCandidatesForTurn(
+  messages: Iterable<MailAttachmentMessage>,
+  turnId: string,
+  attachmentsDir: string,
+): MailAttachmentRef[] {
+  return artifactCandidatesForTurn(messages, turnId, attachmentsDir)
+    .filter((attachment) => attachment.kind === "file")
+    .map(({ kind: _kind, ...ref }) => ref);
 }
 
 /** Explicit file attachments from one turn, confined to the attachment
@@ -140,6 +163,9 @@ export function mergeMailAttachmentRefs(
   const attachmentsRoot = `${resolve(attachmentsDir)}${sep}`;
   for (const group of groups) {
     for (const ref of group) {
+      // Email remains document-only. Delegation receipts now carry images and
+      // audio for interfaces that can deliver them; Mail must not inherit them.
+      if (ref.kind !== undefined && ref.kind !== "file") continue;
       const resolved = resolve(ref.path);
       if (!resolved.startsWith(attachmentsRoot) || seen.has(resolved)) continue;
       seen.add(resolved);
