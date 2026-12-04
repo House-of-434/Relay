@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { slackOpenUIPrompt } from "./slack-openui.ts";
 import { slackTurnPrompt } from "./slack-prompt.ts";
 
 describe("Slack turn prompt", () => {
@@ -15,10 +16,20 @@ describe("Slack turn prompt", () => {
     expect(prompt).toContain("Do not create files just to satisfy Slack");
     expect(prompt).toContain("Files produced by a successful delegated task are carried forward automatically");
     expect(prompt).toContain("Do not recreate or reattach those files");
-    expect(prompt).toContain("Don't use OpenUI.");
+    expect(prompt).toContain("use a Slack OpenUI card following the Slack UI instructions");
+    expect(prompt).not.toContain("Don't use OpenUI.");
+    expect(prompt).not.toContain("Your ENTIRE response must be valid openui-lang code");
     expect(prompt).not.toContain("originating Slack thread");
     expect(prompt).not.toContain("Relay automatically uploads files");
     expect(prompt).not.toContain("Do not claim an artifact");
     expect(prompt).not.toContain("request from a teammate");
+  });
+
+  it("builds the Slack OpenUI system prompt", () => {
+    expect(slackOpenUIPrompt).toContain("When a card helps, respond with valid openui-lang in a single fenced");
+    expect(slackOpenUIPrompt).toContain("For this Slack surface, a card is optional");
+    expect(slackOpenUIPrompt).toContain("display-only");
+    expect(slackOpenUIPrompt).toContain("Use at most 2 charts per card.");
+    expect(slackOpenUIPrompt).not.toContain("Your ENTIRE response must be valid openui-lang code");
   });
 });

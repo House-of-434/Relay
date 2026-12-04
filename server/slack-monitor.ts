@@ -18,6 +18,7 @@ import {
   type SlackMemberLookup,
 } from "./slack-identities.ts";
 import { chunkSlackText, toSlackMarkdown } from "./slack-markdown.ts";
+import { extractOpenUIBlocks, renderSlackCard } from "./slack-openui.ts";
 import {
   drainSlackOutbox,
   enqueueSlackOutbox,
@@ -207,7 +208,14 @@ export class SlackMonitor {
     attachments?: SlackDeliverableMessage["attachments"];
   }): Promise<void> {
     if (!this.conversationAllowed(input.origin.teamId, input.origin.channelId)) return;
-    const markdown = toSlackMarkdown(input.text).trim();
+    const { prose, programs } = extractOpenUIBlocks(input.text);
+    const cards = programs.length > 0 ? await Promise.all(programs.map(renderSlackCard)) : [];
+    const carded = programs.length > 0 && cards.every((card) => card !== null);
+    if (programs.length > 0 && !carded) {
+      this.log({ event: "slack.openui.failed", turnId: input.turnId, programs: programs.length });
+    }
+
+    const markdown = toSlackMarkdown(carded ? prose : input.text).trim();
     const chunks = markdown ? chunkSlackText(markdown) : [];
     for (let index = 0; index < chunks.length; index += 1) {
       enqueueSlackOutbox({
@@ -218,6 +226,22 @@ export class SlackMonitor {
         rootTs: input.origin.rootTs,
         text: chunks[index]!,
         metadata: { event_type: "relay", event_payload: { turnId: input.turnId, chunk: index } },
+      });
+    }
+
+    if (carded) {
+      cards.forEach((card, index) => {
+        if (!card) return;
+        enqueueSlackOutbox({
+          kind: "reply",
+          dedupeKey: `${input.turnId}:c${String(index).padStart(4, "0")}`,
+          teamId: input.origin.teamId,
+          channelId: input.origin.channelId,
+          rootTs: input.origin.rootTs,
+          text: card.fallbackText,
+          blocks: card.blocks,
+          metadata: { event_type: "relay", event_payload: { turnId: input.turnId, kind: "card", index } },
+        });
       });
     }
 

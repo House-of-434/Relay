@@ -533,6 +533,7 @@ import { createSlackMonitor, SlackMonitor, type SlackThreadContextMessage } from
 import { slackAttachmentTags, type SlackInputAttachment } from "./slack-attachments.ts";
 import type { SlackAttachmentSource, SlackDeliverableMessage } from "./slack-outbox.ts";
 import { closeSlackPendingQuestion, recordSlackPendingQuestion, type SlackPendingQuestion } from "./slack-pending.ts";
+import { slackOpenUIPrompt } from "./slack-openui.ts";
 import { slackTurnPrompt } from "./slack-prompt.ts";
 import { claimSlackThreadOwner, hasRoutedSlackConversation, readSlackThreadOwner, recordSlackOrigin, reserveSlackThread, resolveSlackOrigin, slackArtifactCutoff, type SlackOrigin } from "./slack-routed.ts";
 import { createPortalSessionRoutes } from "./routes/portal-session.ts";
@@ -7920,6 +7921,7 @@ async function startTurn(
         coordinationNode.parentId ? roomHandoffs.nodes.get(coordinationNode.parentId) : undefined))) {
         throw new DirectTurnSetupCancelled("Coordination access changed before dispatch");
       }
+      const slackRouted = Boolean(store.taskByThread(botId, threadId)?.slackRouted);
       const prompt = buildSystemPrompt(persona, liveBot?.soul ?? bot.soul ?? "", [
         { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(cfg.profile) },
         // first after the soul: the block names agent tools, so it only goes
@@ -7951,7 +7953,7 @@ async function startTurn(
         { id: "skill-instructions", label: "Skill instructions", text: skillInstructions },
         { id: "playbooks", label: "Playbooks", text: packagePlaybooks },
         { id: "webhook", label: "Webhook provenance", text: opts?.automationSource === "webhook" ? WEBHOOK_PROMPT : "" },
-        { id: "openui", label: "Generative UI", text: integrations.agents ? OPENUI_PROMPT : "" },
+        { id: "openui", label: "Generative UI", text: slackRouted ? slackOpenUIPrompt : integrations.agents ? OPENUI_PROMPT : "" },
         { id: "relay-identity", label: "Relay identity", text: integrations.agents ? RELAY_IDENTITY_PROMPT : "" },
         { id: "ui-selection", label: "UI selection", text: UI_SELECTION_PROMPT },
         { id: "mentions", label: "Mentions", text: boundedCoordination && tagged.length ? `The user named these existing teammates: ${tagged.map(b => `${peerName(b.name)} (${b.id})`).join(", ")}. Use coordinate_bots when their contribution is needed; do not substitute native helper agents for these bots.` : mentionPrompt(tagged) },

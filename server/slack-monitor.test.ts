@@ -328,6 +328,37 @@ describe("Slack monitor", () => {
     expect(postMessage).not.toHaveBeenCalled();
   });
 
+  it("renders a fenced OpenUI program as a Block Kit card", async () => {
+    const { monitor, postMessage } = makeMonitor();
+
+    await monitor.enqueueReply({
+      turnId: "turn-card",
+      text: [
+        "Here you go.",
+        "",
+        "```openui",
+        "root = Root([header, section])",
+        'header = Header("Issues")',
+        'section = Section("You have *3* open issues.")',
+        "```",
+      ].join("\n"),
+      origin: {
+        teamId: "T1",
+        channelId: "C1",
+        rootTs: "100.1",
+        requestTs: "100.1",
+        userId: OWNER,
+        email: "bob@example.test",
+        slackUserId: "U1",
+      },
+    });
+
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ text: "Here you go." }));
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      blocks: expect.arrayContaining([expect.objectContaining({ type: "header" })]),
+    }));
+  });
+
   it("answers the oldest pending question and never starts a new turn", async () => {
     ownThread();
     const { monitor, deliver, answerQuestion } = makeMonitor();

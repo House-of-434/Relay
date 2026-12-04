@@ -106,6 +106,7 @@ export interface SlackApi {
     text: string;
     threadTs?: string;
     metadata?: Record<string, unknown>;
+    blocks?: Record<string, unknown>[];
   }): Promise<SlackPostMessageResult>;
   replies(input: {
     channel: string;
@@ -276,6 +277,7 @@ export function createSlackApi(options: {
       text: input.text,
       ...(input.threadTs ? { thread_ts: input.threadTs } : {}),
       ...(input.metadata ? { metadata: JSON.stringify(input.metadata) } : {}),
+      ...(input.blocks ? { blocks: JSON.stringify(input.blocks) } : {}),
     }),
     replies: (input) => call<SlackRepliesResult>("conversations.replies", {
       channel: input.channel,

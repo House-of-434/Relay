@@ -2,7 +2,7 @@
   "name": "relay",
   "private": true,
   "version": "0.1.0",
-  "description": "Relay \u2014 House of 434 internal intelligence workspace.",
+  "description": "Relay — House of 434 internal intelligence workspace.",
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
@@ -42,6 +42,8 @@
     "@clack/prompts": "1.7.0",
     "@hpke/core": "1.9.0",
     "@modelcontextprotocol/sdk": "^1.31.0",
+    "@openuidev/channels": "0.3.0",
+    "@openuidev/react-lang": "^1.0.2",
     "@trycua/cua-driver": "0.28.2",
     "ajv": "8.17.1",
     "ajv-formats": "3.0.1",
@@ -69,8 +71,7 @@
     "tar": "7.5.22",
     "unpdf": "^1.9.0",
     "yaml": "^2.9.0",
-    "zod": "4.4.3",
-    "@openuidev/react-lang": "^1.0.2"
+    "zod": "4.4.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.11",

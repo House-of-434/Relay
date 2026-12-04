@@ -125,6 +125,25 @@ describe("Slack API client", () => {
     });
   });
 
+  it("sends blocks as JSON", async () => {
+    let body: URLSearchParams | undefined;
+    const fetcher = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      body = new URLSearchParams(String(init?.body));
+      return jsonResponse({ ok: true, ts: "1.2" });
+    }) as unknown as typeof fetch;
+
+    const api = createSlackApi({ botToken: "xoxb-test", fetcher });
+    await api.postMessage({
+      channel: "C1",
+      text: "fallback",
+      blocks: [{ type: "section", text: { type: "mrkdwn", text: "*hi*" } }],
+    });
+
+    expect(JSON.parse(body!.get("blocks")!)).toEqual([
+      { type: "section", text: { type: "mrkdwn", text: "*hi*" } },
+    ]);
+  });
+
   it("sends latest when fetching Slack thread context", async () => {
     let body: URLSearchParams | undefined;
     const fetcher = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
