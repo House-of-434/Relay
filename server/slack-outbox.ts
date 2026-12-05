@@ -47,6 +47,7 @@ export interface SlackOutboxRow {
   channelId: string;
   rootTs: string;
   text: string;
+  blocks?: Record<string, unknown>[];
   attachment?: SlackOutboxAttachment;
   metadata?: Record<string, unknown>;
   state: SlackOutboxState;
@@ -67,6 +68,7 @@ export interface EnqueueSlackOutboxInput {
   channelId: string;
   rootTs: string;
   text: string;
+  blocks?: Record<string, unknown>[];
   attachment?: SlackOutboxAttachment;
   metadata?: Record<string, unknown>;
 }
@@ -138,6 +140,7 @@ function runOnce(key: string, input: EnqueueSlackOutboxInput): void {
       channelId: input.channelId,
       rootTs: input.rootTs,
       text: input.text,
+      ...(input.blocks ? { blocks: input.blocks } : {}),
       ...(input.attachment ? { attachment: input.attachment } : {}),
       ...(input.metadata ? { metadata: input.metadata } : {}),
       state: "pending",
@@ -393,6 +396,26 @@ async function reconcileUpload(
   return undefined;
 }
 
+function failOutboxRow(
+  row: SlackOutboxRow,
+  error: unknown,
+  now: number,
+  log: (event: Record<string, unknown>) => void,
+): boolean {
+  const status = (error as { status?: unknown }).status;
+  const permanent = typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429;
+  markFailed(row, errorText(error), permanent, now);
+  log({
+    event: "slack.outbox.failed",
+    kind: row.kind,
+    dedupeKey: row.dedupeKey,
+    attempts: row.attempts,
+    permanent,
+    error: errorText(error),
+  });
+  return permanent;
+}
+
 export async function drainSlackOutbox(deps: {
   api: Pick<SlackApi, "postMessage"> & Partial<Pick<SlackApi, "uploadFile" | "replies">>;
   log: (event: Record<string, unknown>) => void;
@@ -411,6 +434,7 @@ export async function drainSlackOutbox(deps: {
           text: row.text,
           ...(threadTsFor(row) ? { threadTs: threadTsFor(row) } : {}),
           ...(row.metadata ? { metadata: row.metadata } : {}),
+          ...(row.blocks ? { blocks: row.blocks } : {}),
         });
         markSent(row, result.ts, now);
         continue;
@@ -449,18 +473,23 @@ export async function drainSlackOutbox(deps: {
       });
       markSent(row, undefined, now, uploaded.fileId);
     } catch (error) {
-      const status = (error as { status?: unknown }).status;
-      const permanent = typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429;
-      markFailed(row, errorText(error), permanent, now);
-      deps.log({
-        event: "slack.outbox.failed",
-        kind: row.kind,
-        dedupeKey: row.dedupeKey,
-        attempts: row.attempts,
-        permanent,
-        error: errorText(error),
-      });
-      if (permanent) return;
+      if (row.blocks && (error as { slackError?: unknown }).slackError === "invalid_blocks") {
+        try {
+          const fallback = await deps.api.postMessage({
+            channel: row.channelId,
+            text: row.text,
+            ...(threadTsFor(row) ? { threadTs: threadTsFor(row) } : {}),
+            ...(row.metadata ? { metadata: row.metadata } : {}),
+          });
+          markSent(row, fallback.ts, now);
+          deps.log({ event: "slack.card.downgraded", dedupeKey: row.dedupeKey });
+          continue;
+        } catch (fallbackError) {
+          if (failOutboxRow(row, fallbackError, now, deps.log)) return;
+          continue;
+        }
+      }
+      if (failOutboxRow(row, error, now, deps.log)) return;
     }
   }
 }

@@ -47,6 +47,7 @@ function enqueue(overrides: {
   channelId?: string;
   rootTs?: string;
   text?: string;
+  blocks?: Record<string, unknown>[];
   attachment?: SlackOutboxAttachment;
 } = {}) {
   return enqueueSlackOutbox({
@@ -56,6 +57,7 @@ function enqueue(overrides: {
     channelId: overrides.channelId ?? "C1",
     rootTs: overrides.rootTs ?? "100.1",
     text: overrides.text ?? "hello",
+    ...(overrides.blocks ? { blocks: overrides.blocks } : {}),
     ...(overrides.attachment ? { attachment: overrides.attachment } : {}),
     metadata: { event_type: "relay", event_payload: { turnId: overrides.dedupeKey ?? "turn-1" } },
   });
@@ -98,6 +100,29 @@ describe("Slack outbox", () => {
       text: "hello",
       metadata: { event_type: "relay", event_payload: { turnId: "turn-1" } },
     });
+  });
+
+  it("posts Block Kit blocks with the text fallback", async () => {
+    const blocks = [{ type: "section", text: { type: "mrkdwn", text: "*hi*" } }];
+    enqueue({ blocks });
+    const postMessage = vi.fn(async () => ({ ok: true as const, ts: "200.1" }));
+    await drainSlackOutbox({ api: { postMessage }, log: () => {} });
+
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ blocks }));
+  });
+
+  it("retries without blocks when Slack rejects them", async () => {
+    const blocks = [{ type: "section", text: { type: "mrkdwn", text: "*hi*" } }];
+    enqueue({ blocks });
+    const postMessage = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error("invalid_blocks"), { status: 400, slackError: "invalid_blocks" }))
+      .mockResolvedValueOnce({ ok: true as const, ts: "200.2" });
+
+    await drainSlackOutbox({ api: { postMessage }, log: () => {} });
+
+    expect(postMessage).toHaveBeenCalledTimes(2);
+    expect(postMessage.mock.calls[1]?.[0]).not.toHaveProperty("blocks");
+    expect(readSlackOutbox("reply", "turn-1")).toMatchObject({ state: "sent", sentTs: "200.2" });
   });
 
   it("claims only the earliest row per thread", () => {
