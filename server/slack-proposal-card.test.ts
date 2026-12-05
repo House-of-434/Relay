@@ -6,7 +6,6 @@ import {
   parseProposalAction,
   proposalActionValue,
   renderProposalCard,
-  settleProposalBlocks,
 } from "./slack-proposal-card.ts";
 
 const VIEW: ProposalCardView = {
@@ -76,47 +75,5 @@ describe("renderProposalCard", () => {
     const card = renderProposalCard({ ...VIEW, detail: "x".repeat(5_000) });
     const section = card.blocks[1] as { text: { text: string } };
     expect(section.text.text.length).toBeLessThanOrEqual(2_900);
-  });
-});
-
-describe("settleProposalBlocks", () => {
-  it("drops the buttons and appends the outcome", () => {
-    const blocks = settleProposalBlocks(renderProposalCard(VIEW).blocks, "Confirmed");
-    expect(actionsOf(blocks)).toBeUndefined();
-    expect(blocks.at(-1)).toMatchObject({ type: "context", elements: [{ text: "Confirmed" }] });
-    expect(blocks).toHaveLength(3);
-  });
-
-  it("is idempotent: re-settling replaces its own line instead of stacking", () => {
-    const once = settleProposalBlocks(renderProposalCard(VIEW).blocks, "Confirmed");
-    const twice = settleProposalBlocks(once, "Confirmed");
-    expect(twice.filter((block) => block.type === "context")).toHaveLength(1);
-    expect(twice).toHaveLength(3);
-  });
-
-  it("tolerates missing blocks by falling back to the message text", () => {
-    const blocks = settleProposalBlocks(undefined, "Already confirmed", "Confirm deep research\n\nPlan text");
-    expect(blocks[0]).toMatchObject({ type: "section", text: { text: "Confirm deep research\n\nPlan text" } });
-    expect(blocks.at(-1)).toMatchObject({ type: "context", elements: [{ text: "Already confirmed" }] });
-  });
-
-  it("tolerates malformed block entries", () => {
-    for (const malformed of ["blocks", 42, [null, 7, "x", { type: "actions" }], [{}]]) {
-      const blocks = settleProposalBlocks(malformed, "Cancelled", "Fallback");
-      expect(Array.isArray(blocks)).toBe(true);
-      expect(blocks.at(-1)).toMatchObject({ type: "context", elements: [{ text: "Cancelled" }] });
-      expect(blocks.some((block) => block.type === "actions")).toBe(false);
-      // A malformed payload with no usable block still renders something.
-      expect(blocks[0]).toMatchObject({ type: "section" });
-    }
-  });
-
-  it("keeps usable blocks that arrived beside junk", () => {
-    const blocks = settleProposalBlocks(
-      [null, { type: "section", text: { type: "mrkdwn", text: "kept" } }, { type: "actions" }],
-      "Confirmed",
-    );
-    expect(blocks).toHaveLength(2);
-    expect(blocks[0]).toMatchObject({ type: "section", text: { text: "kept" } });
   });
 });

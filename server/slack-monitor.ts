@@ -27,6 +27,7 @@ import {
 } from "./slack-outbox.ts";
 import {
   consumeSlackPendingQuestion,
+  readSlackPendingQuestion,
   slackPendingForConversation,
   type SlackPendingQuestion,
 } from "./slack-pending.ts";
@@ -35,9 +36,10 @@ import { readSlackThreadOwner, type SlackOrigin } from "./slack-routed.ts";
 import {
   parseProposalAction,
   renderProposalCard,
-  settleProposalBlocks,
   type ProposalTarget,
 } from "./slack-proposal-card.ts";
+import { renderQuestionCard, parseQuestionAction, type QuestionTarget } from "./slack-question-card.ts";
+import { settleCardBlocks } from "./slack-card-blocks.ts";
 import type { ProposalCardView } from "../shared/proposal-card.ts";
 import type { SlackProposalOutcome } from "./slack-proposal-resolve.ts";
 
@@ -324,13 +326,17 @@ export class SlackMonitor {
     question: string;
     choices?: string[];
   }): Promise<void> {
-    const choices = input.choices?.length
-      ? `\n${input.choices.map((choice) => `- ${choice}`).join("\n")}`
-      : "";
+    const card = input.choices?.length
+      ? renderQuestionCard({ requestId: input.requestId, question: input.question, choices: input.choices })
+      : undefined;
+    const text = card
+      ? `${card.fallbackText}\n\nChoose one below, or reply in this thread.`
+      : `Relay has a question for you:\n${input.question}${input.choices?.length ? `\n${input.choices.map((choice) => `- ${choice}`).join("\n")}` : ""}\n\nReply in this thread to answer.`;
     await this.enqueueNotice({
       dedupeKey: `question:${input.requestId}`,
       origin: input.origin,
-      text: `Relay has a question for you:\n${input.question}${choices}\n\nReply in this thread to answer.`,
+      text,
+      ...(card ? { blocks: card.blocks } : {}),
       metadata: { event_type: "relay", event_payload: { requestId: input.requestId, kind: "question" } },
     });
   }
@@ -513,8 +519,9 @@ export class SlackMonitor {
    * the clicker-only refusal, and the best-effort settle of the card. */
   private async handleAction(action: SlackInteractiveAction): Promise<void> {
     if (!this.conversationAllowed(action.teamId, action.channelId)) return;
-    const target = parseProposalAction(action.actionId, action.value);
-    if (!target) {
+    const questionTarget = parseQuestionAction(action.actionId, action.value);
+    const target = questionTarget ? undefined : parseProposalAction(action.actionId, action.value);
+    if (!questionTarget && !target) {
       this.log({ event: "slack.action.ignored", reason: "unknown_action", actionId: action.actionId });
       return;
     }
@@ -533,6 +540,11 @@ export class SlackMonitor {
       }
       return;
     }
+    if (questionTarget) {
+      await this.handleQuestionAction(action, questionTarget, resolution.identity);
+      return;
+    }
+    if (!target) return;
     if (!this.deps.resolveProposal) {
       this.log({ event: "slack.action.unrouted", requestId: target.requestId });
       return;
@@ -547,6 +559,64 @@ export class SlackMonitor {
     await this.settleCard(action, outcome.label);
   }
 
+  /** A clicked question choice. The pending receipt is the claim: consuming it
+   * is atomic, so this click and a typed reply cannot both answer the ask,
+   * and a second click sees it consumed. The answer delivered is the stored
+   * label, never the value Slack echoed back.
+   *
+   * Every losing branch answers ephemerally and leaves the card alone: two
+   * racing clicks must not overwrite the winner's settled card with a stale
+   * "no longer open" line. */
+  private async handleQuestionAction(
+    action: SlackInteractiveAction,
+    target: QuestionTarget,
+    identity: SlackIdentity,
+  ): Promise<void> {
+    const pending = readSlackPendingQuestion(target.requestId);
+    if (
+      !pending ||
+      pending.state !== "pending" ||
+      pending.expiresAt <= this.now() ||
+      pending.relayUserId !== identity.relayUserId ||
+      pending.slackUserId !== action.userId ||
+      pending.teamId !== action.teamId ||
+      pending.channelId !== action.channelId ||
+      pending.rootTs !== action.rootTs
+    ) {
+      await this.respondEphemeral(action, "That question is no longer open.");
+      return;
+    }
+    const choice = pending.choices?.[target.index];
+    if (!choice) {
+      await this.respondEphemeral(action, "That choice is no longer available.");
+      return;
+    }
+    const consumed = consumeSlackPendingQuestion({
+      teamId: pending.teamId,
+      channelId: pending.channelId,
+      rootTs: pending.rootTs,
+      slackUserId: pending.slackUserId,
+      relayUserId: pending.relayUserId,
+      now: this.now(),
+    });
+    if (consumed.kind !== "consumed" || consumed.pending.requestId !== target.requestId) {
+      await this.respondEphemeral(action, "That question was already answered.");
+      return;
+    }
+    if (!this.deps.answerQuestion) {
+      this.log({ event: "slack.question.unrouted", requestId: target.requestId });
+      await this.settleCard(action, "This question can’t be answered from Slack — reply in the thread.");
+      return;
+    }
+    try {
+      const answered = await this.deps.answerQuestion({ pending: consumed.pending, identity, text: choice });
+      await this.settleCard(action, answered === "answered" ? `Answered: ${choice}` : "Couldn’t deliver that answer — answer in Relay.");
+    } catch (error) {
+      this.log({ event: "slack.question.answer-failed", error: errorText(error) });
+      await this.settleCard(action, "Couldn’t deliver that answer — answer in Relay.");
+    }
+  }
+
   /** Retire the buttons on the clicked message. Best effort: a failed update
    * leaves the card as it was and the decision still stands. Repeating it is
    * idempotent — settleProposalBlocks drops the actions block and replaces
@@ -557,7 +627,7 @@ export class SlackMonitor {
         channel: action.channelId,
         ts: action.messageTs,
         text: action.text ?? "",
-        blocks: settleProposalBlocks(action.blocks, label, action.text),
+        blocks: settleCardBlocks(action.blocks, label, action.text),
       });
     } catch (error) {
       this.log({ event: "slack.action.settle-failed", messageTs: action.messageTs, error: errorText(error) });

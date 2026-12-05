@@ -1,16 +1,16 @@
 /**
  * Proposal cards on the Slack surface.
  *
- * A proposal card is the one kind of card Relay puts in Slack with working
- * buttons. Model-authored OpenUI cards stay display-only (see
- * slack-openui.ts); these blocks are server-authored from the neutral
- * ProposalCardView and never carry model text.
+ * A proposal card is a server-authored card with working buttons. Model-
+ * authored OpenUI cards stay display-only (see slack-openui.ts); these blocks
+ * are built from the neutral ProposalCardView and never carry model text.
  *
  * The action value is self-describing (`v1|<verdict>|<kind>|<requestId>`), so
  * a click is routed without trusting the message it came from. The requestId
  * is the only claim: the resolver behind it is consume-once server-side.
  */
 import { isProposalKind, type ProposalCardView, type ProposalKind } from "../shared/proposal-card.ts";
+import { CARD_TEXT_MAX, clipped, context, section } from "./slack-card-blocks.ts";
 import { toSlackMarkdown } from "./slack-markdown.ts";
 
 /** One action id per verdict. Slack requires action ids to be unique within
@@ -22,12 +22,8 @@ export const PROPOSAL_ACTION_IDS = {
 } as const;
 
 const ACTION_VERSION = "v1";
-const DETAIL_MAX = 2_900;
 const HEADER_MAX = 150;
 const BUTTON_MAX = 75;
-/** Marks the context block a settled card appends, so a re-settle replaces
- * it instead of stacking a second outcome line. */
-const SETTLED_BLOCK_ID = "relay.proposal.settled";
 
 export type ProposalVerdict = keyof typeof PROPOSAL_ACTION_IDS;
 
@@ -40,25 +36,6 @@ export interface ProposalTarget {
 export interface SlackProposalCard {
   blocks: Record<string, unknown>[];
   fallbackText: string;
-}
-
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined;
-}
-
-function clipped(value: string, max: number): string {
-  const text = value.trim();
-  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
-}
-
-function section(text: string): Record<string, unknown> {
-  return { type: "section", text: { type: "mrkdwn", text } };
-}
-
-function context(text: string): Record<string, unknown> {
-  return { type: "context", block_id: SETTLED_BLOCK_ID, elements: [{ type: "mrkdwn", text }] };
 }
 
 /** The value a button carries. Everything the click needs is inside it, so a
@@ -96,7 +73,7 @@ export function renderProposalCard(view: ProposalCardView, settled?: string): Sl
       type: "header",
       text: { type: "plain_text", text: clipped(view.title, HEADER_MAX) || "Relay needs your decision", emoji: false },
     },
-    section(clipped(detail, DETAIL_MAX) || "Relay is waiting on your decision."),
+    section(clipped(detail, CARD_TEXT_MAX) || "Relay is waiting on your decision."),
   ];
   if (settled === undefined) {
     blocks.push({
@@ -123,35 +100,4 @@ export function renderProposalCard(view: ProposalCardView, settled?: string): Sl
     blocks.push(context(settled));
   }
   return { blocks, fallbackText: `${view.title}\n\n${view.detail}`.trim() };
-}
-
-/**
- * The clicked message with its buttons retired and an outcome line.
- *
- * Best effort by construction: the blocks come from Slack's own payload and
- * may be absent, truncated, or malformed. Anything that is not a usable block
- * is dropped; an unreadable card falls back to its text. Re-settling the same
- * card is idempotent — the previous outcome line is replaced, never stacked.
- */
-export function settleProposalBlocks(
-  blocks: unknown,
-  label: string,
-  fallbackText?: string,
-): Record<string, unknown>[] {
-  const kept: Record<string, unknown>[] = [];
-  if (Array.isArray(blocks)) {
-    for (const entry of blocks) {
-      const block = record(entry);
-      if (!block || typeof block.type !== "string" || !block.type) continue;
-      if (block.block_id === SETTLED_BLOCK_ID) continue;
-      if (block.type === "actions") continue;
-      kept.push(block);
-    }
-  }
-  if (kept.length === 0) {
-    const text = (fallbackText ?? "").trim();
-    kept.push(section(text ? clipped(toSlackMarkdown(text), DETAIL_MAX) : "This proposal is settled."));
-  }
-  kept.push(context(label));
-  return kept;
 }

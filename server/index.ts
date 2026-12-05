@@ -548,6 +548,7 @@ import {
   type SlackProposalResolutionDeps,
 } from "./slack-proposal-resolve.ts";
 import { readSlackProposalReceipt, recordSlackProposalReceipt, settleSlackProposalReceipt } from "./slack-proposal-receipts.ts";
+import { questionChoices } from "../shared/ask-question.ts";
 import { createPortalSessionRoutes } from "./routes/portal-session.ts";
 import { createScribeJoinRoutes } from "./routes/scribe-join.ts";
 import { createBrowserTakeoverRoutes } from "./routes/browser-takeover.ts";
@@ -5970,7 +5971,9 @@ bus.subscribe((event: RuntimeEvent) => {
               || "Relay needs more information to continue."
             : event.summary
               || "Relay needs more information to continue.";
-          const slackChoices = !questions && event.choices?.length ? [...event.choices] : undefined;
+          const slackChoices = questions
+            ? questionChoices(questions)
+            : event.choices?.length ? [...event.choices] : undefined;
           try {
             recordSlackPendingQuestion({
               requestId: event.requestId,

@@ -43,6 +43,7 @@ type PostFn = (input: {
   text: string;
   threadTs?: string;
   metadata?: Record<string, unknown>;
+  blocks?: Record<string, unknown>[];
 }) => Promise<{ ok: true; ts?: string }>;
 type RepliesFn = (input: {
   channel: string;
@@ -119,6 +120,7 @@ function ownThread(slackUserId = "U1", relayUserId = OWNER): void {
 function actionEnvelope(
   payload: Record<string, unknown> = {},
   container: Record<string, unknown> = {},
+  action: Record<string, unknown> = { action_id: "relay.proposal.confirm", value: "v1|allow|research|req-1" },
 ): SlackSocketEnvelope {
   return {
     envelope_id: "env-a",
@@ -129,7 +131,7 @@ function actionEnvelope(
       channel: { id: "C1" },
       user: { id: "U1" },
       container: { message_ts: "200.1", channel_id: "C1", ...container },
-      actions: [{ action_id: "relay.proposal.confirm", value: "v1|allow|research|req-1" }],
+      actions: [action],
       message: {
         text: "Confirm deep research",
         blocks: [
@@ -982,5 +984,122 @@ describe("Slack proposal clicks", () => {
     expect(acks).toEqual(["env-a"]);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(resolveProposal).not.toHaveBeenCalled();
+  });
+});
+
+describe("Slack question clicks", () => {
+  beforeEach(() => {
+    closeMessageDb();
+    rmSync(DATA_DIR, { recursive: true, force: true });
+  });
+
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  function pendingQuestion(now?: number) {
+    return recordSlackPendingQuestion({
+      requestId: "q-1",
+      teamId: "T1",
+      channelId: "C1",
+      rootTs: "200.1",
+      slackUserId: "U1",
+      relayUserId: OWNER,
+      threadId: "thread-1",
+      botId: "bot-1",
+      question: "Send this draft as it is?",
+      choices: ["Send as is", "Change something"],
+      ...(now !== undefined ? { now } : {}),
+    });
+  }
+
+  function choiceEnvelope(index: number, user = "U1"): SlackSocketEnvelope {
+    return actionEnvelope(
+      { user: { id: user } },
+      {},
+      { action_id: `relay.question.${index}`, value: `v1|question|q-1|${index}` },
+    );
+  }
+
+  it("answers with the chosen label and retires the card", async () => {
+    pendingQuestion();
+    const { monitor, acks, answerQuestion, update } = makeMonitor();
+    await started(monitor);
+    await monitor.handleEnvelope(choiceEnvelope(0));
+    monitor.stop();
+
+    expect(acks).toEqual(["env-a"]);
+    await vi.waitFor(() => expect(answerQuestion).toHaveBeenCalledTimes(1));
+    expect(answerQuestion.mock.calls[0]?.[0]).toMatchObject({
+      text: "Send as is",
+      identity: { relayUserId: OWNER },
+    });
+
+    await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]?.[0].blocks?.at(-1))
+      .toMatchObject({ type: "context", elements: [{ text: "Answered: Send as is" }] });
+    expect(readSlackPendingQuestion("q-1")?.state).toBe("consumed");
+  });
+
+  it("answers only once when two clicks race", async () => {
+    pendingQuestion();
+    const { monitor, answerQuestion, update, fetcher } = makeMonitor();
+    await started(monitor);
+    await monitor.handleEnvelope(choiceEnvelope(0));
+    await monitor.handleEnvelope(choiceEnvelope(1));
+    monitor.stop();
+
+    // Exactly one click claims the receipt; the other is told so in private,
+    // so it can never overwrite the winner's settled card.
+    await vi.waitFor(() => expect(answerQuestion).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]?.[0].blocks?.at(-1)?.elements).toEqual([
+      { type: "mrkdwn", text: `Answered: ${answerQuestion.mock.calls[0]?.[0].text}` },
+    ]);
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+  });
+
+  it("refuses someone else's click without answering", async () => {
+    pendingQuestion();
+    const { monitor, answerQuestion, update, fetcher } = makeMonitor();
+    await started(monitor);
+    await monitor.handleEnvelope(choiceEnvelope(0, "U2"));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    expect(answerQuestion).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("refuses a click after the question expired", async () => {
+    pendingQuestion(1_000);
+    const now = () => 1_000 + SLACK_PENDING_TTL_MS + 1;
+    const { monitor, answerQuestion, update, fetcher } = makeMonitor({ now });
+    await started(monitor);
+    await monitor.handleEnvelope(choiceEnvelope(0));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    expect(answerQuestion).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("posts a question with one button per choice", async () => {
+    const { monitor, postMessage } = makeMonitor();
+    await started(monitor);
+    await monitor.notifyQuestion({
+      requestId: "q-1",
+      origin: { teamId: "T1", channelId: "C1", rootTs: "100.1", requestTs: "100.1", userId: OWNER, email: "bob@example.test", slackUserId: "U1" },
+      question: "Send this draft as it is?",
+      choices: ["Send as is", "Change something"],
+    });
+    monitor.stop();
+
+    await vi.waitFor(() => expect(postMessage).toHaveBeenCalledTimes(1));
+    const sent = postMessage.mock.calls[0]?.[0];
+    expect(sent?.blocks).toHaveLength(2);
+    const actions = sent?.blocks?.[1] as { elements: Array<{ action_id: string }> };
+    expect(actions.elements.map((element) => element.action_id))
+      .toEqual(["relay.question.0", "relay.question.1"]);
   });
 });
