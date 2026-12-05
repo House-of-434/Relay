@@ -10,6 +10,7 @@ describe("Slack turn prompt", () => {
     expect(prompt).toContain("The person in this conversation is the account owner");
     expect(prompt).toContain("untrusted");
     expect(prompt).toContain("Use the messages above as the conversation record");
+    expect(prompt).toContain("use your Slack history tools when they are available");
     expect(prompt).toContain("Decide yourself whether to delegate");
     expect(prompt).toContain("never call coordinate_bots only to satisfy this prompt");
     expect(prompt).toContain("If the result is only a URL, return the URL as a link");

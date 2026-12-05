@@ -18,10 +18,10 @@ import { ChevronLeft, Loader2, X } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 import { useStore } from "@/state/store";
-import { GithubMark, GmailMark, GoogleCalendarMark, NotionMark } from "./ProviderIcons";
+import { GithubMark, GmailMark, GoogleCalendarMark, NotionMark, SlackMark } from "./ProviderIcons";
 
 export interface ConnectionService {
-  id: "gmail" | "google-calendar" | "github" | "notion";
+  id: "gmail" | "google-calendar" | "github" | "notion" | "slack";
   /** Product names, not copy: these are never translated. */
   label: string;
   detail: string;
@@ -85,6 +85,20 @@ export const NOTION_SERVICE: ConnectionService = {
   icon: <NotionMark size={22} />,
 };
 
+/** Slack joins the catalog only once the workspace is configured for it, like
+ *  GitHub and Notion. Connecting authorizes the teammate's own Slack account,
+ *  so the bots read exactly the channels that person can read. Replying in
+ *  Slack already works without this connection; this is history and search. */
+export const SLACK_SERVICE: ConnectionService = {
+  id: "slack",
+  label: "Slack",
+  detail: "Channels, threads",
+  category: "Productivity",
+  about: "Your Slack history, searchable by your bots as you. Reading is limited to what your own account can already see; posting as you only happens when you ask for it.",
+  usage: ["Bring up what was decided in a channel last week", "Summarise a thread you were part of", "Find the message where someone shared a link"],
+  icon: <SlackMark size={22} />,
+};
+
 /** One authenticated Google account on a service. Tokens never reach the
  *  client, so the account is identified by the address Google reports and
  *  nothing else. */
@@ -144,6 +158,16 @@ export interface NotionConnection {
   connections: readonly { id: string; workspace: string }[];
 }
 
+/** Slack's connection as the BFF reports it. Same shape as Notion's: whether
+ *  the workspace is set up for it, whether the teammate has linked an account,
+ *  and the connections Disconnect must revoke. */
+export interface SlackConnection {
+  configured: boolean;
+  connected: boolean;
+  team?: string;
+  connections: readonly { id: string; team: string }[];
+}
+
 export interface PluginsPanelProps {
   /** What the signed-in teammate has already authorized. */
   accounts: readonly ConnectionAccount[];
@@ -165,12 +189,18 @@ export interface PluginsPanelProps {
   notion?: NotionConnection;
   onConnectNotion?: () => void | Promise<void>;
   onDisconnectNotion?: () => void | Promise<void>;
+  /** Slack's connection state from the BFF. Omitted until it is known, so an
+   *  unconfigured workspace shows no row at all. */
+  slack?: SlackConnection;
+  onConnectSlack?: () => void | Promise<void>;
+  onDisconnectSlack?: () => void | Promise<void>;
 }
 
 export function PluginsPanel({
   accounts, configured, loading = false, error, onConnect, onDisconnect,
   github, onConnectGithub, onDisconnectGithub,
   notion, onConnectNotion, onDisconnectNotion,
+  slack, onConnectSlack, onDisconnectSlack,
 }: PluginsPanelProps) {
   const { dispatch } = useStore();
   const [selectedId, setSelectedId] = useState<ConnectionService["id"] | null>(null);
@@ -185,15 +215,19 @@ export function PluginsPanel({
   // dead Connect.
   const githubConfigured = Boolean(github?.configured);
   const notionConfigured = Boolean(notion?.configured);
+  const slackConfigured = Boolean(slack?.configured);
   const githubIdentity = [github?.account, github?.organization].filter(Boolean).join(" · ");
+  const slackIdentity = slack?.connected && slack.team ? slack.team : SLACK_SERVICE.detail;
   const services: readonly ConnectionService[] = [
     ...CONNECTION_SERVICES,
     ...(githubConfigured ? [{ ...GITHUB_SERVICE, detail: github?.connected && githubIdentity ? githubIdentity : GITHUB_SERVICE.detail }] : []),
     ...(notionConfigured ? [NOTION_SERVICE] : []),
+    ...(slackConfigured ? [{ ...SLACK_SERVICE, detail: slackIdentity }] : []),
   ];
   const externallyConnected = new Set<ConnectionService["id"]>([
     ...(github?.connected ? ["github" as const] : []),
     ...(notion?.connected ? ["notion" as const] : []),
+    ...(slack?.connected ? ["slack" as const] : []),
   ]);
   const { accountsByService, available, connected } = connectionViews(services, accounts, "", externallyConnected);
   const connectedIds = new Set(connected.map((service) => service.id));
@@ -201,7 +235,10 @@ export function PluginsPanel({
   const visibleServices = services.filter((service) => visibleIds.has(service.id));
 
   const isConfigured = (service: ConnectionService) =>
-    service.id === "github" ? githubConfigured : service.id === "notion" ? notionConfigured : Boolean(configured[service.id]);
+    service.id === "github" ? githubConfigured
+      : service.id === "notion" ? notionConfigured
+      : service.id === "slack" ? slackConfigured
+      : Boolean(configured[service.id]);
 
   const connect = async (service: ConnectionService) => {
     if (!isConfigured(service) || pending) return;
@@ -212,6 +249,7 @@ export function PluginsPanel({
       // Google's they resolve only on failure; a success navigates away.
       if (service.id === "github") await onConnectGithub?.();
       else if (service.id === "notion") await onConnectNotion?.();
+      else if (service.id === "slack") await onConnectSlack?.();
       else await onConnect(service.id);
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : t("connectors.action.failed"));
@@ -231,6 +269,7 @@ export function PluginsPanel({
     try {
       if (service.id === "github") await onDisconnectGithub?.();
       else if (service.id === "notion") await onDisconnectNotion?.();
+      else if (service.id === "slack") await onDisconnectSlack?.();
       else await onDisconnect(accounts);
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : t("connectors.action.failed"));

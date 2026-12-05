@@ -328,6 +328,23 @@ export function authorizeNotion(agent: Agent, capability: NotionCapability): voi
   }
 }
 
+/** Slack capability: history reads are shared research, while posting as a
+ * person is outbound correspondence and stays with Mercury. Which channels
+ * exist is decided by the actor's own connection at the BFF. */
+export type SlackCapability = "read" | "post";
+
+export const SLACK_PERMISSIONS: Record<Agent, readonly SlackCapability[]> = {
+  scout: ["read"],
+  mercury: ["read", "post"],
+  curator: ["read"],
+};
+
+export function authorizeSlack(agent: Agent, capability: SlackCapability): void {
+  if (!SLACK_PERMISSIONS[agent].includes(capability)) {
+    throw new Error(`slack ${capability} access denied for ${agent}`);
+  }
+}
+
 export function isAgent(value: string): value is Agent {
   return (AGENTS as readonly string[]).includes(value);
 }
