@@ -8925,6 +8925,7 @@ async function resolveProposalForSlack(input: {
   botName?: string;
   requestId: string;
   behavior: "allow" | "deny";
+  actorUserId: string;
 }): Promise<ProposalResolution> {
   if (input.kind === "research") {
     const result = await resolveResearchConfirmation({
@@ -8941,20 +8942,43 @@ async function resolveProposalForSlack(input: {
     if (result.status === 503) return { state: "unavailable", reason: "not_found" };
     return { state: "unavailable", reason: "failed" };
   }
-  const result = resolveRoutine({
-    botId: input.botId,
-    ...(input.botName ? { botName: input.botName } : {}),
-    threadId: input.threadId,
-    requestId: input.requestId,
-    behavior: input.behavior,
-  });
-  if (result.state === "applied") return { state: "resolved", verdict: "applied" };
-  if (result.state === "denied") return { state: "resolved", verdict: "denied" };
-  if (result.state === "already_settled") return { state: "resolved", verdict: "already" };
-  if (result.state === "not_found") return { state: "unavailable", reason: "not_found" };
-  return { state: "unavailable", reason: "invalid" };
+  if (input.kind === "connector") {
+    const result = await resolveConnectorConfirmation({
+      threadId: input.threadId,
+      requestId: input.requestId,
+      behavior: input.behavior,
+      actorUserId: input.actorUserId,
+    });
+    if (result.status === 200) {
+      if (result.body.outcome === "declined") return { state: "resolved", verdict: "denied" };
+      return { state: "resolved", verdict: result.body.replayed === true ? "already" : "applied" };
+    }
+    if (result.status === 410) return { state: "unavailable", reason: "gone" };
+    if (result.status === 409) return { state: "unavailable", reason: "invalid" };
+    if (result.status === 502) {
+      return { state: "unavailable", reason: "failed", label: "Couldn't create the event — no invitation was sent. Confirm again in Relay." };
+    }
+    if (result.status === 403) {
+      return { state: "unavailable", reason: "failed", label: "Connector actions are unavailable right now." };
+    }
+    return { state: "unavailable", reason: "failed" };
+  }
+  if (input.kind === "routine") {
+    const result = resolveRoutine({
+      botId: input.botId,
+      ...(input.botName ? { botName: input.botName } : {}),
+      threadId: input.threadId,
+      requestId: input.requestId,
+      behavior: input.behavior,
+    });
+    if (result.state === "applied") return { state: "resolved", verdict: "applied" };
+    if (result.state === "denied") return { state: "resolved", verdict: "denied" };
+    if (result.state === "already_settled") return { state: "resolved", verdict: "already" };
+    if (result.state === "not_found") return { state: "unavailable", reason: "not_found" };
+    return { state: "unavailable", reason: "invalid" };
+  }
+  return { state: "unavailable", reason: "not_found" };
 }
-
 const slackProposalDeps: SlackProposalResolutionDeps = {
   botByThread: (threadId) => {
     const bot = store.botByThread(threadId);
@@ -12024,6 +12048,154 @@ async function resolveResearchConfirmation(input: {
   return { status: 200, body: { ok: true, outcome: "started", threadId: started.threadId, state: started.dispatchState } };
 }
 
+/**
+ * Resolve a connector-action confirmation (a calendar invitation) — the one
+ * resolve path, shared by the web card and the Slack card.
+ *
+ * Consume-once: `connectorActions.take` is the claim and only the first caller
+ * gets the action; every repeat answers from the recorded settlement. All
+ * checks that do not need the tool run before the claim.
+ */
+async function resolveConnectorConfirmation(input: {
+  threadId: string;
+  requestId: string;
+  behavior: string;
+  /** The authenticated person deciding. Absent only for a deny, which needs
+   * no owner; an allow without one is refused. */
+  actorUserId: string;
+}): Promise<{ status: number; body: Record<string, unknown> }> {
+  const { threadId, requestId, behavior } = input;
+  const connectorCard = connectorActions.isKnown(requestId)
+    ? store.messagesFor(threadId).find((message) => message.card?.requestId === requestId)
+    : undefined;
+  const connectorPending = connectorActions.peek(requestId);
+  const replayed = connectorActions.settledOutcome(requestId);
+  if (replayed !== undefined) {
+    console.log(`[relay-connector] resolve ${requestId} replay -> ${replayed}`);
+    return { status: 200, body: { ok: true, outcome: replayed, replayed: true } };
+  }
+  if (!connectorPending) {
+    if (connectorActions.isInFlight(requestId)) {
+      return { status: 409, body: { error: "this confirmation is already being processed" } };
+    }
+    if (connectorCard?.card) {
+      const card = connectorCard.card;
+      if (!card.answered && !card.dismissed && !card.expired) {
+        store.patchMessage(threadId, connectorCard.id, { card: { ...card, expired: true, options: [] } });
+      }
+    }
+    return { status: 410, body: { error: "this invitation confirmation expired — ask Mercury to propose it again" } };
+  }
+  const cardMessage = connectorCard;
+  const card = cardMessage?.card;
+  // Room cards carry their trusted sender; one-to-one tasks resolve through
+  // the store's thread ownership.
+  const threadBotId = cardMessage?.from?.botId ?? store.botByThread(threadId)?.id;
+  const stale = !card || card.answered || card.dismissed || card.expired
+    || connectorPending.threadId !== threadId || threadBotId !== connectorPending.botId;
+  if (stale) {
+    console.log(`[relay-connector] resolve ${requestId} ${behavior} stale`);
+    return { status: 410, body: { error: "this confirmation is no longer pending" } };
+  }
+  const bot = store.bot(connectorPending.botId);
+  if (!bot) return { status: 400, body: { error: "this confirmation has no valid owner" } };
+  /** A confirmed action leaves the card open otherwise, so it would keep
+   * reading as unanswered after the email had already gone. */
+  const settleCard = (answered: "allow" | "deny") => {
+    if (!cardMessage) return;
+    const live = store.messagesFor(threadId).find((message) => message.id === cardMessage.id)?.card;
+    if (live) store.patchMessage(threadId, cardMessage.id, { card: { ...live, answered, held: undefined } });
+  };
+  const holdCard = (notice: string) => {
+    if (!cardMessage) return;
+    const live = store.messagesFor(threadId).find((message) => message.id === cardMessage.id)?.card;
+    if (live) store.patchMessage(threadId, cardMessage.id, { card: { ...live, held: notice } });
+  };
+  if (behavior !== "allow") {
+    const action = connectorActions.take(requestId);
+    if (!action) return { status: 410, body: { error: "this confirmation is no longer pending" } };
+    appendDecision(DATA_DIR, {
+      threadId, requestId, botId: bot.id, botName: bot.name,
+      tool: "calendar_create_event",
+      summary: "user declined the confirmation", decision: "user-denied", source: "connector-scope",
+    });
+    connectorActions.settle(requestId, "declined");
+    settleCard("deny");
+    return { status: 200, body: { ok: true, outcome: "declined" } };
+  }
+  // The action runs as the proposing bot's owner, never as the triggerer, so
+  // Mercury always acts through the owner's own Google connection.
+  if (!input.actorUserId) return { status: 400, body: { error: "this confirmation has no valid owner" } };
+  const proposedBy = store.bot(connectorPending.botId);
+  const role = proposedBy?.relayAgent;
+  const toolUrl = RELAY_TOOL_URL ?? (RELAY_SHARED_WORKSPACE ? "http://127.0.0.1:8787" : undefined);
+  if (!proposedBy?.ownerUserId || !role || !toolUrl) {
+    return { status: 403, body: { error: "connector actions are unavailable" } };
+  }
+  const tool = "calendar_create_event";
+  const args = {
+    summary: connectorPending.target.summary,
+    start: connectorPending.target.start,
+    end: connectorPending.target.end,
+    attendees: connectorPending.target.attendees,
+    description: connectorPending.target.description,
+    location: connectorPending.target.location,
+    timeZone: connectorPending.target.timeZone,
+    ...(connectorPending.target.createMeet ? { createMeet: true } : {}),
+    // The confirmation this branch just verified is what asks Google to
+    // email the guests.
+    notify: "yes",
+  };
+  let assertion: string;
+  try {
+    assertion = signedActorContext(
+      { userId: proposedBy.ownerUserId, botId: proposedBy.id, threadId, agent: role },
+      process.env.RELAY_TOOL_ACTOR_SECRET,
+    );
+  } catch {
+    return { status: 500, body: { error: "the confirmation could not be signed" } };
+  }
+  // Everything that can fail without a side effect is checked BEFORE this
+  // claim, so a failed validation never consumes the confirmation.
+  const action = connectorActions.take(requestId);
+  if (!action) {
+    if (connectorActions.isInFlight(requestId)) {
+      return { status: 409, body: { error: "this confirmation is already being processed" } };
+    }
+    return { status: 410, body: { error: "this confirmation is no longer pending" } };
+  }
+  let result: unknown;
+  try {
+    result = await callConfirmedRelayTool({ toolBaseUrl: toolUrl, agent: role, actorAssertion: assertion, tool, args });
+  } catch (error) {
+    const reason = (error instanceof Error ? error.message : "unknown error").slice(0, 500);
+    // Give the confirmation back: a transient failure must not destroy it,
+    // and the card must say what happened instead of staying silent.
+    connectorActions.restore(action);
+    holdCard(`Couldn't create the event: ${reason}. No invitation was sent — confirm again to retry.`);
+    appendDecision(DATA_DIR, {
+      threadId, requestId, botId: bot.id, botName: bot.name, tool,
+      summary: `confirmed but the action could not be completed: ${reason.slice(0, 160)}`,
+      decision: "user-approved", source: "connector-scope",
+    });
+    return { status: 502, body: { error: `the confirmed action could not be completed: ${reason}` } };
+  }
+  appendDecision(DATA_DIR, {
+    threadId, requestId, botId: bot.id, botName: bot.name, tool,
+    summary: connectorPending.target.createMeet
+      ? "event created with a Google Meet link and invitations sent"
+      : "event created and invitations sent",
+    decision: "user-approved", source: "connector-scope",
+  });
+  connectorActions.settle(requestId, "created");
+  settleCard("allow");
+  const meetLink = confirmedMeetLink(result);
+  if (meetLink) {
+    store.appendMessage(threadId, { role: "bot", kind: "text", text: `Event created — Google Meet: ${meetLink}` });
+  }
+  return { status: 200, body: { ok: true, outcome: "created", ...(meetLink ? { meetLink } : {}) } };
+}
+
 /** When a person last wrote into the room's current conversation, if one
  * ever has. The posting budget's ceiling counts only the bot posts nobody
  * has answered since, so this is read fresh on every attempt rather than
@@ -14858,6 +15030,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             subtitle: `${display.subtitle}\n\n${display.detail}`,
             options: ["Confirm", "Cancel"],
             requestId: action.requestId,
+            proposal: "connector",
             tool: "calendar_create_event",
           },
           from: owner.group ? { botId: from.id, name: from.name, color: from.color } : undefined,
@@ -19990,153 +20163,18 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       return await answeringCardAs(auth, threadId, requestId, async () => {
         // A requestId this store submitted is ours even when no live entry
-        // remains. Recognise it first so it can never fall through to the
-        // provider's generic resolver, which reports the action as never run
-        // and reads as a refusal. Keyed by the store, never by a
-        // provider-authored tool name that could collide with ours.
-        const connectorCard = connectorActions.isKnown(requestId)
-          ? store.messagesFor(threadId).find((message) => message.card?.requestId === requestId)
-          : undefined;
-        const connectorPending = connectorActions.peek(requestId);
-        // Already answered: replay the recorded outcome. Falling through to the
-        // generic resolver here would claim the action never ran, which is how
-        // a delivered email ends up labelled "denied".
-        const replayed = connectorActions.settledOutcome(requestId);
-        if (replayed !== undefined) {
-          console.log(`[relay-connector] resolve ${requestId} replay -> ${replayed}`);
-          return json(res, 200, { ok: true, outcome: replayed, replayed: true });
-        }
-        if (!connectorPending) {
-          if (connectorCard) {
-            // A second tap while the first is still delivering is neither a
-            // duplicate nor an expiry.
-            if (connectorActions.isInFlight(requestId)) {
-              return json(res, 409, { error: "this confirmation is already being processed" });
-            }
-            // Ours, with no live entry: its TTL passed. Mark it terminal so it
-            // stops owning the composer and never reads as a delivered action.
-            const card = connectorCard.card!;
-            if (!card.answered && !card.dismissed && !card.expired) {
-              store.patchMessage(threadId, connectorCard.id, { card: { ...card, expired: true, options: [] } });
-            }
-            return json(res, 410, { error: "this invitation confirmation expired — ask Mercury to propose it again" });
-          }
-          // Not a connector card: let the other resolvers have it.
-        }
-        if (connectorPending) {
-          const cardMessage = connectorCard;
-          const card = cardMessage?.card;
-          // Room cards carry their trusted sender; one-to-one tasks resolve
-          // through the store's thread ownership. botByThread alone is null on
-          // a shared room thread, which used to consume the action and 410.
-          const threadBotId = cardMessage?.from?.botId ?? store.botByThread(threadId)?.id;
-          const stale = !card || card.answered || card.dismissed || card.expired
-            || connectorPending.threadId !== threadId || threadBotId !== connectorPending.botId;
-          if (stale) {
-            console.log(`[relay-connector] resolve ${requestId} ${behavior} stale`);
-            return json(res, 410, { error: "this confirmation is no longer pending" });
-          }
-          const bot = store.bot(connectorPending.botId);
-          if (!bot) return json(res, 400, { error: "this confirmation has no valid owner" });
-          /** A confirmed action leaves the card open otherwise, so it would
-           * keep reading as unanswered after the email had already gone. */
-          const settleCard = (answered: "allow" | "deny") => {
-            if (!cardMessage) return;
-            const live = store.messagesFor(threadId).find((message) => message.id === cardMessage.id)?.card;
-            if (live) store.patchMessage(threadId, cardMessage.id, { card: { ...live, answered, held: undefined } });
-          };
-          const holdCard = (notice: string) => {
-            if (!cardMessage) return;
-            const live = store.messagesFor(threadId).find((message) => message.id === cardMessage.id)?.card;
-            if (live) store.patchMessage(threadId, cardMessage.id, { card: { ...live, held: notice } });
-          };
-          if (behavior !== "allow") {
-            const action = connectorActions.take(requestId);
-            if (!action) return json(res, 410, { error: "this confirmation is no longer pending" });
-            appendDecision(DATA_DIR, {
-              threadId, requestId, botId: bot.id, botName: bot.name,
-              tool: "calendar_create_event",
-              summary: "user declined the confirmation", decision: "user-denied", source: "connector-scope",
-            });
-            connectorActions.settle(requestId, "declined");
-            settleCard("deny");
-            return json(res, 200, { ok: true, outcome: "declined" });
-          }
-          const session = auth.kind === "session" ? auth.session : null;
-          if (!session?.userId) {
-            return json(res, 400, { error: "this confirmation has no valid owner" });
-          }
-          // The action runs as the proposing bot's owner, never as the
-          // triggerer, so Mercury always acts through the owner's own Google
-          // connection.
-          const proposedBy = store.bot(connectorPending.botId);
-          const role = proposedBy?.relayAgent;
-          const toolUrl = RELAY_TOOL_URL ?? (RELAY_SHARED_WORKSPACE ? "http://127.0.0.1:8787" : undefined);
-          if (!proposedBy?.ownerUserId || !role || !toolUrl) {
-            return json(res, 403, { error: "connector actions are unavailable" });
-          }
-          const tool = "calendar_create_event";
-          const args = {
-            summary: connectorPending.target.summary,
-            start: connectorPending.target.start,
-            end: connectorPending.target.end,
-            attendees: connectorPending.target.attendees,
-            description: connectorPending.target.description,
-            location: connectorPending.target.location,
-            timeZone: connectorPending.target.timeZone,
-            ...(connectorPending.target.createMeet ? { createMeet: true } : {}),
-            // The confirmation this branch just verified is what asks Google
-            // to email the guests.
-            notify: "yes",
-          };
-          let assertion: string;
-          try {
-            assertion = signedActorContext(
-              { userId: proposedBy.ownerUserId, botId: proposedBy.id, threadId, agent: role },
-              process.env.RELAY_TOOL_ACTOR_SECRET,
-            );
-          } catch {
-            return json(res, 500, { error: "the confirmation could not be signed" });
-          }
-          // Everything that can fail without a side effect is checked BEFORE
-          // this claim, so a failed validation never consumes the confirmation.
-          const action = connectorActions.take(requestId);
-          if (!action) {
-            if (connectorActions.isInFlight(requestId)) {
-              return json(res, 409, { error: "this confirmation is already being processed" });
-            }
-            return json(res, 410, { error: "this confirmation is no longer pending" });
-          }
-          let result: unknown;
-          try {
-            result = await callConfirmedRelayTool({ toolBaseUrl: toolUrl, agent: role, actorAssertion: assertion, tool, args });
-          } catch (error) {
-            const reason = (error instanceof Error ? error.message : "unknown error").slice(0, 500);
-            // Give the confirmation back: a transient failure must not destroy
-            // it, and the card must say what happened instead of staying silent.
-            connectorActions.restore(action);
-            holdCard(`Couldn't create the event: ${reason}. No invitation was sent — confirm again to retry.`);
-            appendDecision(DATA_DIR, {
-              threadId, requestId, botId: bot.id, botName: bot.name, tool,
-              summary: `confirmed but the action could not be completed: ${reason.slice(0, 160)}`,
-              decision: "user-approved", source: "connector-scope",
-            });
-            return json(res, 502, { error: `the confirmed action could not be completed: ${reason}` });
-          }
-          appendDecision(DATA_DIR, {
-            threadId, requestId, botId: bot.id, botName: bot.name, tool,
-            summary: connectorPending.target.createMeet
-              ? "event created with a Google Meet link and invitations sent"
-              : "event created and invitations sent",
-            decision: "user-approved", source: "connector-scope",
+        // remains, so it is recognised here and resolved by the shared
+        // connector path — the Slack button uses the same one. Keyed by the
+        // store, never by a provider-authored tool name that could collide
+        // with ours.
+        if (connectorActions.isKnown(requestId)) {
+          const resolution = await resolveConnectorConfirmation({
+            threadId,
+            requestId,
+            behavior,
+            actorUserId: auth.kind === "session" ? auth.session?.userId ?? "" : "",
           });
-          connectorActions.settle(requestId, "created");
-          settleCard("allow");
-          const meetLink = confirmedMeetLink(result);
-          if (meetLink) {
-            store.appendMessage(threadId, { role: "bot", kind: "text", text: `Event created — Google Meet: ${meetLink}` });
-          }
-          return json(res, 200, { ok: true, outcome: "created", ...(meetLink ? { meetLink } : {}) });
+          return json(res, resolution.status, resolution.body);
         }
         // One-shot deep research: the pending job is server-side only. On
         // confirmation this opens ONE dedicated research thread through the

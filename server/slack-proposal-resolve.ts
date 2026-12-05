@@ -32,7 +32,7 @@ import type { SlackProposalReceipt } from "./slack-proposal-receipts.ts";
  * request. Implementations must claim before they yield. */
 export type ProposalResolution =
   | { state: "resolved"; verdict: "applied" | "denied" | "already" }
-  | { state: "unavailable"; reason: "gone" | "invalid" | "failed" | "not_found" };
+  | { state: "unavailable"; reason: "gone" | "invalid" | "failed" | "not_found"; label?: string };
 
 export interface SlackProposalDecision {
   kind: ProposalKind;
@@ -52,7 +52,8 @@ export interface SlackProposalResolutionDeps {
    * receipt existed (or one whose receipt aged out). */
   proposalFor(kind: ProposalKind, requestId: string): SlackProposalReceipt | undefined;
   cardFor(threadId: string, requestId: string, kind: ProposalKind): OptionCardData | undefined;
-  /** Claim the proposal. Must not await before claiming. */
+  /** Claim the proposal. Must not await before claiming. `actorUserId` is the
+   * verified person behind the click, for resolvers that act as them. */
   resolve(input: {
     kind: ProposalKind;
     threadId: string;
@@ -60,6 +61,7 @@ export interface SlackProposalResolutionDeps {
     botName?: string;
     requestId: string;
     behavior: "allow" | "deny";
+    actorUserId: string;
   }): Promise<ProposalResolution>;
   /** Best effort: record that the card is no longer answerable. */
   settleProposal?(kind: ProposalKind, requestId: string, outcome: string): void;
@@ -147,6 +149,7 @@ export async function resolveSlackProposal(
     ...(bot.name ? { botName: bot.name } : {}),
     requestId: decision.requestId,
     behavior: decision.behavior,
+    actorUserId: decision.relayUserId,
   });
 
   if (resolution.state === "resolved") {
@@ -162,5 +165,5 @@ export async function resolveSlackProposal(
     }
     return { state: "resolved", label };
   }
-  return { state: "unavailable", label: NO_LONGER_OPEN };
+  return { state: "unavailable", label: resolution.label ?? NO_LONGER_OPEN };
 }

@@ -33,6 +33,15 @@ describe("proposalCardView", () => {
       .toMatchObject({ kind: "routine", confirmLabel: "Schedule", denyLabel: "Not now" });
   });
 
+  it("describes a connector action (calendar invitation)", () => {
+    expect(proposalCardView(card({
+      proposal: "connector",
+      title: "Create the invitation",
+      options: ["Confirm", "Cancel"],
+      tool: "calendar_create_event",
+    }))).toMatchObject({ kind: "connector", tool: "calendar_create_event", confirmLabel: "Confirm" });
+  });
+
   it("never treats a permission ask as a proposal", () => {
     // The shape a permission card has: requestId + tool, no marker.
     expect(proposalCardView({ title: "Run a command", subtitle: "", options: ["Allow once", "Deny"], requestId: "p-1", tool: "Bash" }))

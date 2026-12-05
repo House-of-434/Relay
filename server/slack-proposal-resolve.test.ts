@@ -76,6 +76,7 @@ describe("resolveSlackProposal", () => {
       botName: "Scout",
       requestId: "req-1",
       behavior: "allow",
+      actorUserId: OWNER,
     });
     expect(settleProposal).toHaveBeenCalledWith("research", "req-1", "Confirmed");
   });

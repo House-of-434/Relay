@@ -14,7 +14,7 @@
  *
  * NOT proposals, and therefore never mirrored to Slack and never executed:
  * provider permission asks (`requestId` + `tool`, no marker), questions
- * (`questionRequest`, answered as text), passive option lists, connector
+ * (`questionRequest`, answered as text), passive option lists, app-connection
  * cards, peer approvals, and browser takeovers. The explicit marker is what
  * keeps them apart: `requestId` + `tool` alone is not enough.
  *
@@ -24,9 +24,9 @@
  */
 import type { OptionCardData } from "./wire.ts";
 
-export type ProposalKind = "research" | "routine";
+export type ProposalKind = "research" | "routine" | "connector";
 
-const PROPOSAL_KINDS: ReadonlySet<string> = new Set(["research", "routine"] satisfies ProposalKind[]);
+const PROPOSAL_KINDS: ReadonlySet<string> = new Set(["research", "routine", "connector"] satisfies ProposalKind[]);
 
 export function isProposalKind(value: unknown): value is ProposalKind {
   return typeof value === "string" && PROPOSAL_KINDS.has(value);
