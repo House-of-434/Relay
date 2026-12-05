@@ -195,7 +195,9 @@ export function configFromEnvironment(env: NodeJS.ProcessEnv = process.env): Rel
     .filter((entry): entry is string => entry !== undefined);
   const slackClientId = env.RELAY_CONN_SLACK_CLIENT_ID?.trim();
   const slackClientSecret = env.RELAY_CONN_SLACK_CLIENT_SECRET?.trim();
-  const slackTokenEncryptionKey = env.RELAY_CONN_SLACK_TOKEN_KEY?.trim() || env.RELAY_TOKEN_ENCRYPTION_KEY?.trim();
+  // One connector key for every store, on purpose: rotating it rotates Google,
+  // Notion and Slack together instead of leaving a connector on a stale key.
+  const slackTokenEncryptionKey = env.RELAY_TOKEN_ENCRYPTION_KEY?.trim();
   const slackRedirectUri = env.RELAY_SLACK_REDIRECT_URI?.trim();
   return validateConfig({
     supabaseProjectUrl: env.SUPABASE_PROJECT_URL!,
