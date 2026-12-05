@@ -203,7 +203,7 @@ export function TakeoverCard({
         onClick={openViewer}
         disabled={loading || acting}
         aria-label={`${t("takeover.openHint")}: ${host}`}
-        className="group block w-[min(32rem,100%)] overflow-hidden rounded-xl border border-hairline/50 bg-panel text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-70"
+        className="group block w-[32rem] max-w-full overflow-hidden rounded-xl border border-hairline/50 bg-panel text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-70"
       >
         <TakeoverPreview
           botId={botId}

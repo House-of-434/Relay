@@ -83,17 +83,29 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
    * on the VM), so a cold start must navigate. A live headless Chrome is
    * switched in place and keeps its page. */
   const ensureHeadful = async (session: TakeoverSession, url?: string): Promise<string> => {
+    const scanStarted = Date.now();
     const running = await pool.hasBrowser(userId);
-    if (running && session.display && session.state !== "agent_headless" && !url) {
+    const scanMs = Date.now() - scanStarted;
+    if (running && session.display && session.state !== "agent_headless") {
       return session.display;
     }
-    await pool.headfulOpen(userId, url, session.display);
+    // A running page is never re-navigated: re-asking for a handover must not
+    // reload the page the person is already working on. The url only starts a
+    // cold browser.
+    const visibleStarted = Date.now();
+    await pool.headfulOpen(userId, running ? undefined : url, session.display);
+    const visibleMs = Date.now() - visibleStarted;
     if (!running && !url) await pool.startHeadful(userId, session.display);
+    const displayStarted = Date.now();
     const display = await pool.headfulDisplay(userId);
+    const displayMs = Date.now() - displayStarted;
     sessions?.attachDisplay(session.id, display);
     if (session.state === "agent_headless") {
       sessions?.upgradeHeadful(session.id, session.generation);
     }
+    console.log(
+      `[takeover] timing headful session=${session.id} running=${running} scan=${scanMs}ms visible=${visibleMs}ms display=${displayMs}ms`,
+    );
     return display;
   };
 
@@ -293,11 +305,18 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
           // The preview is not worth delaying the card. Capture it after the
           // card exists and patch that same card through the idempotent retry.
           void (async () => {
-            const screenshot = await pool.vision(userId, display).catch(() => null);
-            if (!screenshot) return;
-            await takeover.requestCard(actorAssertion, { ...cardInput, screenshot: screenshot.dataUrl }).catch((error) => {
-              console.warn(`[browser] preview failed session=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+            const screenshot = await pool.vision(userId, display).catch((error) => {
+              console.warn(`[browser] preview capture failed session=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+              return null;
             });
+            if (!screenshot) {
+              console.warn(`[browser] preview unavailable session=${sessionId} display=${display ?? "-"}`);
+              return;
+            }
+            await takeover.requestCard(actorAssertion, { ...cardInput, screenshot: screenshot.dataUrl }).then(
+              () => console.log(`[takeover] preview patched session=${sessionId}`),
+              (error) => console.warn(`[browser] preview failed session=${sessionId}: ${error instanceof Error ? error.message : String(error)}`),
+            );
           })();
           return {
             content: [{
