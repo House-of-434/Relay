@@ -77,12 +77,18 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
   };
 
   /** Start headful mode on the existing daemon/page and return its display.
-   * Rollback is the caller's job: state changes only after this succeeds. */
-  const ensureHeadful = async (session: TakeoverSession): Promise<string> => {
-    if (session.state === "agent_headful" || session.state === "user_takeover") {
-      if (session.display) return session.display;
+   * Rollback is the caller's job: state changes only after this succeeds.
+   *
+   * `rb visible on` alone does not launch Chrome on a cold daemon (verified
+   * on the VM), so a cold start must navigate. A live headless Chrome is
+   * switched in place and keeps its page. */
+  const ensureHeadful = async (session: TakeoverSession, url?: string): Promise<string> => {
+    const running = await pool.hasBrowser(userId);
+    if (running && session.display && session.state !== "agent_headless" && !url) {
+      return session.display;
     }
-    await pool.headfulOpen(userId, undefined, session.display);
+    await pool.headfulOpen(userId, url, session.display);
+    if (!running && !url) await pool.startHeadful(userId, session.display);
     const display = await pool.headfulDisplay(userId);
     sessions?.attachDisplay(session.id, display);
     if (session.state === "agent_headless") {
@@ -240,7 +246,7 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
     "browser_request_human",
     {
       description:
-        "Ask the person to take over the live browser only for a step that needs a person: a password, one-time code, CAPTCHA/verification, payment, or an equivalent human requirement. A login page the agent can handle is not a human step: use browser_upgrade_headful and the persistent session first. This attaches the viewer to the existing display; it never restarts Chrome or opens a fresh browser. The person completes the step (or just hands it back) and your turn ends; Relay resumes on the same page.",
+        "Ask the person to take over the live browser only for a step that genuinely needs a person: a password, one-time code, CAPTCHA/verification, or an equivalent human requirement. Do not ask for ordinary navigation, dismissible popups, cookie preferences, missing information, or a failed page — try reasonable alternatives first. A login page the agent can handle is not a human step: use browser_upgrade_headful and the persistent session first. Authorization for consequential actions is separate; never use a handover to obtain approval. This attaches the viewer to the existing display; it never restarts Chrome or opens a fresh browser. The person completes the step (or just hands it back) and your turn ends; Relay resumes on the same page. If another handover is already pending, you get a busy error: wait or continue other work, do not retry in a loop.",
       inputSchema: {
         url: z.string().min(1).max(2048).optional(),
         reason: z.string().trim().min(1).max(240),
@@ -264,7 +270,7 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
           if (localBrowser) {
             await pool.localHeadfulOpen(userId, url);
           } else {
-            const display = await ensureHeadful(session);
+            const display = await ensureHeadful(session, url);
             if (!displays) throw new Error("live browser is not configured");
             lease = await displays.acquire(userId);
             lease = await displays.attach(userId, display);
@@ -281,6 +287,7 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
             generation,
             title: host || "Live browser",
             expiresAt,
+            ...(reason ? { reason: reason.slice(0, 240) } : {}),
             ...(screenshot ? { screenshot: screenshot.dataUrl } : {}),
           });
           return {

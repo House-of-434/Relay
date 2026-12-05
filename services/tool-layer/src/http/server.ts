@@ -10,7 +10,7 @@ import { RelayGmailClient } from "../infra/gmail.js";
 import { RelayCalendarClient } from "../infra/calendar.js";
 import { RelayScribeJoinClient } from "../infra/scribe.js";
 import { BladeBrowserPool } from "../infra/bladebro.js";
-import { TakeoverSessionManager } from "../infra/takeover-session.js";
+import { TakeoverSessionManager, TAKEOVER_KEEPALIVE_MS, TAKEOVER_WINDOW_MS } from "../infra/takeover-session.js";
 import { TakeoverDisplayPool } from "../infra/takeover-display.js";
 import { acquireInteractiveLease } from "../infra/takeover-lease.js";
 import { ViewerTokens } from "../infra/takeover-viewer.js";
@@ -407,12 +407,32 @@ async function handleBrowserTakeover(
     return;
   }
 
+  if (pathname === "/internal/browser-takeover/lease") {
+    // Read-only: the harness asks before settling an apparent expiry. A live
+    // renewal must win over the card's stale timer.
+    if (!session || session.generation !== generation) {
+      sendJson(response, 200, { active: false });
+      return;
+    }
+    const lease = sessions.handoverLease(sessionId, generation);
+    if (!lease?.active || lease.expiresAt === undefined) {
+      sendJson(response, 200, { active: false });
+      return;
+    }
+    sendJson(response, 200, { active: true, expires_at: new Date(lease.expiresAt).toISOString() });
+    return;
+  }
+
   if (pathname === "/internal/browser-takeover/viewer") {
     if (!session || session.state !== "user_takeover" || session.generation !== generation) {
       sendJson(response, 409, { error: "this sign-in is no longer active" });
       return;
     }
-    sessions.touchSession(sessionId);
+    // Opening or reopening the viewer is activity: renew before minting.
+    if (!sessions.renewLease(sessionId, generation)) {
+      sendJson(response, 409, { error: "this handover has ended" });
+      return;
+    }
     if (!session.display) {
       // Local development: the real Chrome window is already on the host.
       sendJson(response, 200, { path: "", local: true });
@@ -529,6 +549,7 @@ export async function createRelayToolServer(
   requestedPort = toolPort(),
 ) {
   await database.verifyRelayProject();
+  console.log(`[takeover] lease=${TAKEOVER_WINDOW_MS}ms keepalive=${TAKEOVER_KEEPALIVE_MS}ms`);
 
   const httpServer = createServer((request, response) => {
     void (async () => {
@@ -554,7 +575,7 @@ export async function createRelayToolServer(
         return;
       }
 
-      if (url.pathname === "/internal/browser-takeover/viewer" || url.pathname === "/internal/browser-takeover/release" || url.pathname === "/internal/browser-takeover/handback" || url.pathname === "/internal/browser-session/close") {
+      if (url.pathname === "/internal/browser-takeover/viewer" || url.pathname === "/internal/browser-takeover/release" || url.pathname === "/internal/browser-takeover/handback" || url.pathname === "/internal/browser-takeover/lease" || url.pathname === "/internal/browser-session/close") {
         await handleBrowserTakeover(request, response, database, url.pathname);
         return;
       }
@@ -610,18 +631,21 @@ const notify = (type) => {
   try { window.parent.postMessage({ type }, window.location.origin); } catch { /* parent gone */ }
 };
 let rfb = null;
+let connected = false;
 try {
   rfb = new RFB(target, (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/_viewer/${tokenValue}/ws");
   rfb.scaleViewport = true;
   rfb.resizeSession = false;
   rfb.showDotCursor = true;
-  rfb.addEventListener("connect", () => { document.body.classList.add("connected"); setStatus("Connected", false); notify("relay-takeover-viewer-ready"); rfb.focus(); });
-  rfb.addEventListener("disconnect", (e) => { document.body.classList.remove("connected"); setStatus("Disconnected" + (e.detail && e.detail.clean ? "" : " (connection lost)"), true); notify("relay-takeover-viewer-error"); });
-  rfb.addEventListener("credentialsrequired", () => { document.body.classList.remove("connected"); setStatus("Viewer refused", true); notify("relay-takeover-viewer-error"); });
+  rfb.addEventListener("connect", () => { connected = true; document.body.classList.add("connected"); setStatus("Connected", false); notify("relay-takeover-viewer-ready"); rfb.focus(); });
+  rfb.addEventListener("disconnect", (e) => { connected = false; document.body.classList.remove("connected"); setStatus("Disconnected" + (e.detail && e.detail.clean ? "" : " (connection lost)"), true); notify("relay-takeover-viewer-error"); });
+  rfb.addEventListener("credentialsrequired", () => { connected = false; document.body.classList.remove("connected"); setStatus("Viewer refused", true); notify("relay-takeover-viewer-error"); });
 } catch (e) {
   document.body.classList.remove("connected"); setStatus("Viewer error: " + e.message, true); notify("relay-takeover-viewer-error");
 }
-setInterval(() => { fetch("/_viewer/${tokenValue}/heartbeat", { method: "POST" }).catch(() => {}); }, 30_000);
+// Only an attached viewer is activity. An open-but-disconnected tab must let
+// the handover lapse.
+setInterval(() => { if (!connected) return; fetch("/_viewer/${tokenValue}/heartbeat", { method: "POST" }).catch(() => {}); }, 30_000);
 </script>
 </body>`);
           return;
@@ -631,10 +655,20 @@ setInterval(() => { fetch("/_viewer/${tokenValue}/heartbeat", { method: "POST" }
           return;
         }
         if (request.method === "POST" && action === "heartbeat") {
-          // Keep the idle clock alive while the person is using the viewer;
-          // the hard cap is never extended by activity.
-          ensureTakeoverSessions().touchSession(token.sessionId);
-          sendJson(response, 200, { ok: true });
+          // Renew both clocks from one signal: the viewer token and the
+          // handover lease. A lapsed handover must not be revived by a stale
+          // token, so the session renewal decides.
+          const renewed = sharedViewerTokens.renew(tokenValue);
+          if (!renewed) {
+            sendJson(response, 404, { error: "viewer link expired or invalid" });
+            return;
+          }
+          const lease = ensureTakeoverSessions().renewLease(renewed.sessionId, renewed.generation);
+          if (!lease) {
+            sendJson(response, 409, { error: "this handover has ended" });
+            return;
+          }
+          sendJson(response, 200, { ok: true, expires_at: new Date(lease.expiresAt).toISOString() });
           return;
         }
         sendJson(response, 404, { error: "not found" });
@@ -803,6 +837,17 @@ setInterval(() => { fetch("/_viewer/${tokenValue}/heartbeat", { method: "POST" }
   const sessionSweep = setInterval(() => {
     const sessions = ensureTakeoverSessions();
     sessions.sweepExpired();
+    // A pending handover pins its daemon: Chrome's own BLADE_IDLE_TIMEOUT
+    // would otherwise shut it down and lose the page. Read-only keepalive,
+    // only while a person still owns the session.
+    for (const session of sessions.sessionsDueForKeepAlive(TAKEOVER_KEEPALIVE_MS)) {
+      sessions.markKeepAlive(session.id);
+      void sharedBladePool?.keepAlive(session.userId).then((alive) => {
+        if (!alive) console.warn(`[browser] handover keepalive skipped session=${session.id}: no live browser`);
+      }).catch((error) => {
+        console.warn(`[browser] handover keepalive failed session=${session.id}: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    }
     // The daemon is the user's, not the session's. Stop it only when no
     // session, viewer, or operation needs it.
     void sharedBladePool?.sweepIdleAll((userId) => !sessions.hasSession(userId) && !sessions.isBusy(userId)).catch(() => {});

@@ -520,14 +520,20 @@ export interface TakeoverCardData {
   generation: number;
   title: string;
   status: "pending" | "done" | "dismissed" | "expired";
-  /** ISO timestamp; the card and its browser resources end here. */
+  /** ISO timestamp; advisory. The tool-layer lease decides whether an
+   * apparent expiry is real, and this is refreshed when the lease renews. */
   expiresAt: string;
+  /** Why the agent asked for a person. Descriptive metadata only, redacted. */
+  reason?: string;
   /** The person whose turn raised the card. Only this person or the workspace
    * owner may open the viewer or settle it. Absent on older cards and direct
    * threads, where the owner is the only possible requester. */
   requestedBy?: string;
   /** A one-shot preview image is available from the card's screenshot route. */
   hasScreenshot?: boolean;
+  /** When the "needs your hands" notification was emitted. Idempotency key
+   * for a retried card creation or a restart between persist and notify. */
+  notifiedAt?: string;
   resumed?: boolean;
   error?: string;
 }

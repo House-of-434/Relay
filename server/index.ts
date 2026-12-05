@@ -145,6 +145,8 @@ import { entitled } from "./enterprise.ts";
 import { HOSTED_CONTRACT_HEADER, HOSTED_CONTRACT_METADATA, HOSTED_CONTRACT_VERSION } from "./hosted-contract.ts";
 import { describeSpawnFailure, execCli } from "./procs.ts";
 import { buildNotification, buildSpendNotification, type Notification } from "./notify.ts";
+import { notifyTakeoverOnce } from "./takeover-notify.ts";
+import { takeoverCreateDecision } from "./takeover-cards.ts";
 import {
   isModelVariant,
   TurnNotStartedError,
@@ -197,6 +199,7 @@ const takeoverControl = new ToolLayerTakeoverClient({
   toolUrl: RELAY_TOOL_URL,
   actorSecret: process.env.RELAY_TOOL_ACTOR_SECRET,
 });
+console.log(`[takeover] lease=${BROWSER_TAKEOVER_TTL_MS}ms (must match the tools service)`);
 // Capabilities the harness holds in memory only: read out of the environment
 // and deleted HERE, at module top, before any monitor or engine can spawn — so
 // a child that inherits the environment (or a driver that spreads
@@ -12452,14 +12455,6 @@ function pendingTakeoverMessages(threadId: string): Message[] {
 const takeoverLifecycle = new TakeoverLifecycle({
   getCard: (botId, threadId, messageId) => takeoverMessage(botId, threadId, messageId)?.takeover ?? null,
   patchCard: (threadId, messageId, card) => store.patchMessage(threadId, messageId, { takeover: card }),
-  pendingCards: (threadId) => {
-    const threadBotId = store.botByThread(threadId)?.id;
-    return pendingTakeoverMessages(threadId).map((message) => ({
-      messageId: message.id,
-      botId: message.from?.botId ?? threadBotId ?? "",
-      card: message.takeover!,
-    }));
-  },
   latestSettled: (threadId) => {
     const settled = latestSettledTakeover(store.activePath(threadId));
     if (!settled) return null;
@@ -12467,6 +12462,7 @@ const takeoverLifecycle = new TakeoverLifecycle({
   },
   actorFor: takeoverActor,
   client: takeoverControl,
+  leaseStatus: (actor, sessionId, generation) => takeoverControl.leaseStatus(actor, sessionId, generation),
   resume: (botId, threadId, messageId, note) => {
     resumeTakeoverCard(botId, threadId, messageId, "provided", note);
   },
@@ -12489,13 +12485,6 @@ function rememberTakeoverScreenshot(
 
 function takeTakeoverScreenshot(messageId: string): string | null {
   return takeoverLifecycle.screenshot(messageId);
-}
-
-/** One live card per bot in a conversation. A newer request supersedes older
- * sessions without resuming their agent turn; their viewer tokens, displays,
- * and screenshots are released with the terminal transition. */
-function supersedeTakeovers(botId: string, threadId: string, keep: Message): void {
-  takeoverLifecycle.supersede(botId, threadId, keep.id);
 }
 
 function scheduleTakeoverExpiry(botId: string, threadId: string, messageId: string): void {
@@ -12542,17 +12531,33 @@ function restoreTakeoverExpiry(): void {
     threadIds.add(group.threadId);
     for (const task of group.tasks ?? []) threadIds.add(task.threadId);
   }
-  const pending: Array<{ botId: string; threadId: string; messageId: string }> = [];
+  const pending: Array<{ botId: string; threadId: string; messageId: string; card: NonNullable<Message["takeover"]> }> = [];
   for (const threadId of threadIds) {
     const botId = store.botByThread(threadId)?.id;
     if (!botId) continue;
     const visible = new Set(store.activePath(threadId).map((message) => message.id));
     for (const message of store.messagesFor(threadId)) {
       if (!visible.has(message.id) || !takeoverPending(message.takeover)) continue;
-      pending.push({ botId, threadId, messageId: message.id });
+      pending.push({ botId, threadId, messageId: message.id, card: message.takeover! });
     }
   }
   takeoverLifecycle.restore(pending);
+  // A crash between persisting the card and emitting the frame leaves the
+  // person without a buzz. `notifiedAt` makes this the only retry path.
+  for (const entry of pending) {
+    const bot = store.bot(entry.botId);
+    if (!bot) continue;
+    notifyTakeoverOnce(
+      { notify, patch: (threadId, messageId, card) => store.patchMessage(threadId, messageId, { takeover: card }) },
+      {
+        bot,
+        ...(bot.avatarUrl ? { avatarUrl: bot.avatarUrl } : {}),
+        threadId: entry.threadId,
+        messageId: entry.messageId,
+        card: entry.card,
+      },
+    );
+  }
 }
 
 restoreTakeoverExpiry();
@@ -13099,20 +13104,28 @@ ROUTES.push(createPortalSessionRoutes({
         && candidate.takeover?.generation === input.generation
         && takeoverPending(candidate.takeover)
         && (!owner.group || candidate.from?.botId === actor.botId));
+      // Sequential ownership: a pending handover is never silently expired by
+      // a newer request. The tool layer also refuses a second session for the
+      // same user; this is the per-conversation guarantee.
+      const decision = takeoverCreateDecision(Boolean(existing), pendingTakeoverMessages(actor.threadId).length);
+      if (decision === "conflict") {
+        return { conflict: "a browser handover is already waiting in this conversation; finish or dismiss it before asking for another" };
+      }
       if (existing) {
-        // A retried call may be the first one to carry a preview or to learn
-        // whose turn raised the card (older cards lack requestedBy).
+        // A retried call may be the first one to carry a preview, a reason, or
+        // to learn whose turn raised the card (older cards lack requestedBy).
+        // It must never replace or re-time a sibling card.
         const current = existing.takeover!;
         const patch = {
           ...current,
           ...(!current.requestedBy && requestedBy ? { requestedBy } : {}),
+          ...(!current.reason && input.reason ? { reason: input.reason } : {}),
           ...(input.screenshot ? { hasScreenshot: true } : {}),
         };
         if (input.screenshot && !takeTakeoverScreenshot(existing.id)) {
           rememberTakeoverScreenshot(existing.id, input.screenshot, input.sessionId, input.generation);
         }
         store.patchMessage(actor.threadId, existing.id, { takeover: patch });
-        supersedeTakeovers(actor.botId, actor.threadId, existing);
         return { messageId: existing.id };
       }
       const message = store.appendMessage(actor.threadId, {
@@ -13127,6 +13140,7 @@ ROUTES.push(createPortalSessionRoutes({
           title: input.title,
           status: "pending",
           expiresAt: new Date(expiresAt).toISOString(),
+          ...(input.reason ? { reason: input.reason } : {}),
           ...(requestedBy ? { requestedBy } : {}),
           hasScreenshot: Boolean(input.screenshot),
         },
@@ -13135,7 +13149,17 @@ ROUTES.push(createPortalSessionRoutes({
         rememberTakeoverScreenshot(message.id, input.screenshot, input.sessionId, input.generation);
       }
       scheduleTakeoverExpiry(actor.botId, actor.threadId, message.id);
-      supersedeTakeovers(actor.botId, actor.threadId, message);
+      notifyTakeoverOnce(
+        { notify, patch: (threadId, messageId, card) => store.patchMessage(threadId, messageId, { takeover: card }) },
+        {
+          bot: owner.bot,
+          ...(owner.bot.avatarUrl ? { avatarUrl: owner.bot.avatarUrl } : {}),
+          ...(owner.group ? { group: { id: owner.group.id, name: owner.group.name } } : {}),
+          threadId: actor.threadId,
+          messageId: message.id,
+          card: message.takeover!,
+        },
+      );
       return { messageId: message.id };
     },
   }));

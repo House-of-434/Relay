@@ -11,6 +11,7 @@
 import type { IncomingMessage } from "node:http";
 
 import { browserTakeoverCardSchema } from "../../shared/takeover-wire.ts";
+import { redactSecretsInText } from "../../shared/redact.ts";
 
 import { isLoopbackHost, isProxied } from "../request-auth.ts";
 import { verifyActorAssertion } from "../relay-mcp.ts";
@@ -54,9 +55,16 @@ export interface BrowserTakeoverCreateInput {
   generation: number;
   title: string;
   expiresAt: string;
+  /** Why the agent needs a person. Already redacted by this route. */
+  reason?: string;
   /** Validated one-shot PNG/JPEG data URL, or absent when the capture failed. */
   screenshot?: string;
 }
+
+export type BrowserTakeoverCreateResult =
+  | { messageId: string }
+  | { conflict: string }
+  | null;
 
 function header(value: string | string[] | undefined): string | undefined {
   return typeof value === "string" ? value : undefined;
@@ -80,7 +88,7 @@ export function createBrowserTakeoverRoutes(options: {
   actorSecret: string | undefined;
   /** Persist the card. Returns null when the source conversation does not
    * belong to the sender or the actor is not a research bot. */
-  create: (actor: BrowserTakeoverActor, input: BrowserTakeoverCreateInput) => { messageId: string } | null;
+  create: (actor: BrowserTakeoverActor, input: BrowserTakeoverCreateInput) => BrowserTakeoverCreateResult;
 }): RouteHandler {
   const capabilityReady = typeof options.capability === "string" && Buffer.byteLength(options.capability) >= 32;
   const expectedHash = capabilityHash(options.capability ?? "");
@@ -123,14 +131,17 @@ export function createBrowserTakeoverRoutes(options: {
     if (!parsed.success) return reject(ctx, 400, { error: "invalid browser takeover request" });
 
     const screenshot = parseTakeoverScreenshot(parsed.data.screenshot);
+    const reason = parsed.data.reason ? redactSecretsInText(parsed.data.reason.trim()).slice(0, 240) : undefined;
     const result = options.create(actor, {
       sessionId: parsed.data.session_id,
       generation: parsed.data.generation,
       title: parsed.data.title,
       expiresAt: parsed.data.expires_at,
+      ...(reason ? { reason } : {}),
       ...(screenshot ? { screenshot } : {}),
     });
     if (!result) return reject(ctx, 403, { error: "source conversation does not belong to sender" });
+    if ("conflict" in result) return reject(ctx, 409, { error: result.conflict });
     return ctx.json(ctx.res, 201, { message_id: result.messageId });
   };
 }

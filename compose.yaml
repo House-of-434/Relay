@@ -40,6 +40,9 @@ services:
       # The Tool Layer runs as its own service; localhost here would point at
       # this container, not at it.
       RELAY_TOOL_URL: http://tools:8787
+      # The interactive handover lease. Must match the tools service; the env
+      # var is the single source of truth for both. 10 minutes by default.
+      RELAY_TAKEOVER_LEASE_MS: ${RELAY_TAKEOVER_LEASE_MS:-600000}
       # The BFF's /api/internal Gmail/Calendar routes are capability-gated;
       # bind its container interface so the separate tools container can reach
       # them over the compose network. The port is never published.
@@ -117,6 +120,8 @@ services:
       RELAY_BLADE_ROOT: /data/blade
       # Headful login browser (headful Chrome under Xvfb inside this image).
       RELAY_TAKEOVER_MAX_CONCURRENT: "2"
+      # Same value as the app service: one lease clock for both sides.
+      RELAY_TAKEOVER_LEASE_MS: ${RELAY_TAKEOVER_LEASE_MS:-600000}
       # Gmail/Calendar tools call the BFF's capability-gated internal routes.
       # Default is loopback, which is this container — point at `app`.
       RELAY_BFF_INTERNAL_URL: http://app:8798

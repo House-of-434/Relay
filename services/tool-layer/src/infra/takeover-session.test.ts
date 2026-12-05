@@ -215,3 +215,78 @@ test("viewer tokens are scoped, short-lived, and revocable", () => {
   v.revoke(t2.value);
   assert.equal(v.find(t2.value), undefined);
 });
+
+test("a handover lease renews and the generation fence is unchanged", () => {
+  let now = 1_000;
+  const m = new TakeoverSessionManager({ userTakeoverMs: 100, now: () => now });
+  const { session } = m.requestHuman(actor(), ":99");
+  const generation = session.generation;
+  now += 90;
+  assert.deepEqual(m.renewLease(session.id, generation), { expiresAt: now + 100 });
+  assert.equal(m.get(session.id)?.generation, generation);
+  now += 90;
+  m.sweepExpired();
+  assert.equal(m.get(session.id)?.id, session.id, "renewal extended the lease");
+});
+
+test("agent activity never renews a handover lease", () => {
+  let now = 1_000;
+  const m = new TakeoverSessionManager({ userTakeoverMs: 100, now: () => now });
+  const { session } = m.requestHuman(actor());
+  now += 90;
+  m.touchByUser(USER_A);
+  now += 20;
+  m.sweepExpired();
+  assert.equal(m.get(session.id), undefined, "only a viewer renews");
+});
+
+test("renewLease refuses past the absolute cap and closes the handover", () => {
+  let now = 1_000;
+  const events: Array<{ reason: string }> = [];
+  const m = new TakeoverSessionManager({
+    userTakeoverMs: 100,
+    maxLifetimeMs: 500,
+    now: () => now,
+    onEvent: (event) => events.push(event as { reason: string }),
+  });
+  const { session } = m.requestHuman(actor());
+  now += 500;
+  assert.equal(m.renewLease(session.id, session.generation), null);
+  assert.equal(m.get(session.id), undefined);
+  assert.equal(events.at(-1)?.reason, "hard-cap");
+});
+
+test("handoverLease reports the lease and refuses a stale generation", () => {
+  let now = 1_000;
+  const m = new TakeoverSessionManager({ userTakeoverMs: 100, now: () => now });
+  const { session } = m.requestHuman(actor());
+  assert.deepEqual(m.handoverLease(session.id, session.generation), { active: true, expiresAt: 1_100 });
+  now += 101;
+  assert.deepEqual(m.handoverLease(session.id, session.generation), { active: false });
+  assert.equal(m.handoverLease(session.id, session.generation + 1), null);
+});
+
+test("only pending handovers are due for a daemon keepalive", () => {
+  let now = 1_000;
+  const m = new TakeoverSessionManager({ now: () => now });
+  const { session } = m.requestHuman(actor());
+  now += 100;
+  assert.equal(m.sessionsDueForKeepAlive(100).length, 1);
+  m.markKeepAlive(session.id);
+  now += 50;
+  assert.equal(m.sessionsDueForKeepAlive(100).length, 0);
+  now += 50;
+  assert.equal(m.sessionsDueForKeepAlive(100).length, 1);
+});
+
+test("a viewer token renews until it is revoked", () => {
+  let now = 1_000;
+  const v = new ViewerTokens({ ttlMs: 100, now: () => now });
+  const t = v.mint("sess-1", USER_A);
+  now += 90;
+  assert.ok(v.renew(t.value));
+  now += 90;
+  assert.ok(v.find(t.value), "renewal extended the token");
+  v.revokeSession("sess-1");
+  assert.equal(v.find(t.value), undefined);
+});

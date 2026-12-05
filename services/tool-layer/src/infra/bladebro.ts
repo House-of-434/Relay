@@ -489,6 +489,35 @@ export class BladeBrowserPool {
     throw new Error("live display did not start");
   }
 
+  /** Whether this workspace has a live Chrome process at all (headless or
+   * headful). A cold daemon has none until a navigation starts one. */
+  async hasBrowser(userId: unknown, procRoot = "/proc"): Promise<boolean> {
+    if (process.platform !== "linux") return false;
+    const root = this.workspaceFor(userId);
+    const userDataDir = `--user-data-dir=${root}/`;
+    const pids = (await readdir(procRoot).catch(() => [] as string[])).filter((name) => /^\d+$/.test(name));
+    for (const pid of pids) {
+      const args = await procCmdline(procRoot, pid);
+      if (args?.some((arg) => arg.startsWith(userDataDir))) return true;
+    }
+    return false;
+  }
+
+  /** Start headful Chrome on the session display with a blank page. Used only
+   * when no browser is running: a cold daemon has no page to preserve. */
+  async startHeadful(userId: unknown, display?: string): Promise<void> {
+    await this.runSetting(userId, ["nav", "about:blank"], display);
+  }
+
+  /** Read-only daemon keepalive. Resets Bladebro's idle timer without
+   * navigating. Refuses to run when Chrome is already gone: the command would
+   * relaunch a blank browser and destroy the page the person is looking at. */
+  async keepAlive(userId: unknown): Promise<boolean> {
+    if (!(await this.hasBrowser(userId))) return false;
+    await this.runSetting(userId, ["state", "tabs"]);
+    return true;
+  }
+
   /** Local-development takeover: drive a real Chrome window on the host
    * instead of a container X display. Opt-in only; never enabled in prod. */
   async localHeadfulOpen(userId: unknown, url?: string): Promise<BrowserText> {

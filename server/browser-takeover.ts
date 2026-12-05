@@ -8,10 +8,11 @@
 import { signedActorContext } from "./relay-mcp.ts";
 import type { RelayAgentRole } from "../packages/relay-shared/relay-agent.ts";
 import type { TakeoverCardData, WireMessage } from "../shared/wire.ts";
+import { takeoverLeaseMs } from "../shared/takeover-lease.ts";
 
-/** The card window. Once it passes the card is terminal: release the browser
- * and stop the task. A new request is needed to try again. */
-export const BROWSER_TAKEOVER_TTL_MS = 10 * 60_000;
+/** The card window. Once it passes the card is terminal unless the tool
+ * layer reports the handover lease still active; the probe decides. */
+export const BROWSER_TAKEOVER_TTL_MS = takeoverLeaseMs(process.env);
 
 /** The latest browser-takeover card in a thread, when it is settled back to
  * the agent (`done`) rather than waiting on the person. A newer pending card
@@ -74,6 +75,29 @@ export class ToolLayerTakeoverClient {
   async handBack(actor: TakeoverActor, sessionId: string, generation: number): Promise<{ handedBack: boolean }> {
     const body = await this.post(actor, "/internal/browser-takeover/handback", { session_id: sessionId, generation });
     return { handedBack: body.handed_back === true };
+  }
+
+  /** Ask whether the handover lease is still live. A 404/409 means the
+   * session is gone, not that the probe failed: only transport errors and
+   * 5xx throw, so the caller can retry an outage without expiring a card
+   * that may still be alive. */
+  async leaseStatus(
+    actor: TakeoverActor,
+    sessionId: string,
+    generation: number,
+  ): Promise<{ active: boolean; expiresAt?: number }> {
+    let body: Record<string, unknown>;
+    try {
+      body = await this.post(actor, "/internal/browser-takeover/lease", { session_id: sessionId, generation });
+    } catch (error) {
+      if (error instanceof ToolLayerTakeoverError && (error.status === 404 || error.status === 409)) {
+        return { active: false };
+      }
+      throw error;
+    }
+    const active = body.active === true;
+    const expiresAt = typeof body.expires_at === "string" ? Date.parse(body.expires_at) : Number.NaN;
+    return { active, ...(Number.isFinite(expiresAt) ? { expiresAt } : {}) };
   }
 
   async release(actor: TakeoverActor, sessionId: string, generation: number): Promise<boolean> {

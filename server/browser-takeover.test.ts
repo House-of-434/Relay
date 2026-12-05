@@ -71,3 +71,35 @@ describe("ToolLayerTakeoverClient.release", () => {
     expect(await client.release(actor, "login_1", 1)).toBe(true);
   });
 });
+
+describe("ToolLayerTakeoverClient.leaseStatus", () => {
+  const actor = {
+    userId: "11111111-1111-4111-8111-111111111111",
+    botId: "22222222-2222-4222-8222-222222222222",
+    threadId: "33333333-3333-4333-8333-333333333333",
+    agent: "scout" as const,
+  };
+  const client = (status: number, body: unknown) => new ToolLayerTakeoverClient({
+    toolUrl: "http://tools.test",
+    actorSecret: "test-actor-secret-that-is-long-enough-32b",
+    fetcher: async () => new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    }),
+  });
+
+  it("reports an active lease with its expiry", async () => {
+    const result = await client(200, { active: true, expires_at: "2026-01-01T00:10:00.000Z" })
+      .leaseStatus(actor, "login_1", 1);
+    expect(result).toEqual({ active: true, expiresAt: Date.parse("2026-01-01T00:10:00.000Z") });
+  });
+
+  it("treats a gone session as inactive, not as an outage", async () => {
+    expect(await client(200, { active: false }).leaseStatus(actor, "login_1", 1)).toEqual({ active: false });
+    expect(await client(409, { error: "superseded" }).leaseStatus(actor, "login_1", 1)).toEqual({ active: false });
+  });
+
+  it("throws on a transport outage so the caller can retry", async () => {
+    await expect(client(503, { error: "down" }).leaseStatus(actor, "login_1", 1)).rejects.toMatchObject({ status: 503 });
+  });
+});

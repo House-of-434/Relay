@@ -284,3 +284,32 @@ test("browser act maps to Bladebro argv without eval", () => {
   assert.throws(() => actArgs({ action: "click" }), /target/);
   assert.throws(() => actArgs({ action: "scroll" }), /dx or dy/);
 });
+
+test("a cold headful start navigates: rb visible alone launches no Chrome", async () => {
+  const spawn = makeSpawn((call) => okJson(call.args[0] === "nav" ? "blank" : ""));
+  const pool = poolWith(spawn);
+  await pool.headfulOpen(ALICE, "https://example.com");
+  const calls = bladeCalls(spawn).map((call) => call.args.filter((arg) => arg !== "--json"));
+  assert.deepEqual(calls, [
+    ["rb", "visible", "on"],
+    ["nav", "https://example.com/"],
+  ]);
+});
+
+test("startHeadful navigates to the internal blank page, not through the SSRF guard", async () => {
+  assert.throws(() => assertHttpUrl("about:blank"), /http\(s\)/);
+  const spawn = makeSpawn(() => okJson("blank"));
+  const pool = poolWith(spawn);
+  await pool.startHeadful(ALICE, ":99");
+  assert.deepEqual(bladeCalls(spawn)[0]!.args, ["nav", "about:blank", "--json"]);
+  assert.equal(bladeCalls(spawn)[0]!.env.DISPLAY, ":99");
+});
+
+test("keepAlive refuses when Chrome is already gone (never relaunches a blank page)", async () => {
+  const spawn = makeSpawn(() => okJson("x"));
+  const pool = poolWith(spawn);
+  // hasBrowser is Linux-only; on the test host it reports false, which is the
+  // same decision the guard makes for a cold workspace.
+  assert.equal(await pool.keepAlive(ALICE), false);
+  assert.equal(bladeCalls(spawn).length, 0);
+});

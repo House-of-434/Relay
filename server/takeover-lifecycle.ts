@@ -25,6 +25,11 @@ import type { TakeoverCardData } from "../shared/wire.ts";
 /** 4 retries after the first failure: 5s, 15s, 60s, 5m. */
 export const TAKEOVER_RELEASE_RETRY_MS = [5_000, 15_000, 60_000, 5 * 60_000] as const;
 
+/** How long a card may outlive its stored expiry while the lease probe is
+ * unreachable. Long enough to ride out a BFF blip or a short deployment;
+ * not a way to survive a tool-layer restart, which loses the session. */
+export const TAKEOVER_EXPIRY_PROBE_RETRY_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 300_000] as const;
+
 export interface TakeoverCardRecord {
   messageId: string;
   botId: string;
@@ -36,10 +41,16 @@ export interface TakeoverLifecycleDeps {
   screenshotTtlMs?: number;
   getCard(botId: string, threadId: string, messageId: string): TakeoverCardData | null;
   patchCard(threadId: string, messageId: string, card: TakeoverCardData): void;
-  pendingCards(threadId: string): TakeoverCardRecord[];
   latestSettled(threadId: string): TakeoverCardRecord | null;
   actorFor(botId: string, threadId: string): TakeoverActor;
   client: Pick<ToolLayerTakeoverClient, "handBack" | "release">;
+  /** The tool layer's authoritative lease state. Transport/5xx failures
+   * throw and are retried; 404/409 resolve to `active: false` there. */
+  leaseStatus(
+    actor: TakeoverActor,
+    sessionId: string,
+    generation: number,
+  ): Promise<{ active: boolean; expiresAt?: number }>;
   resume(botId: string, threadId: string, messageId: string, note?: string): void;
   markResumeInFlight(threadId: string, messageId: string): void;
   isResumeQueued(threadId: string, messageId: string): boolean;
@@ -108,28 +119,15 @@ export class TakeoverLifecycle {
   }
 
   /** Schedule the card's fixed TTL. A restart re-arms every pending card from
-   * its stored `expiresAt`; the timestamp itself is never mutated. */
+   * its stored `expiresAt`; the timer only *asks* the tool layer, it never
+   * expires the card on its own. */
   scheduleExpiry(botId: string, threadId: string, messageId: string): void {
     this.clearTimer(threadId, messageId);
     const card = this.deps.getCard(botId, threadId, messageId);
     if (!card || !takeoverPending(card)) return;
     const due = Date.parse(card.expiresAt);
     const delay = Number.isFinite(due) ? Math.max(0, due - this.now()) : 0;
-    const timer = setTimeout(() => {
-      this.expiryTimers.delete(this.key(threadId, messageId));
-      void this.terminal(botId, threadId, messageId, "expired").catch(() => {});
-    }, Math.min(delay, 2_147_483_647));
-    timer.unref?.();
-    this.expiryTimers.set(this.key(threadId, messageId), timer);
-  }
-
-  /** One live card per bot in a conversation. Older sessions are released
-   * without resuming their agent turn. */
-  supersede(botId: string, threadId: string, keepMessageId: string): void {
-    for (const record of this.deps.pendingCards(threadId)) {
-      if (record.botId !== botId || record.messageId === keepMessageId) continue;
-      void this.terminal(botId, threadId, record.messageId, "expired").catch(() => {});
-    }
+    this.armExpiry(botId, threadId, messageId, delay, 0);
   }
 
   /** One terminal transition per card. The first Done/Dismiss/Expiry releases
@@ -206,6 +204,62 @@ export class TakeoverLifecycle {
       });
     this.terminalizing.set(key, run);
     return run;
+  }
+
+  /** Arm one expiry check for a pending card. */
+  private armExpiry(botId: string, threadId: string, messageId: string, delay: number, attempt: number): void {
+    const key = this.key(threadId, messageId);
+    const previous = this.expiryTimers.get(key);
+    if (previous) clearTimeout(previous);
+    const timer = setTimeout(() => {
+      this.expiryTimers.delete(key);
+      void this.expireIfIdle(botId, threadId, messageId, attempt).catch((error) => {
+        this.log("warn", `[takeover] expiry probe failed card=${messageId}: ${errorText(error)}`);
+      });
+    }, Math.min(delay, 2_147_483_647));
+    timer.unref?.();
+    this.expiryTimers.set(key, timer);
+  }
+
+  /** The card's timer asks the tool layer before settling. A live renewal
+   * wins; only the lease can end a handover on time. */
+  private async expireIfIdle(
+    botId: string,
+    threadId: string,
+    messageId: string,
+    attempt: number,
+  ): Promise<void> {
+    const card = this.deps.getCard(botId, threadId, messageId);
+    if (!card || !takeoverPending(card)) return;
+
+    let lease: { active: boolean; expiresAt?: number };
+    try {
+      lease = await this.deps.leaseStatus(this.deps.actorFor(botId, threadId), card.sessionId, card.generation);
+    } catch (error) {
+      if (attempt >= TAKEOVER_EXPIRY_PROBE_RETRY_MS.length) {
+        await this.terminal(botId, threadId, messageId, "expired");
+        return;
+      }
+      const delay = TAKEOVER_EXPIRY_PROBE_RETRY_MS[attempt]!;
+      this.log(
+        "warn",
+        `[takeover] lease probe failed card=${messageId}; retry ${attempt + 1}/${TAKEOVER_EXPIRY_PROBE_RETRY_MS.length} in ${delay}ms: ${errorText(error)}`,
+      );
+      this.armExpiry(botId, threadId, messageId, delay, attempt + 1);
+      return;
+    }
+
+    if (!lease.active) {
+      await this.terminal(botId, threadId, messageId, "expired");
+      return;
+    }
+
+    // The person is still attached. Move the advisory timestamp forward and
+    // check again then; the lease itself remains authoritative.
+    const expiresAt = lease.expiresAt ?? this.now() + 60_000;
+    this.deps.patchCard(threadId, messageId, { ...card, expiresAt: new Date(expiresAt).toISOString() });
+    this.log("info", `[takeover] lease active; re-armed card=${messageId} until=${new Date(expiresAt).toISOString()}`);
+    this.scheduleExpiry(botId, threadId, messageId);
   }
 
   private scheduleReleaseRetry(

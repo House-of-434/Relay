@@ -13,6 +13,8 @@ export interface BrowserTakeoverCardInput {
   generation: number;
   title: string;
   expiresAt: string;
+  /** Why a person is needed. Descriptive, redacted by the harness. */
+  reason?: string;
   /** One-shot PNG/JPEG data URL of the page the person is taking over. */
   screenshot?: string;
 }
@@ -61,6 +63,7 @@ export class RelayBrowserTakeoverClient {
           generation: input.generation,
           title: input.title,
           expires_at: input.expiresAt,
+          ...(input.reason ? { reason: input.reason } : {}),
           ...(input.screenshot ? { screenshot: input.screenshot } : {}),
         }),
       });

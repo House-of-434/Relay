@@ -12,16 +12,37 @@
  */
 import { canonicalUserId } from "./workspace-identity.js";
 
-/** A sign-in card that never gets acted on expires after this long. The
- * harness card TTL is authoritative; this is the tool-layer fallback. */
-export const TAKEOVER_WINDOW_MS = 10 * 60_000;
+/** The interactive handover lease. Renewed by an attached viewer only.
+ * Keep this parser identical to `shared/takeover-lease.ts` (the Tool Layer's
+ * tsconfig pins rootDir to `src`, so it cannot import that module). The
+ * environment variable is the single source of truth. */
+export const DEFAULT_TAKEOVER_LEASE_MS = 10 * 60_000;
+export function takeoverLeaseMs(env: Record<string, string | undefined>): number {
+  const raw = env.RELAY_TAKEOVER_LEASE_MS;
+  if (raw === undefined || raw.trim() === "") return DEFAULT_TAKEOVER_LEASE_MS;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error(
+      `RELAY_TAKEOVER_LEASE_MS must be a positive number of milliseconds, got "${raw}"`,
+    );
+  }
+  return Math.floor(value);
+}
+
+/** A sign-in card that never gets acted on expires after one lease window.
+ * The harness card TTL mirrors this; the tool layer enforces it. */
+export const TAKEOVER_WINDOW_MS = takeoverLeaseMs(process.env);
 /** Agent browser session idle. Turn end is the normal close; this is the
  * backstop for a lost close request. */
 export const TAKEOVER_IDLE_MS = 10 * 60_000;
-/** Safety ceiling only; never extended by activity. */
+/** Safety ceiling only; never extended by activity or by a heartbeat. */
 export const TAKEOVER_MAX_LIFETIME_MS = 12 * 60 * 60_000;
+/** How often a pending handover's daemon gets a read-only keepalive. Must be
+ * comfortably below `BLADE_IDLE_TIMEOUT` (600 s). */
+export const TAKEOVER_KEEPALIVE_MS = 5 * 60_000;
 /** Viewer token TTL (matches the card's sign-in window). */
 export const TAKEOVER_TTL_MS = TAKEOVER_WINDOW_MS;
+
 
 export type SessionState = "agent_headless" | "agent_headful" | "user_takeover";
 export type SessionLane = "headless" | "headful";
@@ -65,6 +86,8 @@ export interface TakeoverSession {
   /** An operation is running; idle reclamation must not close it. */
   busy: boolean;
   lease?: { release(): void };
+  /** Last daemon keepalive while a handover is pending. */
+  keepAliveAt?: number;
 }
 
 export interface SessionActor {
@@ -292,7 +315,8 @@ export class TakeoverSessionManager {
     session.turnId = turnId;
   }
 
-  /** Record browser use. */
+  /** Record browser use. This never renews a human handover lease: only the
+   * viewer's heartbeat or a reconnection does. */
   touchByUser(userId: unknown): void {
     const id = this.byUser.get(canonicalUserId(userId));
     if (id) this.touchSession(id);
@@ -301,6 +325,58 @@ export class TakeoverSessionManager {
   touchSession(sessionId: string): void {
     const session = this.sessions.get(sessionId);
     if (session) session.lastUsedAt = this.now();
+  }
+
+  /** Renew the interactive handover lease. Ownership is unchanged: the
+   * generation fence must survive a renewal so the card keeps matching.
+   * Returns null when there is nothing live to renew. */
+  renewLease(sessionId: string, generation?: number): { expiresAt: number } | null {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.state !== "user_takeover") return null;
+    if (generation !== undefined && session.generation !== generation) return null;
+    const now = this.now();
+    if (now - session.createdAt >= this.maxLifetimeMs) {
+      this.close(session, "hard-cap");
+      return null;
+    }
+    session.stateSince = now;
+    session.lastUsedAt = now;
+    return { expiresAt: Math.min(now + this.userTakeoverMs, session.createdAt + this.maxLifetimeMs) };
+  }
+
+  /** Read-only lease status for the harness. Never mutates. */
+  handoverLease(sessionId: string, generation: number): { active: boolean; expiresAt?: number } | null {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.generation !== generation) return null;
+    const now = this.now();
+    const plausible = now - session.stateSince < this.userTakeoverMs;
+    const underCap = now - session.createdAt < this.maxLifetimeMs;
+    if (session.state !== "user_takeover" || !plausible || !underCap) return { active: false };
+    return {
+      active: true,
+      expiresAt: Math.min(session.stateSince + this.userTakeoverMs, session.createdAt + this.maxLifetimeMs),
+    };
+  }
+
+  /** Handovers whose daemon must stay alive. */
+  pendingHandovers(): TakeoverSession[] {
+    return [...this.sessions.values()].filter((session) => session.state === "user_takeover");
+  }
+
+  /** Every live session, for telemetry and sweeps. */
+  all(): TakeoverSession[] {
+    return [...this.sessions.values()];
+  }
+
+  /** Pending handovers whose daemon keepalive is due. Mutates nothing. */
+  sessionsDueForKeepAlive(intervalMs: number): TakeoverSession[] {
+    const now = this.now();
+    return this.pendingHandovers().filter((session) => now - (session.keepAliveAt ?? session.stateSince) >= intervalMs);
+  }
+
+  markKeepAlive(sessionId: string): void {
+    const session = this.sessions.get(sessionId);
+    if (session) session.keepAliveAt = this.now();
   }
 
   markBusy(sessionId: string, busy: boolean): void {

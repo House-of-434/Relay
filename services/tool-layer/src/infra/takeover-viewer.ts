@@ -43,6 +43,15 @@ export class ViewerTokens {
     return token;
   }
 
+  /** Extend a live token. Returns null when it is unknown or already
+   * expired, so a lapsed viewer cannot be revived by a stale heartbeat. */
+  renew(value: string): ViewerToken | null {
+    const token = this.find(value);
+    if (!token) return null;
+    token.expiresAt = this.now() + this.ttlMs;
+    return token;
+  }
+
   revoke(value: string): void {
     this.tokens.delete(value);
   }
