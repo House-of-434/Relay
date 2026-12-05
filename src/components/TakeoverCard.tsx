@@ -213,9 +213,6 @@ export function TakeoverCard({
           host={host}
         />
       </button>
-      {takeover.reason ? (
-        <p className="mt-1.5 max-w-[min(32rem,100%)] text-[11.5px] leading-4 text-ink-secondary">{takeover.reason}</p>
-      ) : null}
       {localOpen ? (
         <div className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-hairline/40 bg-panel px-3 py-2">
           <span className="min-w-0 flex-1 text-[11.5px] leading-4 text-ink-secondary">{t("takeover.hint")}</span>

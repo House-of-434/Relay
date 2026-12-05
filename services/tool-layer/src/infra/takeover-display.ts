@@ -98,24 +98,28 @@ export class TakeoverDisplayPool {
     try {
       // A window manager gives Chrome's native popups (selects, date pickers,
       // dialogs) real geometry on the virtual display. Best-effort: the
-      // browser still works without it.
+      // browser still works without it, so it never gates the viewer.
       slot.children.push(this.startWithDisplay(this.wm, [], display));
-      await delay(300);
+      // Start both servers, then wait for both ports at once. websockify only
+      // needs the RFB port when a viewer connects, not when it starts.
       slot.children.push(this.start(this.x11vnc, [
         "-display", display,
         "-rfbport", String(slot.lease.rfbPort),
         "-localhost", "-forever", "-shared", "-nopw", "-quiet", "-noxdamage",
       ]));
-      await this.waitForPort(slot.lease.rfbPort, "vnc");
       slot.children.push(this.start(this.websockify, [
         "--web", this.novncDir,
         `127.0.0.1:${slot.lease.wsPort}`,
         `127.0.0.1:${slot.lease.rfbPort}`,
       ]));
-      await this.waitForPort(slot.lease.wsPort, "websocket");
+      await Promise.all([
+        this.waitForPort(slot.lease.rfbPort, "vnc"),
+        this.waitForPort(slot.lease.wsPort, "websocket"),
+      ]);
       // Fullscreen the real Chrome window so the viewer shows only the page,
-      // not tabs or the address bar. Best-effort: the viewer still works.
-      await this.fullscreenChrome(display);
+      // not tabs or the address bar. Best-effort and off the critical path:
+      // the viewer is usable while it runs.
+      void this.fullscreenChrome(display);
       return slot.lease;
     } catch (error) {
       this.release(userId);

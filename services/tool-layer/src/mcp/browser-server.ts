@@ -43,7 +43,7 @@ const LANES = ["auto", "headless", "headful"] as const;
  * A turn leases it, may escalate headless to headful without restarting
  * Chrome, and hands the same display to a person only for a human step. */
 export function registerBrowserTools(server: McpServer, agent: Agent, context: BladeBrowserContext): void {
-  const { pool, userId, botId, threadId, turnId, actorAssertion, bffInternalUrl, bffCapability, sessions, displays } = context;
+  const { pool, userId, botId, threadId, turnId, actorAssertion, bffInternalUrl, bffCapability, sessions } = context;
   const takeover = new RelayBrowserTakeoverClient({ bffInternalUrl, capability: bffCapability });
   const actor = { userId, botId, threadId, ...(turnId ? { turnId } : {}) };
 
@@ -255,11 +255,11 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
     },
     async ({ url, reason }) => {
       const localBrowser = process.env.RELAY_TAKEOVER_LOCAL_BROWSER === "1" && process.env.NODE_ENV !== "production";
-      if (!sessions || (!localBrowser && !displays)) return toolError(new Error("live browser is not configured"));
+      if (!sessions) return toolError(new Error("live browser is not configured"));
       let sessionId = "";
       let generation = 0;
       let human = false;
-      let lease: { display: string } | null = null;
+      let display: string | undefined;
       try {
         authorizeBrowserHuman(agent);
         return await withSession("headful", true, async (session) => {
@@ -267,29 +267,38 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
           sessionId = session.id;
           generation = session.generation;
           const host = url ? new URL(url).hostname.slice(0, 120) : "";
+          const headfulStarted = Date.now();
           if (localBrowser) {
             await pool.localHeadfulOpen(userId, url);
           } else {
-            const display = await ensureHeadful(session, url);
-            if (!displays) throw new Error("live browser is not configured");
-            lease = await displays.acquire(userId);
-            lease = await displays.attach(userId, display);
+            display = await ensureHeadful(session, url);
           }
-          const owned = sessions.requestHuman(actor, lease?.display);
+          const headfulMs = Date.now() - headfulStarted;
+          const owned = sessions.requestHuman(actor, display);
           sessionId = owned.session.id;
           generation = owned.session.generation;
           human = true;
-          const screenshot = await pool.vision(userId, lease?.display).catch(() => null);
           const expiresAt = new Date(Date.now() + TAKEOVER_TTL_MS).toISOString();
-          console.log(`[browser] request session=${sessionId} bot=${botId} thread=${threadId} reason=${reason.slice(0, 240)}`);
-          await takeover.requestCard(actorAssertion, {
+          const cardInput = {
             sessionId,
             generation,
             title: host || "Live browser",
             expiresAt,
             ...(reason ? { reason: reason.slice(0, 240) } : {}),
-            ...(screenshot ? { screenshot: screenshot.dataUrl } : {}),
-          });
+          };
+          const cardStarted = Date.now();
+          console.log(`[browser] request session=${sessionId} bot=${botId} thread=${threadId} reason=${reason.slice(0, 240)}`);
+          await takeover.requestCard(actorAssertion, cardInput);
+          console.log(`[takeover] timing request session=${sessionId} headful=${headfulMs}ms card=${Date.now() - cardStarted}ms`);
+          // The preview is not worth delaying the card. Capture it after the
+          // card exists and patch that same card through the idempotent retry.
+          void (async () => {
+            const screenshot = await pool.vision(userId, display).catch(() => null);
+            if (!screenshot) return;
+            await takeover.requestCard(actorAssertion, { ...cardInput, screenshot: screenshot.dataUrl }).catch((error) => {
+              console.warn(`[browser] preview failed session=${sessionId}: ${error instanceof Error ? error.message : String(error)}`);
+            });
+          })();
           return {
             content: [{
               type: "text" as const,
@@ -303,7 +312,6 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
         if (human && sessionId) {
           try { sessions.handBack(sessionId, generation); } catch { /* already settled */ }
         }
-        if (lease && displays) displays.release(userId);
         return toolError(error);
       }
     },

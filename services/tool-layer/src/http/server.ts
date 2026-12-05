@@ -328,6 +328,15 @@ function ensureTakeoverSessions(): TakeoverSessionManager {
   return sharedTakeoverSessions;
 }
 
+/** One viewer pool for the process. Created on first use so a handover does
+ * not pay for the VNC stack until the person actually opens the viewer. */
+function ensureDisplays(): TakeoverDisplayPool {
+  if (!sharedDisplays) {
+    sharedDisplays = new TakeoverDisplayPool({ maxSlots: bladeConfig().takeoverMaxConcurrent });
+  }
+  return sharedDisplays;
+}
+
 /** Browser-takeover control plane for the harness: mint a viewer for a live
  * takeover, hand the page back to the agent, or release it. All routes are
  * authenticated by the same signed actor assertion the MCP calls use, and the
@@ -438,6 +447,20 @@ async function handleBrowserTakeover(
       sendJson(response, 200, { path: "", local: true });
       return;
     }
+    // The VNC stack starts now, not when the card was raised: the card
+    // appears immediately and the person waits only when they open it.
+    const viewerStarted = Date.now();
+    try {
+      const displays = ensureDisplays();
+      await displays.acquire(userId);
+      await displays.attach(userId, session.display);
+    } catch (error) {
+      sendJson(response, 502, {
+        error: error instanceof Error ? error.message : "the live display did not start",
+      });
+      return;
+    }
+    console.log(`[takeover] timing viewer session=${sessionId} attach=${Date.now() - viewerStarted}ms`);
     const token = sharedViewerTokens.mint(session.id, userId, session.generation);
     sendJson(response, 200, {
       path: `/_viewer/${token.value}`,
@@ -756,7 +779,7 @@ setInterval(() => { if (!connected) return; fetch("/_viewer/${tokenValue}/heartb
       });
       ensureTakeoverSessions();
       sharedViewerTokens ??= new ViewerTokens();
-      sharedDisplays ??= new TakeoverDisplayPool({ maxSlots: blade.takeoverMaxConcurrent });
+      ensureDisplays();
       const browser = sharedBladePool
         ? {
             pool: sharedBladePool,
@@ -768,7 +791,7 @@ setInterval(() => { if (!connected) return; fetch("/_viewer/${tokenValue}/heartb
             bffInternalUrl,
             bffCapability: capability,
             sessions: ensureTakeoverSessions(),
-            displays: sharedDisplays,
+            displays: ensureDisplays(),
           }
         : undefined;
 
