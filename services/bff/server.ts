@@ -876,7 +876,7 @@ function googleUserIdentity(value: unknown): { sub: string; email: string } | un
 
 /** Sign-in and connector calls are the ones that fail silently, so record their
  * outcome. Only the path is ever logged: the query string carries OAuth codes. */
-const AUTH_LOG_PATHS = /^\/(?:auth|api\/google|api\/internal)\b/;
+const AUTH_LOG_PATHS = /^\/(?:auth|api\/google|api\/slack|api\/internal)\b/;
 
 function logAuthRequest(_req: IncomingMessage, res: ServerResponse, method: string, pathname: string): void {
   if (!AUTH_LOG_PATHS.test(pathname)) return;
@@ -1032,6 +1032,7 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
     config.slackClientId && config.slackClientSecret && config.slackTokenEncryptionKey,
   );
   const slackTransactions = new Map<string, { userId: string; sessionId: string; redirectUri: string; expiresAt: number }>();
+  console.log(`[relay-bff] slack connector ${slackConfigured ? "configured" : "not configured (set RELAY_CONN_SLACK_CLIENT_ID and _SECRET)"}`);
   const verifySupabaseToken = createSupabaseJwtVerifier({
     projectUrl: config.supabaseProjectUrl,
     anonKey: config.supabaseAnonKey,
