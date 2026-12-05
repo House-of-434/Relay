@@ -531,14 +531,22 @@ import { json, onJsonBody, parsedBodyOf, readBody } from "./harness/http.ts";
 import { ROUTES, dispatchRoutes } from "./routes/table.ts";
 import { createHostedSlackRoutes } from "./routes/hosted-slack.ts";
 import { readSlackConfig } from "./slack-config.ts";
-import { SlackIdentityStore, type SlackMemberLookup } from "./slack-identities.ts";
+import { SlackIdentityStore, type SlackIdentity, type SlackMemberLookup } from "./slack-identities.ts";
 import { createSlackMonitor, SlackMonitor, type SlackThreadContextMessage } from "./slack-monitor.ts";
+import type { SlackInteractiveAction } from "./slack-events.ts";
+import type { ProposalTarget } from "./slack-proposal-card.ts";
 import { slackAttachmentTags, type SlackInputAttachment } from "./slack-attachments.ts";
 import type { SlackAttachmentSource, SlackDeliverableMessage } from "./slack-outbox.ts";
 import { closeSlackPendingQuestion, recordSlackPendingQuestion, type SlackPendingQuestion } from "./slack-pending.ts";
 import { slackOpenUIPrompt } from "./slack-openui.ts";
 import { slackTurnPrompt } from "./slack-prompt.ts";
 import { claimSlackThreadOwner, hasRoutedSlackConversation, readSlackThreadOwner, recordSlackOrigin, reserveSlackThread, resolveSlackOrigin, slackArtifactCutoff, type SlackOrigin } from "./slack-routed.ts";
+import { proposalCardView, type ProposalKind } from "../shared/proposal-card.ts";
+import {
+  resolveSlackProposal,
+  type ProposalResolution,
+  type SlackProposalResolutionDeps,
+} from "./slack-proposal-resolve.ts";
 import { createPortalSessionRoutes } from "./routes/portal-session.ts";
 import { createScribeJoinRoutes } from "./routes/scribe-join.ts";
 import { createBrowserTakeoverRoutes } from "./routes/browser-takeover.ts";
@@ -8896,6 +8904,75 @@ async function answerSlackQuestion(input: {
   return outcome === "unavailable" ? "unavailable" : "answered";
 }
 
+/** A proposal click and the web card share these two resolvers. Each claims
+ * inside itself before it yields; this bridge adds no state of its own. */
+async function resolveProposalForSlack(input: {
+  kind: ProposalKind;
+  threadId: string;
+  botId: string;
+  botName?: string;
+  requestId: string;
+  behavior: "allow" | "deny";
+}): Promise<ProposalResolution> {
+  if (input.kind === "research") {
+    const result = await resolveResearchConfirmation({
+      threadId: input.threadId,
+      requestId: input.requestId,
+      behavior: input.behavior,
+    });
+    if (result.status === 200) {
+      const replayed = result.body.replayed === true;
+      if (result.body.outcome === "cancelled") return { state: "resolved", verdict: replayed ? "already" : "denied" };
+      return { state: "resolved", verdict: replayed ? "already" : "applied" };
+    }
+    if (result.status === 410) return { state: "unavailable", reason: "gone" };
+    if (result.status === 503) return { state: "unavailable", reason: "not_found" };
+    return { state: "unavailable", reason: "failed" };
+  }
+  const result = resolveRoutine({
+    botId: input.botId,
+    ...(input.botName ? { botName: input.botName } : {}),
+    threadId: input.threadId,
+    requestId: input.requestId,
+    behavior: input.behavior,
+  });
+  if (result.state === "applied") return { state: "resolved", verdict: "applied" };
+  if (result.state === "denied") return { state: "resolved", verdict: "denied" };
+  if (result.state === "already_settled") return { state: "resolved", verdict: "already" };
+  if (result.state === "not_found") return { state: "unavailable", reason: "not_found" };
+  return { state: "unavailable", reason: "invalid" };
+}
+
+const slackProposalDeps: SlackProposalResolutionDeps = {
+  botByThread: (threadId) => {
+    const bot = store.botByThread(threadId);
+    return bot ? { id: bot.id, name: bot.name } : undefined;
+  },
+  slackRouted: (botId, threadId) => store.taskByThread(botId, threadId)?.slackRouted,
+  cardFor: (threadId, requestId, kind) => store.messagesFor(threadId)
+    .find((message) => message.card?.requestId === requestId && message.card.proposal === kind)?.card,
+  resolve: resolveProposalForSlack,
+};
+
+/** A clicked proposal button: re-derive the routed conversation from the
+ * click itself, never from the message it was posted on. */
+async function resolveProposalFromSlack(input: {
+  action: SlackInteractiveAction;
+  target: ProposalTarget;
+  identity: SlackIdentity;
+}) {
+  return resolveSlackProposal({
+    kind: input.target.kind,
+    requestId: input.target.requestId,
+    behavior: input.target.behavior,
+    teamId: input.action.teamId,
+    channelId: input.action.channelId,
+    rootTs: input.action.rootTs,
+    slackUserId: input.action.userId,
+    relayUserId: input.identity.relayUserId,
+  }, slackProposalDeps);
+}
+
 /** The cutoff for delegated artifacts. New origins carry Relay's accept time;
  * older receipts fall back to the request message's timestamp, then to Slack's
  * own message timestamp. No cutoff means forward no delegated artifacts. */
@@ -9166,9 +9243,26 @@ if (slackConfig.enabled && heldCapabilities.slackBotToken && heldCapabilities.sl
     hasConversation: hasSlackConversation,
     deliver: deliverSlackEvent,
     answerQuestion: answerSlackQuestion,
+    resolveProposal: resolveProposalFromSlack,
     ...(publicUrl() ? { relayUrl: publicUrl()! } : {}),
     attachmentsDir: ATTACHMENTS_DIR,
     log: (event) => console.log(`[slack] ${JSON.stringify(event)}`),
+  });
+  // Mirror proposal cards into Slack at the one seam every proposal already
+  // passes through: the transcript. Research appends its card in the internal
+  // route and routines append inside RoutineRequestService, so a store
+  // listener catches both — and any future kind — without per-feature code.
+  // proposalCardView is the gate: permission asks, questions, connector
+  // cards and settled proposals return undefined and stay out of Slack.
+  store.onChange((change) => {
+    if (!slackMonitor) return;
+    if (change.type !== "message" || change.message.kind !== "options") return;
+    const view = proposalCardView(change.message.card);
+    if (!view) return;
+    const bot = store.botByThread(change.threadId);
+    const origin = bot ? store.taskByThread(bot.id, change.threadId)?.slackRouted : undefined;
+    if (!origin) return;
+    void slackMonitor.notifyProposal({ view, origin });
   });
   backfillSlackThreadOwners();
 }
@@ -9731,10 +9825,12 @@ function sendRoutineResolution(
   });
   return true;
 }
-function resolveAndSendRoutine(
-  res: ServerResponse,
+/** Claim a routine proposal and record the decision. Synchronous by design:
+ * a Slack click calls this directly, and the claim must happen before any
+ * yield so a second click sees `already_settled` rather than applying again. */
+function resolveRoutine(
   args: { botId: string; botName?: string; threadId: string; requestId: string; behavior: string },
-): boolean {
+): ReturnType<RoutineRequestService["resolve"]> {
   const card = store.messagesFor(args.threadId).find(
     (message) => message.card?.requestId === args.requestId && message.card.routineRequest,
   )?.card;
@@ -9754,7 +9850,13 @@ function resolveAndSendRoutine(
       source: "user",
     });
   }
-  return sendRoutineResolution(res, result);
+  return result;
+}
+function resolveAndSendRoutine(
+  res: ServerResponse,
+  args: { botId: string; botName?: string; threadId: string; requestId: string; behavior: string },
+): boolean {
+  return sendRoutineResolution(res, resolveRoutine(args));
 }
 function resolveAndSendProfile(
   res: ServerResponse,
@@ -11758,6 +11860,78 @@ async function confirmAndStartResearch(
   const dispatchState = await startOrQueueOpenedThread(bot.id, task.threadId, opening, isUnattended(bot.id, confirmed.threadId));
   researchJobs!.settle(requestId, "started", task.threadId);
   return { ok: true, threadId: task.threadId, title: confirmed.title, dispatchState: dispatchState.state };
+}
+
+/**
+ * The one resolve path for a deep-research confirmation, shared by the web
+ * card and the Slack card.
+ *
+ * Consume-once: the card must still be live, and the claim itself is
+ * `confirmAndStartResearch` -> `researchJobs.confirm`/`start`, which is
+ * synchronous up to the point the job is marked running. Everything that can
+ * fail without a side effect is checked before the claim, and the first
+ * click has claimed before any await lets a second one read the job. A
+ * second click therefore sees the settled card (or the running job) instead
+ * of opening a second research thread.
+ */
+async function resolveResearchConfirmation(input: {
+  threadId: string;
+  requestId: string;
+  behavior: string;
+}): Promise<{ status: number; body: Record<string, unknown> }> {
+  const { threadId, requestId, behavior } = input;
+  if (!researchJobs) return { status: 503, body: { error: "research proposals are unavailable" } };
+  const pending = researchJobs.peek(requestId);
+  if (!pending) return { status: 410, body: { error: "this confirmation is no longer pending" } };
+  // A claim in flight (its dispatch is still awaiting) already owns this
+  // confirmation. Report its thread instead of letting a second click reach
+  // the claim below; `confirm()` would refuse it anyway, but this is the
+  // truthful answer for a repeat click.
+  if (pending.status === "running") {
+    return { status: 200, body: { ok: true, outcome: "started", threadId: pending.executionThreadId, replayed: true } };
+  }
+  const cardMessage = store.messagesFor(threadId).find((message) => message.card?.requestId === requestId);
+  const card = cardMessage?.card;
+  const threadBotId = store.botByThread(threadId)?.id;
+  const settled = !card || card.answered || card.dismissed || card.expired
+    || pending.threadId !== threadId || threadBotId !== pending.botId;
+  if (settled) {
+    researchJobs.cancel(requestId);
+    return { status: 410, body: { error: "this confirmation is no longer pending" } };
+  }
+  const settleResearchCard = (answered: "allow" | "deny") => {
+    if (!cardMessage) return;
+    const live = store.messagesFor(threadId).find((message) => message.id === cardMessage.id)?.card;
+    if (live) store.patchMessage(threadId, cardMessage.id, { card: { ...live, answered } });
+  };
+  const bot = store.bot(pending.botId);
+  if (!bot) return { status: 400, body: { error: "this confirmation has no valid owner" } };
+  if (behavior !== "allow") {
+    appendDecision(DATA_DIR, {
+      threadId, requestId, botId: bot.id, botName: bot.name,
+      tool: "research_start",
+      summary: "user declined the research proposal", decision: "user-denied", source: "research",
+    });
+    researchJobs.cancel(requestId);
+    settleResearchCard("deny");
+    return { status: 200, body: { ok: true, outcome: "cancelled" } };
+  }
+  const started = await confirmAndStartResearch(requestId, { autoApproved: false });
+  if (!started.ok) {
+    if (started.reason === "race-lost") {
+      return { status: 200, body: { ok: true, outcome: "started", threadId: started.winnerThreadId ?? started.createdThreadId, replayed: true } };
+    }
+    if (started.reason === "gone") return { status: 410, body: { error: "this confirmation is no longer pending" } };
+    if (started.reason === "no-bot") return { status: 400, body: { error: "this confirmation has no valid owner" } };
+    return { status: 500, body: { error: "the research thread could not be created" } };
+  }
+  appendDecision(DATA_DIR, {
+    threadId, requestId, botId: bot.id, botName: bot.name,
+    tool: "research_start",
+    summary: `research started: ${started.title}`, decision: "user-approved", source: "research",
+  });
+  settleResearchCard("allow");
+  return { status: 200, body: { ok: true, outcome: "started", threadId: started.threadId, state: started.dispatchState } };
 }
 
 /** When a person last wrote into the room's current conversation, if one
@@ -14695,6 +14869,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               subtitle: `${display.subtitle}\n\n${display.detail}`,
               options: ["Confirm", "Cancel"],
               requestId: job.researchId,
+              proposal: "research",
               tool: "research_start",
             },
             from: owner.group ? { botId: from.id, name: from.name, color: from.color } : undefined,
@@ -19889,48 +20064,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             return json(res, 200, { ok: true, outcome: "started", threadId: researchPending.executionThreadId, replayed: true });
           }
           if (researchPending) {
-            const cardMessage = store.messagesFor(threadId).find((message) => message.card?.requestId === requestId);
-            const card = cardMessage?.card;
-            const threadBotId = store.botByThread(threadId)?.id;
-            const settled = !card || card.answered || card.dismissed || card.expired
-              || researchPending.threadId !== threadId || threadBotId !== researchPending.botId;
-            if (settled) {
-              researchJobs.cancel(requestId);
-              return json(res, 410, { error: "this confirmation is no longer pending" });
-            }
-            const settleResearchCard = (answered: "allow" | "deny") => {
-              if (!cardMessage) return;
-              const live = store.messagesFor(threadId).find((message) => message.id === cardMessage.id)?.card;
-              if (live) store.patchMessage(threadId, cardMessage.id, { card: { ...live, answered } });
-            };
-            const bot = store.bot(researchPending.botId);
-            if (!bot) return json(res, 400, { error: "this confirmation has no valid owner" });
-            if (behavior !== "allow") {
-              appendDecision(DATA_DIR, {
-                threadId, requestId, botId: bot.id, botName: bot.name,
-                tool: "research_start",
-                summary: "user declined the research proposal", decision: "user-denied", source: "research",
-              });
-              researchJobs.cancel(requestId);
-              settleResearchCard("deny");
-              return json(res, 200, { ok: true, outcome: "cancelled" });
-            }
-            const started = await confirmAndStartResearch(requestId, { autoApproved: false });
-            if (!started.ok) {
-              if (started.reason === "race-lost") {
-                return json(res, 200, { ok: true, outcome: "started", threadId: started.winnerThreadId ?? started.createdThreadId, replayed: true });
-              }
-              if (started.reason === "gone") return json(res, 410, { error: "this confirmation is no longer pending" });
-              if (started.reason === "no-bot") return json(res, 400, { error: "this confirmation has no valid owner" });
-              return json(res, 500, { error: "the research thread could not be created" });
-            }
-            appendDecision(DATA_DIR, {
-              threadId, requestId, botId: bot.id, botName: bot.name,
-              tool: "research_start",
-              summary: `research started: ${started.title}`, decision: "user-approved", source: "research",
-            });
-            settleResearchCard("allow");
-            return json(res, 200, { ok: true, outcome: "started", threadId: started.threadId, state: started.dispatchState });
+            const resolution = await resolveResearchConfirmation({ threadId, requestId, behavior });
+            return json(res, resolution.status, resolution.body);
           }
         }
         const skillCard = store.messagesFor(threadId).find(
