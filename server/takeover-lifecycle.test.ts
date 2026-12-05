@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   TAKEOVER_EXPIRY_PROBE_RETRY_MS,
   TAKEOVER_RELEASE_RETRY_MS,
+  TAKEOVER_SCREENSHOT_GRACE_MS,
   TakeoverLifecycle,
   type TakeoverCardRecord,
 } from "./takeover-lifecycle.ts";
@@ -212,13 +213,15 @@ describe("takeover lifecycle", () => {
     expect(admitted.calls.release).toBe(1);
   });
 
-  it("clears the preview when the card settles", async () => {
+  it("keeps the preview on the settled card, then drops it after the grace", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(0));
     const run = harness({});
     run.lifecycle.rememberScreenshot("m1", "data:image/png;base64,AAAA", "session-1", 1);
     expect(run.lifecycle.screenshot("m1")).toBe("data:image/png;base64,AAAA");
-    await run.lifecycle.terminal("bot-1", "thread-1", "m1", "dismissed");
+    await run.lifecycle.terminal("bot-1", "thread-1", "m1", "expired");
+    expect(run.lifecycle.screenshot("m1")).toBe("data:image/png;base64,AAAA");
+    await vi.advanceTimersByTimeAsync(TAKEOVER_SCREENSHOT_GRACE_MS);
     expect(run.lifecycle.screenshot("m1")).toBeNull();
   });
 });

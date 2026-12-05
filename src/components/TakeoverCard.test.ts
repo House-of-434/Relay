@@ -53,6 +53,15 @@ describe("takeover card", () => {
     expect(html).not.toContain("Retry");
   });
 
+  it("shows an expired card as the same card with an overlay", () => {
+    const html = render(message({ status: "expired", hasScreenshot: true }));
+    expect(html).toContain('data-testid="takeover-expired"');
+    expect(html).toContain("Expired");
+    expect(html).toContain("Ask Scout to try again.");
+    expect(html).not.toContain("Open live browser");
+    expect(html).not.toContain("the bot stopped");
+  });
+
   it("shows the failure without offering a retry", () => {
     const failed = render(message({ status: "done", resumed: false, error: "turn admission blocked" }));
     expect(failed).toContain("turn admission blocked");

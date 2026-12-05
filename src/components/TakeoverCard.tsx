@@ -178,11 +178,37 @@ export function TakeoverCard({
   };
 
   if (!pending) {
+    if (takeover.status === "expired") {
+      return (
+        <div className="w-full max-w-[32rem]" data-testid="takeover-card">
+          <div className="relative overflow-hidden rounded-xl border border-hairline/50 bg-panel shadow-sm" data-testid="takeover-expired">
+            <TakeoverPreview
+              botId={botId}
+              threadId={threadId}
+              messageId={message.id}
+              hasScreenshot={takeover.hasScreenshot === true}
+              host={host}
+            />
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-accent/50">
+              <div className="flex flex-col items-center gap-1.5 text-white drop-shadow-sm">
+                <Monitor size={26} aria-hidden="true" />
+                <span className="text-[12px] font-medium tracking-wide">{t("takeover.expiredLabel")}</span>
+              </div>
+            </div>
+            <span className="pointer-events-none absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/50 text-white">
+              <X size={14} aria-hidden="true" />
+            </span>
+          </div>
+          <p className="mt-1.5 text-[11.5px] leading-4 text-ink-secondary">{t("takeover.expiredHint")}</p>
+          {error || takeover.error ? (
+            <p className="mt-1 text-[11px] text-danger">{error ?? takeover.error}</p>
+          ) : null}
+        </div>
+      );
+    }
     const note = takeover.status === "done"
       ? t("takeover.doneNote")
-      : takeover.status === "expired"
-        ? t("takeover.expiredNote")
-        : t("takeover.dismissedNote");
+      : t("takeover.dismissedNote");
     return (
       <div className="flex w-fit max-w-full flex-wrap items-center gap-2 rounded-xl border border-hairline/40 bg-panel px-3 py-2 text-[12px] text-ink-secondary" data-testid="takeover-card">
         {takeover.status === "done"

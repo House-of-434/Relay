@@ -25,6 +25,11 @@ import type { TakeoverCardData } from "../shared/wire.ts";
 /** 4 retries after the first failure: 5s, 15s, 60s, 5m. */
 export const TAKEOVER_RELEASE_RETRY_MS = [5_000, 15_000, 60_000, 5 * 60_000] as const;
 
+/** How long a settled card keeps its one-shot preview. The image is
+ * memory-only; this is long enough for the card to render after expiry, not a
+ * transcript record. */
+export const TAKEOVER_SCREENSHOT_GRACE_MS = 30 * 60_000;
+
 /** How long a card may outlive its stored expiry while the lease probe is
  * unreachable. Long enough to ride out a BFF blip or a short deployment;
  * not a way to survive a tool-layer restart, which loses the session. */
@@ -107,6 +112,13 @@ export class TakeoverLifecycle {
     this.screenshots.delete(messageId);
   }
 
+  /** A settled card still shows its preview; drop the in-memory copy after a
+   * grace period instead of at the terminal transition. */
+  private retainScreenshot(messageId: string): void {
+    const timer = setTimeout(() => this.clearScreenshot(messageId), TAKEOVER_SCREENSHOT_GRACE_MS);
+    timer.unref?.();
+  }
+
   clearTimer(threadId: string, messageId: string): void {
     const key = this.key(threadId, messageId);
     const timer = this.expiryTimers.get(key);
@@ -145,7 +157,7 @@ export class TakeoverLifecycle {
     if (!card) throw new ToolLayerTakeoverError(404, "no such takeover request");
     if (card.status !== "pending") {
       this.clearTimer(threadId, messageId);
-      this.clearScreenshot(messageId);
+      this.retainScreenshot(messageId);
       return { status: card.status, resumed: card.resumed === true, changed: false };
     }
     const inFlight = this.terminalizing.get(key);
@@ -175,7 +187,7 @@ export class TakeoverLifecycle {
 
       const shouldResume = options.resume !== false && terminalStatus === "done";
       this.clearTimer(threadId, messageId);
-      this.clearScreenshot(messageId);
+      this.retainScreenshot(messageId);
       this.deps.patchCard(threadId, messageId, {
         ...card,
         status: terminalStatus,
@@ -298,7 +310,7 @@ export class TakeoverLifecycle {
     if (card) {
       this.deps.patchCard(threadId, messageId, { ...card, status: "expired", resumed: false });
     }
-    this.clearScreenshot(messageId);
+    this.retainScreenshot(messageId);
     this.expiryTimers.delete(key);
     this.retryTimers.delete(key);
     this.retryAttempts.delete(key);
