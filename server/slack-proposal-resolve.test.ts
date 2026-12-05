@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { resolveSlackProposal, type ProposalResolution, type SlackProposalResolutionDeps } from "./slack-proposal-resolve.ts";
+import type { SlackProposalReceipt } from "./slack-proposal-receipts.ts";
 import { slackThreadId, type SlackOrigin } from "./slack-routed.ts";
 import type { OptionCardData } from "../shared/wire.ts";
 
@@ -46,21 +47,25 @@ function decision(overrides: Partial<Parameters<typeof resolveSlackProposal>[0]>
 function makeDeps(overrides: Partial<SlackProposalResolutionDeps> & {
   card?: OptionCardData | undefined;
   resolution?: ProposalResolution;
+  receipt?: SlackProposalReceipt;
 } = {}) {
   const resolve = vi.fn(async () => overrides.resolution ?? { state: "resolved" as const, verdict: "applied" as const });
+  const settleProposal = vi.fn();
   const deps: SlackProposalResolutionDeps = {
     botByThread: () => ({ id: "bot-1", name: "Scout" }),
     slackRouted: () => ORIGIN,
+    proposalFor: () => overrides.receipt,
     cardFor: () => ("card" in overrides ? overrides.card : proposalCard()),
     resolve,
+    settleProposal,
     ...overrides,
   };
-  return { deps, resolve };
+  return { deps, resolve, settleProposal };
 }
 
 describe("resolveSlackProposal", () => {
   it("claims through the resolver and reports the outcome", async () => {
-    const { deps, resolve } = makeDeps();
+    const { deps, resolve, settleProposal } = makeDeps();
     const outcome = await resolveSlackProposal(decision(), deps);
     expect(outcome).toEqual({ state: "resolved", label: "Confirmed" });
     expect(resolve).toHaveBeenCalledTimes(1);
@@ -72,6 +77,7 @@ describe("resolveSlackProposal", () => {
       requestId: "req-1",
       behavior: "allow",
     });
+    expect(settleProposal).toHaveBeenCalledWith("research", "req-1", "Confirmed");
   });
 
   it("maps a decline to a cancelled card", async () => {
@@ -96,6 +102,79 @@ describe("resolveSlackProposal", () => {
   it("refuses when no routed conversation owns the root", async () => {
     const { deps, resolve } = makeDeps({ botByThread: () => undefined });
     expect((await resolveSlackProposal(decision(), deps)).state).toBe("forbidden");
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it("follows the mirror receipt to the teammate's thread", async () => {
+    const receipt: SlackProposalReceipt = {
+      kind: "research",
+      requestId: "req-1",
+      threadId: "scout-thread",
+      botId: "bot-scout",
+      teamId: ORIGIN.teamId,
+      channelId: ORIGIN.channelId,
+      rootTs: ORIGIN.rootTs,
+      slackUserId: "U1",
+      relayUserId: OWNER,
+      createdAt: 1,
+    };
+    const built = makeDeps({
+      receipt,
+      botByThread: (threadId) => threadId === "scout-thread" ? { id: "bot-scout", name: "Scout" } : undefined,
+      // The teammate's thread is not Slack-routed; the receipt is the route.
+      slackRouted: () => undefined,
+      cardFor: (threadId) => threadId === "scout-thread" ? proposalCard() : undefined,
+    });
+
+    expect(await resolveSlackProposal(decision(), built.deps)).toEqual({ state: "resolved", label: "Confirmed" });
+    expect(built.resolve).toHaveBeenCalledWith(expect.objectContaining({
+      threadId: "scout-thread",
+      botId: "bot-scout",
+      requestId: "req-1",
+    }));
+  });
+
+  it("refuses a receipt that belongs to another Slack conversation", async () => {
+    const receipt: SlackProposalReceipt = {
+      kind: "research",
+      requestId: "req-1",
+      threadId: "scout-thread",
+      botId: "bot-scout",
+      teamId: ORIGIN.teamId,
+      channelId: "C-OTHER",
+      rootTs: ORIGIN.rootTs,
+      slackUserId: "U1",
+      relayUserId: OWNER,
+      createdAt: 1,
+    };
+    const { deps, resolve } = makeDeps({
+      receipt,
+      botByThread: () => ({ id: "bot-scout", name: "Scout" }),
+    });
+    expect(await resolveSlackProposal(decision(), deps))
+      .toEqual({ state: "forbidden", label: "Only the person who made this request can decide it." });
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it("reports a receipt whose thread no longer belongs to its bot", async () => {
+    const receipt: SlackProposalReceipt = {
+      kind: "research",
+      requestId: "req-1",
+      threadId: "scout-thread",
+      botId: "bot-scout",
+      teamId: ORIGIN.teamId,
+      channelId: ORIGIN.channelId,
+      rootTs: ORIGIN.rootTs,
+      slackUserId: "U1",
+      relayUserId: OWNER,
+      createdAt: 1,
+    };
+    const { deps, resolve } = makeDeps({
+      receipt,
+      botByThread: () => ({ id: "bot-other", name: "Someone" }),
+    });
+    expect(await resolveSlackProposal(decision(), deps))
+      .toEqual({ state: "unavailable", label: "This proposal is no longer open." });
     expect(resolve).not.toHaveBeenCalled();
   });
 

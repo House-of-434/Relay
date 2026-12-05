@@ -547,6 +547,7 @@ import {
   type ProposalResolution,
   type SlackProposalResolutionDeps,
 } from "./slack-proposal-resolve.ts";
+import { readSlackProposalReceipt, recordSlackProposalReceipt, settleSlackProposalReceipt } from "./slack-proposal-receipts.ts";
 import { createPortalSessionRoutes } from "./routes/portal-session.ts";
 import { createScribeJoinRoutes } from "./routes/scribe-join.ts";
 import { createBrowserTakeoverRoutes } from "./routes/browser-takeover.ts";
@@ -6780,6 +6781,7 @@ function finalizeDelegationWatch(
   const watched = delegationWatch.get(threadId);
   if (!watched) return false;
   delegationWatch.delete(threadId);
+  clearSlackMirror(threadId, watched.sourceThreadId);
   const target = store.bot(watched.toBotId);
   const targetName = target?.name ?? watched.toBotName ?? watched.toBotId;
   const source = watched.sourceBotId
@@ -6986,6 +6988,9 @@ const runDelegatedTurn: Parameters<typeof drainDelegations>[3] = (toBotId, rawTe
           },
         });
       }
+      // The Slack conversation the person is reading, carried one hop so a
+      // proposal this teammate makes is posted there too.
+      markSlackMirror(toBotId, targetThreadId, sourceBotId, sourceThreadId);
       // Durable before startTurn: a crash between dispatch and finalize must
       // leave a recoverable record, not a ghost handoff.
       recordDelegationWatch({
@@ -8949,9 +8954,11 @@ const slackProposalDeps: SlackProposalResolutionDeps = {
     return bot ? { id: bot.id, name: bot.name } : undefined;
   },
   slackRouted: (botId, threadId) => store.taskByThread(botId, threadId)?.slackRouted,
+  proposalFor: (kind, requestId) => readSlackProposalReceipt(kind, requestId),
   cardFor: (threadId, requestId, kind) => store.messagesFor(threadId)
     .find((message) => message.card?.requestId === requestId && message.card.proposal === kind)?.card,
   resolve: resolveProposalForSlack,
+  settleProposal: (kind, requestId, outcome) => settleSlackProposalReceipt(kind, requestId, outcome),
 };
 
 /** A clicked proposal button: re-derive the routed conversation from the
@@ -8971,6 +8978,47 @@ async function resolveProposalFromSlack(input: {
     slackUserId: input.action.userId,
     relayUserId: input.identity.relayUserId,
   }, slackProposalDeps);
+}
+
+/** Carry the Slack thread across a bot-to-bot hop so a card the teammate
+ * proposes is posted where the person is, not only in the teammate's thread.
+ * Set before the peer turn starts; cleared when that turn settles, so a later
+ * unrelated proposal in the same thread does not land in an old Slack
+ * conversation. */
+function markSlackMirror(
+  targetBotId: string,
+  targetThreadId: string,
+  sourceBotId: string | undefined,
+  sourceThreadId: string | undefined,
+): void {
+  if (!sourceThreadId) return;
+  const sourceBot = sourceBotId ? store.bot(sourceBotId) : store.botByThread(sourceThreadId);
+  const source = sourceBot ? store.taskByThread(sourceBot.id, sourceThreadId) : undefined;
+  const origin = source?.slackRouted ?? source?.slackMirrorVia;
+  if (!origin) return;
+  const target = store.taskByThread(targetBotId, targetThreadId);
+  if (!target || target.slackMirrorVia?.sourceThreadId === sourceThreadId) return;
+  store.patchTask(targetBotId, targetThreadId, {
+    slackMirrorVia: {
+      userId: origin.userId,
+      email: origin.email,
+      teamId: origin.teamId,
+      channelId: origin.channelId,
+      rootTs: origin.rootTs,
+      requestTs: origin.requestTs,
+      slackUserId: origin.slackUserId,
+      sourceThreadId,
+    },
+  });
+}
+
+function clearSlackMirror(targetThreadId: string, sourceThreadId: string | undefined): void {
+  if (!sourceThreadId) return;
+  const bot = store.botByThread(targetThreadId);
+  if (!bot) return;
+  const task = store.taskByThread(bot.id, targetThreadId);
+  if (task?.slackMirrorVia?.sourceThreadId !== sourceThreadId) return;
+  store.patchTask(bot.id, targetThreadId, { slackMirrorVia: undefined });
 }
 
 /** The cutoff for delegated artifacts. New origins carry Relay's accept time;
@@ -9252,6 +9300,9 @@ if (slackConfig.enabled && heldCapabilities.slackBotToken && heldCapabilities.sl
   // passes through: the transcript. Research appends its card in the internal
   // route and routines append inside RoutineRequestService, so a store
   // listener catches both — and any future kind — without per-feature code.
+  // The origin is the routed conversation itself, or the Slack thread a
+  // delegation carried (`slackMirrorVia`): a teammate's proposal lives in the
+  // teammate's thread, and the person is still reading Slack.
   // proposalCardView is the gate: permission asks, questions, connector
   // cards and settled proposals return undefined and stay out of Slack.
   store.onChange((change) => {
@@ -9260,8 +9311,22 @@ if (slackConfig.enabled && heldCapabilities.slackBotToken && heldCapabilities.sl
     const view = proposalCardView(change.message.card);
     if (!view) return;
     const bot = store.botByThread(change.threadId);
-    const origin = bot ? store.taskByThread(bot.id, change.threadId)?.slackRouted : undefined;
-    if (!origin) return;
+    const task = bot ? store.taskByThread(bot.id, change.threadId) : undefined;
+    const origin = task?.slackRouted ?? task?.slackMirrorVia;
+    if (!bot || !origin) return;
+    // The click must find the card in the thread it was actually appended to,
+    // not the Slack-routed conversation it was posted for.
+    recordSlackProposalReceipt({
+      kind: view.kind,
+      requestId: view.requestId,
+      threadId: change.threadId,
+      botId: bot.id,
+      teamId: origin.teamId,
+      channelId: origin.channelId,
+      rootTs: origin.rootTs,
+      slackUserId: origin.slackUserId,
+      relayUserId: origin.userId,
+    });
     void slackMonitor.notifyProposal({ view, origin });
   });
   backfillSlackThreadOwners();
@@ -15364,7 +15429,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           unattended: isUnattended(currentFrom.id, fromThreadId),
         });
         const targetThreadId = currentTarget.threadId;
+        markSlackMirror(toBotId, targetThreadId, currentFrom.id, fromThreadId);
         const outcome = await askBotAndWait(toBotId, prefixed, depth, fromBotId, fromThreadId, targetThreadId);
+        // A timeout leaves the peer turn running; the delegation watch set
+        // below clears the mark when it finally settles.
+        if (outcome.status !== "timeout") clearSlackMirror(targetThreadId, fromThreadId);
         requireActiveInternalCapability();
         const replySender = store.bot(fromBotId);
         const replyTarget = store.bot(toBotId);
