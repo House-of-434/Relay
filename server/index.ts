@@ -3998,6 +3998,11 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
       });
     }
     markInternalTurn(node.threadId);
+    // coordinate_bots is a third dispatch path (beside ask_bot and
+    // delegate_bot), and it is the one a Chief uses. Carry the Slack origin
+    // for its turn too, so a proposal the teammate makes is mirrored to the
+    // conversation the person is reading.
+    if (sender && parent && !group) markSlackMirror(bot.id, node.threadId, sender.id, parent.threadId);
     // The settle itself is quiet by design: both the delegated turn and
     // this resume are internal, so turn.completed raises neither the unread
     // flag nor a done frame. One chip plus one notification per settle
@@ -4018,7 +4023,9 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
       let done = false;
       const finish = (outcome: { ok: boolean; text: string }) => {
         if (done) return;
-        done = true; signal.removeEventListener("abort", abort); resolve(outcome);
+        done = true; signal.removeEventListener("abort", abort);
+        clearSlackMirror(node.threadId, parent?.threadId);
+        resolve(outcome);
       };
       const abort = () => {
         void interruptDirectThread(bot.id, node.threadId).catch(() => {});
@@ -9313,7 +9320,17 @@ if (slackConfig.enabled && heldCapabilities.slackBotToken && heldCapabilities.sl
     const bot = store.botByThread(change.threadId);
     const task = bot ? store.taskByThread(bot.id, change.threadId) : undefined;
     const origin = task?.slackRouted ?? task?.slackMirrorVia;
-    if (!bot || !origin) return;
+    if (!bot || !origin) {
+      // Ids only: no card text ever reaches the log.
+      console.log(`[slack] ${JSON.stringify({
+        event: "slack.proposal.unmirrored",
+        threadId: change.threadId,
+        kind: view.kind,
+        requestId: view.requestId,
+        botId: bot?.id,
+      })}`);
+      return;
+    }
     // The click must find the card in the thread it was actually appended to,
     // not the Slack-routed conversation it was posted for.
     recordSlackProposalReceipt({
@@ -9327,6 +9344,14 @@ if (slackConfig.enabled && heldCapabilities.slackBotToken && heldCapabilities.sl
       slackUserId: origin.slackUserId,
       relayUserId: origin.userId,
     });
+    console.log(`[slack] ${JSON.stringify({
+      event: "slack.proposal.mirrored",
+      threadId: change.threadId,
+      kind: view.kind,
+      requestId: view.requestId,
+      channelId: origin.channelId,
+      rootTs: origin.rootTs,
+    })}`);
     void slackMonitor.notifyProposal({ view, origin });
   });
   backfillSlackThreadOwners();
