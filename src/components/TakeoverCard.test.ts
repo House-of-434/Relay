@@ -57,7 +57,8 @@ describe("takeover card", () => {
     const html = render(message({ status: "expired", hasScreenshot: true }));
     expect(html).toContain('data-testid="takeover-expired"');
     expect(html).toContain("Expired");
-    expect(html).toContain("Ask Scout to try again.");
+    // It is not an offer: no retry hint, no cross that looks clickable.
+    expect(html).not.toContain("Ask Scout to try again.");
     expect(html).not.toContain("Open live browser");
     expect(html).not.toContain("the bot stopped");
   });
