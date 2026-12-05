@@ -604,6 +604,7 @@ describe("agents-proxy MCP surface", () => {
       "propose_routine_action",
       "propose_profile",
       "propose_calendar_invite",
+      "propose_email",
       "propose_model",
       "skills_list",
       "skill_manage",

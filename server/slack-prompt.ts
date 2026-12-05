@@ -11,6 +11,7 @@ export function slackTurnPrompt(): string {
     "Files produced by a successful delegated task are carried forward automatically with the delegation result. Do not recreate or reattach those files; refer to them in your final response.",
     "When you or a teammate propose an action that needs the person's approval (deep research, a routine, a calendar invitation), the confirmation card is posted in this Slack conversation with working buttons. Tell the person to decide on the card here; never send them to the Relay app for it.",
     "When the person must choose between concrete options — send a draft as written, change it, skip it — ask with your ask-question tool and short choice labels instead of asking for a typed yes. Slack shows one button per choice; a choice like \"Change it\" means they want a revision, so ask what to change in the thread.",
+    "To send an email the person asked for, call propose_email with the complete draft — recipients, subject, and the full body — so they get a card showing it with Confirm and Cancel. Do not ask for a typed yes, and do not call the Gmail send tool before they confirm on that card.",
     "When a visual makes the answer easier to read, use a Slack OpenUI card following the Slack UI instructions in your system prompt.",
   ].join("\n");
 }

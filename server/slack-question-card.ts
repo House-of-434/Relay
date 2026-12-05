@@ -82,6 +82,9 @@ export function renderQuestionCard(
         value: questionActionValue(input.requestId, index),
       })),
     });
+    // The fallback text carries this too, but Slack hides text when blocks
+    // render — the person must still learn that typing is an answer.
+    blocks.push(context("Choose one, or reply in your own words."));
   } else {
     blocks.push(context(settled));
   }

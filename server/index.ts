@@ -8954,7 +8954,11 @@ async function resolveProposalForSlack(input: {
     });
     if (result.status === 200) {
       if (result.body.outcome === "declined") return { state: "resolved", verdict: "denied" };
-      return { state: "resolved", verdict: result.body.replayed === true ? "already" : "applied" };
+      const replayed = result.body.replayed === true;
+      if (result.body.outcome === "sent") {
+        return { state: "resolved", verdict: replayed ? "already" : "applied", label: replayed ? "Already sent" : "Sent" };
+      }
+      return { state: "resolved", verdict: replayed ? "already" : "applied" };
     }
     if (result.status === 410) return { state: "unavailable", reason: "gone" };
     if (result.status === 409) return { state: "unavailable", reason: "invalid" };
@@ -12102,6 +12106,7 @@ async function resolveConnectorConfirmation(input: {
   }
   const bot = store.bot(connectorPending.botId);
   if (!bot) return { status: 400, body: { error: "this confirmation has no valid owner" } };
+  const tool = connectorPending.kind === "email-send" ? "gmail_send_email" : "calendar_create_event";
   /** A confirmed action leaves the card open otherwise, so it would keep
    * reading as unanswered after the email had already gone. */
   const settleCard = (answered: "allow" | "deny") => {
@@ -12119,7 +12124,7 @@ async function resolveConnectorConfirmation(input: {
     if (!action) return { status: 410, body: { error: "this confirmation is no longer pending" } };
     appendDecision(DATA_DIR, {
       threadId, requestId, botId: bot.id, botName: bot.name,
-      tool: "calendar_create_event",
+      tool,
       summary: "user declined the confirmation", decision: "user-denied", source: "connector-scope",
     });
     connectorActions.settle(requestId, "declined");
@@ -12135,20 +12140,27 @@ async function resolveConnectorConfirmation(input: {
   if (!proposedBy?.ownerUserId || !role || !toolUrl) {
     return { status: 403, body: { error: "connector actions are unavailable" } };
   }
-  const tool = "calendar_create_event";
-  const args = {
-    summary: connectorPending.target.summary,
-    start: connectorPending.target.start,
-    end: connectorPending.target.end,
-    attendees: connectorPending.target.attendees,
-    description: connectorPending.target.description,
-    location: connectorPending.target.location,
-    timeZone: connectorPending.target.timeZone,
-    ...(connectorPending.target.createMeet ? { createMeet: true } : {}),
-    // The confirmation this branch just verified is what asks Google to
-    // email the guests.
-    notify: "yes",
-  };
+  const args = connectorPending.kind === "email-send"
+    ? {
+      to: connectorPending.target.to,
+      ...(connectorPending.target.cc?.length ? { cc: connectorPending.target.cc } : {}),
+      ...(connectorPending.target.bcc?.length ? { bcc: connectorPending.target.bcc } : {}),
+      subject: connectorPending.target.subject,
+      body: connectorPending.target.body,
+    }
+    : {
+      summary: connectorPending.target.summary,
+      start: connectorPending.target.start,
+      end: connectorPending.target.end,
+      attendees: connectorPending.target.attendees,
+      description: connectorPending.target.description,
+      location: connectorPending.target.location,
+      timeZone: connectorPending.target.timeZone,
+      ...(connectorPending.target.createMeet ? { createMeet: true } : {}),
+      // The confirmation this branch just verified is what asks Google to
+      // email the guests.
+      notify: "yes",
+    };
   let assertion: string;
   try {
     assertion = signedActorContext(
@@ -12175,7 +12187,9 @@ async function resolveConnectorConfirmation(input: {
     // Give the confirmation back: a transient failure must not destroy it,
     // and the card must say what happened instead of staying silent.
     connectorActions.restore(action);
-    holdCard(`Couldn't create the event: ${reason}. No invitation was sent — confirm again to retry.`);
+    holdCard(connectorPending.kind === "email-send"
+      ? `Couldn't send the email: ${reason}. Nothing was sent — confirm again to retry.`
+      : `Couldn't create the event: ${reason}. No invitation was sent — confirm again to retry.`);
     appendDecision(DATA_DIR, {
       threadId, requestId, botId: bot.id, botName: bot.name, tool,
       summary: `confirmed but the action could not be completed: ${reason.slice(0, 160)}`,
@@ -12185,18 +12199,21 @@ async function resolveConnectorConfirmation(input: {
   }
   appendDecision(DATA_DIR, {
     threadId, requestId, botId: bot.id, botName: bot.name, tool,
-    summary: connectorPending.target.createMeet
-      ? "event created with a Google Meet link and invitations sent"
-      : "event created and invitations sent",
+    summary: connectorPending.kind === "email-send"
+      ? `email sent to ${connectorPending.target.to.join(", ")}`
+      : connectorPending.target.createMeet
+        ? "event created with a Google Meet link and invitations sent"
+        : "event created and invitations sent",
     decision: "user-approved", source: "connector-scope",
   });
-  connectorActions.settle(requestId, "created");
+  const outcome = connectorPending.kind === "email-send" ? "sent" : "created";
+  connectorActions.settle(requestId, outcome);
   settleCard("allow");
-  const meetLink = confirmedMeetLink(result);
+  const meetLink = connectorPending.kind === "calendar-invite" ? confirmedMeetLink(result) : undefined;
   if (meetLink) {
     store.appendMessage(threadId, { role: "bot", kind: "text", text: `Event created — Google Meet: ${meetLink}` });
   }
-  return { status: 200, body: { ok: true, outcome: "created", ...(meetLink ? { meetLink } : {}) } };
+  return { status: 200, body: { ok: true, outcome, ...(meetLink ? { meetLink } : {}) } };
 }
 
 /** When a person last wrote into the room's current conversation, if one
@@ -14997,7 +15014,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       if (method === "POST" && path === "/api/internal/connector-action-requests") {
         const parsed = z.object({
-          kind: z.literal("calendar-invite"),
+          kind: z.enum(["calendar-invite", "email-send"]),
           fromBotId: z.string().min(1).max(128),
           fromThreadId: z.string().min(1).max(128),
           target: z.unknown(),
@@ -15016,6 +15033,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         let action;
         try {
           action = connectorActions.submit({
+            kind: body.kind,
             target: body.target,
             botId: from.id,
             threadId: body.fromThreadId,
@@ -15024,7 +15042,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           if (error instanceof ConnectorActionError) return json(res, error.status, { error: error.message });
           throw error;
         }
-        const display = connectorActionDisplay(action.target);
+        const display = connectorActionDisplay(action);
+        const tool = action.kind === "email-send" ? "gmail_send_email" : "calendar_create_event";
         const message = store.appendMessage(body.fromThreadId, {
           role: "bot",
           kind: "options",
@@ -15034,13 +15053,13 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             options: ["Confirm", "Cancel"],
             requestId: action.requestId,
             proposal: "connector",
-            tool: "calendar_create_event",
+            tool,
           },
           from: owner.group ? { botId: from.id, name: from.name, color: from.color } : undefined,
         });
         appendDecision(DATA_DIR, {
           threadId: body.fromThreadId, requestId: action.requestId, botId: from.id, botName: from.name,
-          tool: "calendar_create_event",
+          tool,
           summary: display.detail, decision: "card-shown", source: "connector-scope",
         });
         return json(res, 201, { requestId: action.requestId, messageId: message.id, title: display.title, summary: display.detail });

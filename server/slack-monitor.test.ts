@@ -1097,7 +1097,7 @@ describe("Slack question clicks", () => {
 
     await vi.waitFor(() => expect(postMessage).toHaveBeenCalledTimes(1));
     const sent = postMessage.mock.calls[0]?.[0];
-    expect(sent?.blocks).toHaveLength(2);
+    expect(sent?.blocks).toHaveLength(3);
     const actions = sent?.blocks?.[1] as { elements: Array<{ action_id: string }> };
     expect(actions.elements.map((element) => element.action_id))
       .toEqual(["relay.question.0", "relay.question.1"]);

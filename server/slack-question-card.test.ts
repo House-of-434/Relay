@@ -38,6 +38,11 @@ describe("renderQuestionCard", () => {
       `${QUESTION_ACTION_PREFIX}.1`,
     ]);
     expect(actions.elements.map((element) => (element.text as { text: string }).text)).toEqual(CHOICES);
+    // Typing is still an answer; say so where the buttons render.
+    expect(card.blocks.at(-1)).toMatchObject({
+      type: "context",
+      elements: [{ type: "mrkdwn", text: "Choose one, or reply in your own words." }],
+    });
   });
 
   it("drops the bullet option lines a flattened question may carry", () => {

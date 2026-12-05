@@ -31,7 +31,7 @@ import type { SlackProposalReceipt } from "./slack-proposal-receipts.ts";
 /** What a proposal resolver reports once it has claimed (or refused) the
  * request. Implementations must claim before they yield. */
 export type ProposalResolution =
-  | { state: "resolved"; verdict: "applied" | "denied" | "already" }
+  | { state: "resolved"; verdict: "applied" | "denied" | "already"; label?: string }
   | { state: "unavailable"; reason: "gone" | "invalid" | "failed" | "not_found"; label?: string };
 
 export interface SlackProposalDecision {
@@ -153,11 +153,11 @@ export async function resolveSlackProposal(
   });
 
   if (resolution.state === "resolved") {
-    const label = resolution.verdict === "denied"
+    const label = resolution.label ?? (resolution.verdict === "denied"
       ? "Cancelled"
       : resolution.verdict === "already"
         ? "Already decided"
-        : "Confirmed";
+        : "Confirmed");
     try {
       deps.settleProposal?.(decision.kind, decision.requestId, label);
     } catch {

@@ -787,6 +787,24 @@ const toolDefinitions = (externalRuntime: boolean) => [
     },
   },
   {
+    name: "propose_email",
+    description:
+      "Ask the person to confirm sending an email from their connected Gmail. Put the complete draft in this call: recipients, subject, and the full body exactly as it should be sent. The confirmation card shows the draft and sends nothing until they confirm; on Confirm the email is sent once from their own account. Use this instead of asking for a typed yes, and instead of calling gmail_send_email for a draft the person has not confirmed. Attachments are not supported on this card." + PROPOSAL_OUTCOME,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        to: { type: "array", minItems: 1, maxItems: 20, items: { type: "string", maxLength: 320 }, description: "Recipient email addresses." },
+        cc: { type: "array", maxItems: 20, items: { type: "string", maxLength: 320 }, description: "Cc addresses." },
+        bcc: { type: "array", maxItems: 20, items: { type: "string", maxLength: 320 }, description: "Bcc addresses." },
+        subject: { type: "string", minLength: 1, maxLength: 250, description: "Subject line, shown on the card." },
+        body: { type: "string", minLength: 1, maxLength: 20000, description: "The complete plain-text body, exactly as it should be sent." },
+        reason: { type: "string", minLength: 1, maxLength: 500, description: "One sentence the user will see explaining why." },
+      },
+      required: ["to", "subject", "body", "reason"],
+    },
+  },
+  {
     name: "propose_model",
     description:
       "Submit a user-requested switch of this bot's default engine and model. Use the exact instance and model ids the person named, or for a Chief the ids from the team-setup catalog. The card warns about capabilities the switch gains or loses; existing threads keep their current models." + PROPOSAL_OUTCOME,

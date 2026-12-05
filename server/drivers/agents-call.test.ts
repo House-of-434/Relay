@@ -152,6 +152,65 @@ describe("propose_calendar_invite", () => {
   });
 });
 
+describe("propose_email", () => {
+  it("rejects a draft with no valid recipients without proposing anything", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const ctx = context({
+      client: {
+        api: async (path, init) => {
+          calls.push({ path, body: JSON.parse(String(init?.body)) });
+          return {};
+        },
+        apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+      },
+    });
+    const result = await callTool("propose_email", {
+      to: ["not-an-address"], subject: "Coffee?", body: "Hi", reason: "Coffee.",
+    }, ctx);
+    expect(result.isError).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it("passes the complete draft and ends the turn awaiting the card", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const ctx = context({
+      client: {
+        api: async (path, init) => {
+          calls.push({ path, body: JSON.parse(String(init?.body)) });
+          return { requestId: "req-1", summary: "card-shown" };
+        },
+        apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+      },
+    });
+    const result = await callTool("propose_email", {
+      to: ["bomboclatt@example.test"],
+      cc: ["ana@example.test"],
+      subject: "Coffee?",
+      body: "Hi,\n\nWhen would be a good time to meet for coffee?\n\nPranam",
+      reason: "You asked me to send it.",
+    }, ctx);
+    expect(result.isError).toBeFalsy();
+    expect(calls).toEqual([
+      {
+        path: "/api/internal/connector-action-requests",
+        body: {
+          kind: "email-send",
+          fromBotId: "bot-voice",
+          fromThreadId: "thread-voice",
+          target: {
+            to: ["bomboclatt@example.test"],
+            cc: ["ana@example.test"],
+            subject: "Coffee?",
+            body: "Hi,\n\nWhen would be a good time to meet for coffee?\n\nPranam",
+          },
+          reason: "You asked me to send it.",
+        },
+      },
+    ]);
+    expect(result.text).toContain("not been applied yet");
+  });
+});
+
 describe("propose_deep_research", () => {
   it("rejects an empty brief without proposing anything", async () => {
     const calls: Array<{ path: string; body: any }> = [];
