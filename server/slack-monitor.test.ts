@@ -129,7 +129,7 @@ function actionEnvelope(
       channel: { id: "C1" },
       user: { id: "U1" },
       container: { message_ts: "200.1", channel_id: "C1", ...container },
-      actions: [{ action_id: "relay.proposal", value: "v1|allow|research|req-1" }],
+      actions: [{ action_id: "relay.proposal.confirm", value: "v1|allow|research|req-1" }],
       message: {
         text: "Confirm deep research",
         blocks: [
@@ -964,7 +964,7 @@ describe("Slack proposal clicks", () => {
     const { monitor, acks, resolveProposal } = makeMonitor();
     await started(monitor);
     await monitor.handleEnvelope(actionEnvelope({
-      actions: [{ action_id: "relay.proposal", value: "v9|allow|research|req-1" }],
+      actions: [{ action_id: "relay.proposal.confirm", value: "v9|allow|research|req-1" }],
     }));
     monitor.stop();
 
