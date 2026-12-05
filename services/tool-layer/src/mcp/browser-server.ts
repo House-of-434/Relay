@@ -126,8 +126,10 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
       try {
         authorizeBrowser(agent, "open");
         return await withSession(lane === "headful" ? "headful" : "headless", true, async (session) => {
+          const started = Date.now();
           if (lane === "headful") await ensureHeadful(session!);
           const result = await pool.open(userId, url, false, sessionDisplay(session));
+          console.log(`[browser] timing open session=${session?.id ?? "-"} lane=${lane ?? "headless"} ms=${Date.now() - started}`);
           return { content: [{ type: "text" as const, text: withArtifactNote(result.text, result.artifact) }] };
         });
       } catch (error) {
@@ -154,7 +156,9 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
       try {
         authorizeBrowser(agent, "read");
         return await withSession("headless", true, async (session) => {
+          const started = Date.now();
           const result = await pool.read(userId, mode as ReadMode, query, artifact, offset, limit, sessionDisplay(session));
+          console.log(`[browser] timing read session=${session?.id ?? "-"} mode=${mode} ms=${Date.now() - started}`);
           return { content: [{ type: "text" as const, text: withArtifactNote(result.text, result.artifact) }] };
         });
       } catch (error) {
@@ -178,7 +182,9 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
       try {
         authorizeBrowser(agent, "extract");
         return await withSession("headless", true, async (session) => {
+          const started = Date.now();
           const result = await pool.extract(userId, url ?? null, (kind ?? "auto") as ExtractKind, sessionDisplay(session));
+          console.log(`[browser] timing extract session=${session?.id ?? "-"} kind=${kind ?? "auto"} ms=${Date.now() - started}`);
           return { content: [{ type: "text" as const, text: withArtifactNote(result.text, result.artifact) }] };
         });
       } catch (error) {
@@ -241,11 +247,13 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
           if (session.state === "agent_headless" || !session.display) {
             throw new Error("the browser is headless; call browser_upgrade_headful first");
           }
+          const actStarted = Date.now();
           const input: BrowserActInput = { action, target, selector, text, option, key, fields, submit, dx, dy };
           const guarded = action === "type" || action === "fill"
             ? resolveActTargets(input, await pool.pageModel(userId, session.display))
             : input;
           const result = await pool.act(userId, guarded, session.display);
+          console.log(`[browser] timing act session=${session.id} action=${action} ms=${Date.now() - actStarted}`);
           return { content: [{ type: "text" as const, text: withArtifactNote(result.text, result.artifact) }] };
         });
       } catch (error) {
