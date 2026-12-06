@@ -83,29 +83,20 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
    * on the VM), so a cold start must navigate. A live headless Chrome is
    * switched in place and keeps its page. */
   const ensureHeadful = async (session: TakeoverSession, url?: string): Promise<string> => {
-    const scanStarted = Date.now();
     const running = await pool.hasBrowser(userId);
-    const scanMs = Date.now() - scanStarted;
     if (running && session.display && session.state !== "agent_headless") {
       return session.display;
     }
     // A running page is never re-navigated: re-asking for a handover must not
     // reload the page the person is already working on. The url only starts a
     // cold browser.
-    const visibleStarted = Date.now();
     await pool.headfulOpen(userId, running ? undefined : url, session.display);
-    const visibleMs = Date.now() - visibleStarted;
     if (!running && !url) await pool.startHeadful(userId, session.display);
-    const displayStarted = Date.now();
     const display = await pool.headfulDisplay(userId);
-    const displayMs = Date.now() - displayStarted;
     sessions?.attachDisplay(session.id, display);
     if (session.state === "agent_headless") {
       sessions?.upgradeHeadful(session.id, session.generation);
     }
-    console.log(
-      `[takeover] timing headful session=${session.id} running=${running} scan=${scanMs}ms visible=${visibleMs}ms display=${displayMs}ms`,
-    );
     return display;
   };
 
@@ -126,10 +117,8 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
       try {
         authorizeBrowser(agent, "open");
         return await withSession(lane === "headful" ? "headful" : "headless", true, async (session) => {
-          const started = Date.now();
           if (lane === "headful") await ensureHeadful(session!);
           const result = await pool.open(userId, url, false, sessionDisplay(session));
-          console.log(`[browser] timing open session=${session?.id ?? "-"} lane=${lane ?? "headless"} ms=${Date.now() - started}`);
           return { content: [{ type: "text" as const, text: withArtifactNote(result.text, result.artifact) }] };
         });
       } catch (error) {
@@ -156,9 +145,7 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
       try {
         authorizeBrowser(agent, "read");
         return await withSession("headless", true, async (session) => {
-          const started = Date.now();
           const result = await pool.read(userId, mode as ReadMode, query, artifact, offset, limit, sessionDisplay(session));
-          console.log(`[browser] timing read session=${session?.id ?? "-"} mode=${mode} ms=${Date.now() - started}`);
           return { content: [{ type: "text" as const, text: withArtifactNote(result.text, result.artifact) }] };
         });
       } catch (error) {
@@ -182,9 +169,7 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
       try {
         authorizeBrowser(agent, "extract");
         return await withSession("headless", true, async (session) => {
-          const started = Date.now();
           const result = await pool.extract(userId, url ?? null, (kind ?? "auto") as ExtractKind, sessionDisplay(session));
-          console.log(`[browser] timing extract session=${session?.id ?? "-"} kind=${kind ?? "auto"} ms=${Date.now() - started}`);
           return { content: [{ type: "text" as const, text: withArtifactNote(result.text, result.artifact) }] };
         });
       } catch (error) {
@@ -247,13 +232,11 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
           if (session.state === "agent_headless" || !session.display) {
             throw new Error("the browser is headless; call browser_upgrade_headful first");
           }
-          const actStarted = Date.now();
           const input: BrowserActInput = { action, target, selector, text, option, key, fields, submit, dx, dy };
           const guarded = action === "type" || action === "fill"
             ? resolveActTargets(input, await pool.pageModel(userId, session.display))
             : input;
           const result = await pool.act(userId, guarded, session.display);
-          console.log(`[browser] timing act session=${session.id} action=${action} ms=${Date.now() - actStarted}`);
           return { content: [{ type: "text" as const, text: withArtifactNote(result.text, result.artifact) }] };
         });
       } catch (error) {
@@ -287,13 +270,11 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
           sessionId = session.id;
           generation = session.generation;
           const host = url ? new URL(url).hostname.slice(0, 120) : "";
-          const headfulStarted = Date.now();
           if (localBrowser) {
             await pool.localHeadfulOpen(userId, url);
           } else {
             display = await ensureHeadful(session, url);
           }
-          const headfulMs = Date.now() - headfulStarted;
           const owned = sessions.requestHuman(actor, display);
           sessionId = owned.session.id;
           generation = owned.session.generation;
@@ -306,10 +287,8 @@ export function registerBrowserTools(server: McpServer, agent: Agent, context: B
             expiresAt,
             ...(reason ? { reason: reason.slice(0, 240) } : {}),
           };
-          const cardStarted = Date.now();
           console.log(`[browser] request session=${sessionId} bot=${botId} thread=${threadId} reason=${reason.slice(0, 240)}`);
           await takeover.requestCard(actorAssertion, cardInput);
-          console.log(`[takeover] timing request session=${sessionId} headful=${headfulMs}ms card=${Date.now() - cardStarted}ms`);
           // The preview is not worth delaying the card. Capture it after the
           // card exists and patch that same card through the idempotent retry.
           void (async () => {
