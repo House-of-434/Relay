@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
 import { RelayDatabase } from "../infra/database.js";
-import { authorize, authorizeCalendar, authorizeDirectory, authorizeGmail, authorizeScribe, ARXIV_PERMISSIONS, BROWSER_PERMISSIONS, CALENDAR_PERMISSIONS, DIRECTORY_PERMISSIONS, FETCH_PERMISSIONS, GITHUB_PERMISSIONS, GMAIL_PERMISSIONS, NOTION_PERMISSIONS, PERMISSIONS, SCRIBE_PERMISSIONS, SEC_PERMISSIONS, SEARCH_PERMISSIONS, type Agent } from "../domain/permissions.js";
+import { authorize, authorizeCalendar, authorizeDirectory, authorizeGmail, authorizeScribe, ARXIV_PERMISSIONS, BROWSER_PERMISSIONS, CALENDAR_PERMISSIONS, DIRECTORY_PERMISSIONS, FETCH_PERMISSIONS, GITHUB_PERMISSIONS, GMAIL_PERMISSIONS, NOTION_PERMISSIONS, PERMISSIONS, SCRIBE_PERMISSIONS, SEC_PERMISSIONS, SEARCH_PERMISSIONS, SLACK_PERMISSIONS, type Agent } from "../domain/permissions.js";
 import { RelayGmailClient } from "../infra/gmail.js";
 import { MAX_OUTBOUND_ATTACHMENTS, normalizeOutboundAttachmentRefs, resolveOutboundAttachments } from "../infra/mail-attachments.js";
 import { RelayCalendarClient } from "../infra/calendar.js";
@@ -12,6 +12,7 @@ import type { ArxivProvider } from "../infra/arxiv.js";
 import type { SecProvider } from "../infra/sec.js";
 import type { RelayGitHubClient } from "../infra/github.js";
 import type { RelayNotionClient } from "../infra/notion.js";
+import type { RelaySlackClient } from "../infra/slack.js";
 import { getShape, prepareWrite, validateFilters } from "../domain/shapes.js";
 import { EVENT_CHANGES_INPUT, EVENT_DRAFT_INPUT, NOTIFY_INPUT, READ_INPUT, WRITE_INPUT } from "./schemas.js";
 import { registerBrowserTools, type BladeBrowserContext } from "./browser-server.js";
@@ -22,6 +23,7 @@ import { registerArxivTools } from "./arxiv-server.js";
 import { registerSecTools } from "./sec-server.js";
 import { registerGithubTools } from "./github-server.js";
 import { registerNotionTools } from "./notion-server.js";
+import { registerSlackTools } from "./slack-server.js";
 import { instrumentToolCalls, type ToolCallLogger } from "./tool-log.js";
 
 export interface RelayGmailContext {
@@ -47,6 +49,7 @@ export interface ConnectorToolContext {
   sec?: { provider: SecProvider } | undefined;
   github?: { client: RelayGitHubClient; actorAssertion: string } | undefined;
   notion?: { client: RelayNotionClient; actorAssertion: string } | undefined;
+  slack?: { client: RelaySlackClient; actorAssertion: string } | undefined;
 }
 
 function toolError(error: unknown) {
@@ -244,6 +247,12 @@ export function createAgentMcpServer(
     registerNotionTools(server, agent, {
       client: connectors.notion.client,
       actorAssertion: connectors.notion.actorAssertion,
+    });
+  }
+  if (connectors?.slack && userId && SLACK_PERMISSIONS[agent].length > 0) {
+    registerSlackTools(server, agent, {
+      client: connectors.slack.client,
+      actorAssertion: connectors.slack.actorAssertion,
     });
   }
 
