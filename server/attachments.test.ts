@@ -48,11 +48,14 @@ const {
   ATTACHMENT_PARTIAL_MAX_AGE_MS,
   FILE_MAX_BYTES,
   IMAGE_MAX_BYTES,
+  MEDIA_MAX_BYTES,
   __resetAttachmentAccountingForTests,
   cleanupStaleAttachmentPartials,
   deleteAttachment,
   extensionForFileMime,
   extensionForMime,
+  isMediaFileName,
+  maxBytesForMime,
   parseAudioRange,
   readAttachment,
   sanitizeSharedFileName,
@@ -60,6 +63,7 @@ const {
   saveFile,
   saveImage,
   saveImageUpload,
+  sweepExpiredMedia,
   validateAttachmentUploadId,
 } = await import("./attachments.ts");
 
@@ -625,5 +629,53 @@ describe("shared files", () => {
     await expect(document).resolves.toMatchObject({ bytes: 11 });
     await expect(image).rejects.toMatchObject({ status: 409 });
     expect(readdirSync(ATTACHMENTS_DIR)).toEqual([`${UPLOAD_A}.pdf`]);
+  });
+});
+
+describe("media policy", () => {
+  const oneChunk = async function* (bytes: Buffer) { yield bytes; };
+
+  beforeEach(() => {
+    resetDir();
+  });
+
+  it("gives audio and video their own cap and keeps documents at 25 MB", () => {
+    expect(MEDIA_MAX_BYTES).toBeGreaterThan(FILE_MAX_BYTES);
+    expect(maxBytesForMime("video/mp4")).toBe(MEDIA_MAX_BYTES);
+    expect(maxBytesForMime("audio/mpeg")).toBe(MEDIA_MAX_BYTES);
+    expect(maxBytesForMime("video/webm")).toBe(MEDIA_MAX_BYTES);
+    expect(maxBytesForMime("application/pdf")).toBe(FILE_MAX_BYTES);
+    expect(maxBytesForMime("text/plain")).toBe(FILE_MAX_BYTES);
+    expect(isMediaFileName("clip.mp4")).toBe(true);
+    expect(isMediaFileName("notes.pdf")).toBe(false);
+  });
+
+  it("stores a media file under the media cap", async () => {
+    const saved = await saveFile(oneChunk(Buffer.from("video bytes")), "demo.mp4", "video/mp4");
+    expect(saved.path.endsWith(".mp4")).toBe(true);
+    expect(saved.mime).toBe("video/mp4");
+    expect(readFileSync(saved.path, "utf8")).toBe("video bytes");
+  });
+
+  it("expires old media only, by upload mtime, and keeps documents and images", async () => {
+    const video = await saveFile(oneChunk(Buffer.from("video")), "demo.mp4", "video/mp4");
+    const audio = await saveFile(oneChunk(Buffer.from("audio")), "note.mp3", "audio/mpeg");
+    const document = await saveFile(oneChunk(Buffer.from("doc")), "notes.txt", "text/plain");
+    const image = saveImage(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), "image/png");
+    const old = (Date.now() - 31 * 24 * 60 * 60 * 1000) / 1000;
+    for (const path of [video.path, audio.path, document.path, image.path]) utimesSync(path, old, old);
+
+    const first = sweepExpiredMedia();
+    expect(first.removed).toBe(2);
+    expect(existsSync(video.path)).toBe(false);
+    expect(existsSync(audio.path)).toBe(false);
+    expect(existsSync(document.path)).toBe(true);
+    expect(existsSync(image.path)).toBe(true);
+
+    // Recent media survives, and a disabled window removes nothing.
+    const recent = await saveFile(oneChunk(Buffer.from("new")), "new.mp4", "video/mp4");
+    expect(sweepExpiredMedia().removed).toBe(0);
+    expect(existsSync(recent.path)).toBe(true);
+    expect(sweepExpiredMedia({ retentionDays: 0 }).removed).toBe(0);
   });
 });

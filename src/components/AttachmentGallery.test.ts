@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FILE_MAX_BYTES } from "@/lib/composer-attachments";
-import { AttachmentGallery, collectMessageFiles, isAudioAttachment, isVideoAttachment, loadMessageAudio, loadMessageVideo, MessageAttachmentGallery, splitMessageAttachments } from "./AttachmentGallery";
+import { AttachmentGallery, collectMessageFiles, isAudioAttachment, isVideoAttachment, MessageAttachmentGallery, splitMessageAttachments } from "./AttachmentGallery";
+import { messageFileDownloadUrl, messageFileStreamUrl } from "./AttachmentPreview";
 import { renderStatic } from "./test-render";
 
 const message = { threadId: "thread/one", messageId: "message two" };
@@ -49,44 +49,15 @@ describe("bot-attached files", () => {
 });
 
 describe("audio attachments", () => {
-  const clip = { path: "/store/song.mp3", name: "song.mp3", private: true };
-
   it("recognizes audio by suffix only", () => {
     for (const name of ["a.mp3", "a.M4A", "a.wav", "a.ogg", "a.opus", "a.flac", "a.aac"]) expect(isAudioAttachment(`/store/${name}`)).toBe(true);
     expect(isAudioAttachment("/store/a.mp3.exe")).toBe(false);
     expect(isAudioAttachment("/store/a.mp4")).toBe(false);
   });
 
-  it("loads audio through the message-scoped file endpoint and keeps the server's MIME type", async () => {
-    const fetcher = vi.fn(async () => new Response("audio bytes", { headers: { "content-type": "audio/mpeg" } }));
-    vi.stubGlobal("fetch", fetcher);
-    const signal = new AbortController().signal;
-    const blob = await loadMessageAudio(clip, message, signal);
-    expect(fetcher).toHaveBeenCalledWith("/api/threads/thread%2Fone/messages/message%20two/file", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: clip.path }), signal,
-    });
-    expect(blob.type).toBe("audio/mpeg");
-    expect(await blob.text()).toBe("audio bytes");
+  
+  
   });
-
-  it("refuses anything the server does not call audio, and keeps authorization failures", async () => {
-    for (const mime of ["text/html", "application/octet-stream", "video/mp4", "image/svg+xml"]) {
-      vi.stubGlobal("fetch", vi.fn(async () => new Response("not audio", { headers: { "content-type": mime } })));
-      await expect(loadMessageAudio(clip, message, new AbortController().signal)).rejects.toThrow("cannot be played");
-    }
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "outside this conversation" }), { status: 403 })));
-    await expect(loadMessageAudio(clip, message, new AbortController().signal)).rejects.toThrow("outside this conversation");
-  });
-
-  it("enforces the size limit with and without Content-Length", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("audio", {
-      headers: { "content-type": "audio/mpeg", "content-length": String(FILE_MAX_BYTES + 1) },
-    })));
-    await expect(loadMessageAudio(clip, message, new AbortController().signal)).rejects.toThrow("25 MB");
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array(FILE_MAX_BYTES + 1), { headers: { "content-type": "audio/mpeg" } })));
-    await expect(loadMessageAudio(clip, message, new AbortController().signal)).rejects.toThrow("25 MB");
-  });
-});
 
 describe("message gallery", () => {
   it("collects only rendered local file links, including references, with generated files deduplicated", () => {
@@ -191,54 +162,13 @@ describe("message gallery", () => {
   });
 });
 
-describe("explicit local video preview", () => {
-  it("posts to the same-origin message route and uses only the authorized response bytes", async () => {
-    const fetcher = vi.fn(async () => new Response("video bytes", { headers: { "content-type": "video/mp4" } }));
-    vi.stubGlobal("fetch", fetcher);
-    const signal = new AbortController().signal;
-    const blob = await loadMessageVideo(file, message, signal);
-    expect(fetcher).toHaveBeenCalledWith("/api/threads/thread%2Fone/messages/message%20two/file", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: file.path }), signal,
-    });
-    expect(blob.type).toBe("video/mp4");
-    expect(await blob.text()).toBe("video bytes");
-  });
-
-  it("preserves server authorization failures instead of falling back to arbitrary file URLs", async () => {
-    const fetcher = vi.fn(async () => new Response(JSON.stringify({ error: "outside this conversation" }), { status: 403 }));
-    vi.stubGlobal("fetch", fetcher);
-    await expect(loadMessageVideo(file, message, new AbortController().signal)).rejects.toThrow("outside this conversation");
-    expect(fetcher).toHaveBeenCalledTimes(1);
-  });
-
-  it("refuses executable MIME types and old servers' unspecified bytes", async () => {
-    for (const mime of ["text/html", "application/octet-stream", "image/svg+xml"]) {
-      vi.stubGlobal("fetch", vi.fn(async () => new Response("not video", { headers: { "content-type": mime } })));
-      await expect(loadMessageVideo(file, message, new AbortController().signal)).rejects.toThrow("cannot be played");
-    }
-  });
-
-  it("enforces the video size limit with and without Content-Length", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("video", {
-      headers: { "content-type": "video/mp4", "content-length": String(FILE_MAX_BYTES + 1) },
-    })));
-    await expect(loadMessageVideo(file, message, new AbortController().signal)).rejects.toThrow("25 MB");
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array(FILE_MAX_BYTES + 1), { headers: { "content-type": "video/mp4" } })));
-    await expect(loadMessageVideo(file, message, new AbortController().signal)).rejects.toThrow("25 MB");
-  });
-
-  it("cancels a partially read video when the preview is closed", async () => {
-    const request = new AbortController();
-    const cancel = vi.fn();
-    const stream = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        controller.enqueue(new Uint8Array([1, 2, 3]));
-        request.abort();
-      },
-      cancel,
-    });
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(stream, { headers: { "content-type": "video/mp4" } })));
-    await expect(loadMessageVideo(file, message, request.signal)).rejects.toMatchObject({ name: "AbortError" });
-    expect(cancel).toHaveBeenCalledOnce();
+describe("media streaming", () => {
+  it("streams video and audio from the message-scoped GET instead of buffering bytes", () => {
+    expect(messageFileStreamUrl(file.path, message)).toBe(
+      "/api/threads/thread%2Fone/messages/message%20two/file?path=%2Fworkspace%2Fdemo.mp4",
+    );
+    expect(messageFileDownloadUrl(file.path, message)).toBe(
+      "/api/threads/thread%2Fone/messages/message%20two/file?path=%2Fworkspace%2Fdemo.mp4&download=1",
+    );
   });
 });

@@ -34,6 +34,12 @@ function apiFor(files: Record<string, { name: string; mime: string; bytes: Buffe
       if (!file) throw new Error("missing fixture");
       return file.bytes;
     },
+    downloadFileStream: async function* (url: string) {
+      const id = url.match(/T1-([^/]+)/)?.[1];
+      const file = id ? files[id] : undefined;
+      if (!file) throw new Error("missing fixture");
+      yield file.bytes;
+    },
   };
 }
 

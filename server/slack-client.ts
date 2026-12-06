@@ -4,6 +4,7 @@ export const SLACK_API_BASE = "https://slack.com/api/";
 export const SLACK_CONNECT_URL = `${SLACK_API_BASE}apps.connections.open`;
 export const SLACK_FILE_MAX_BYTES = 25 * 1024 * 1024;
 const SLACK_FILE_TIMEOUT_MS = 30_000;
+const SLACK_FILE_IDLE_TIMEOUT_MS = 60_000;
 const SLACK_UPLOAD_TIMEOUT_MS = 60_000;
 
 export class SlackApiError extends Error {
@@ -131,6 +132,9 @@ export interface SlackApi {
   }): Promise<SlackHistoryResult>;
   filesInfo(file: string): Promise<SlackFileInfoResult>;
   downloadFile(url: string, maxBytes?: number): Promise<Buffer>;
+  /** Streaming variant for large media: chunks arrive as the body downloads,
+   * so a 1 GB video never sits in this process's memory. */
+  downloadFileStream(url: string, maxBytes?: number): AsyncGenerator<Buffer>;
   uploadFile(input: {
     channel: string;
     threadTs?: string;
@@ -242,6 +246,65 @@ export function createSlackApi(options: {
     return Buffer.concat(chunks, bytes);
   }
 
+  async function* downloadFileStream(url: string, maxBytes = SLACK_FILE_MAX_BYTES): AsyncGenerator<Buffer> {
+    const safe = slackFileUrl(url, "files.download");
+    const controller = new AbortController();
+    // An idle timeout, re-armed on every chunk: a slow download that keeps
+    // making progress is not killed, a stalled one is.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => controller.abort(), SLACK_FILE_IDLE_TIMEOUT_MS);
+      timer.unref?.();
+    };
+    arm();
+    let response: Response;
+    try {
+      response = await fetcher(safe, {
+        method: "GET",
+        redirect: "error",
+        headers: { authorization: `Bearer ${token}` },
+        signal: controller.signal,
+      });
+    } catch {
+      if (timer) clearTimeout(timer);
+      throw new SlackApiError("files.download", 0, "unreachable");
+    }
+    try {
+      if (!response.ok) throw new SlackApiError("files.download", response.status);
+      const declared = Number(response.headers.get("content-length"));
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        throw new SlackApiError("files.download", 413, "file_too_large");
+      }
+      if (!response.body) throw new SlackApiError("files.download", 0, "empty_body");
+      const reader = response.body.getReader();
+      let bytes = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          arm();
+          bytes += value.byteLength;
+          if (bytes > maxBytes) {
+            throw new SlackApiError("files.download", 413, "file_too_large");
+          }
+          yield Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+        }
+      } catch (error) {
+        if (controller.signal.aborted) throw new SlackApiError("files.download", 0, "timed_out");
+        throw error;
+      } finally {
+        // Also reached when the consumer stops early (quota refusal, a write
+        // error): the body must not keep downloading into nowhere.
+        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async function uploadFile(input: {
     channel: string;
     threadTs?: string;
@@ -308,6 +371,7 @@ export function createSlackApi(options: {
     }),
     filesInfo: (file) => call<SlackFileInfoResult>("files.info", { file }),
     downloadFile,
+    downloadFileStream,
     uploadFile,
   };
 }

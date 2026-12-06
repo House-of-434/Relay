@@ -998,5 +998,6 @@
   "botAccess.grants.verb.modify": "Ändern",
   "botAccess.grants.verb.delete": "Löschen",
   "connectors.grants.limited": "Bots mit eingeschränkten Tools: {count}",
-  "connectors.grants.more": " +{count} weitere"
+  "connectors.grants.more": " +{count} weitere",
+  "attach.mediaExpired": "Die Originalaufnahme ist möglicherweise abgelaufen. Transkript und Standbilder sind weiterhin in den Dateien dieser Unterhaltung."
 }

@@ -980,5 +980,6 @@
   "botAccess.grants.verb.modify": "Modificar",
   "botAccess.grants.verb.delete": "Eliminar",
   "connectors.grants.limited": "Bots con herramientas limitadas: {count}",
-  "connectors.grants.more": " +{count} más"
+  "connectors.grants.more": " +{count} más",
+  "attach.mediaExpired": "Es posible que la grabación original haya caducado. Su transcripción y sus fotogramas siguen en los archivos de esta conversación."
 }

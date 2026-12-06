@@ -1,0 +1,21 @@
+{
+  "id": "video",
+  "name": "Video understanding",
+  "version": "1.0.0",
+  "description": "Answer questions about an attached video or audio recording: transcribe what was said with timestamps, sample and read frames for what was shown, and pull on-screen text with OCR.",
+  "defaultEnabled": true,
+  "triggerTerms": [
+    "video",
+    "mp4",
+    "mov",
+    "webm",
+    "m4v",
+    "screen recording",
+    "recording",
+    "transcribe",
+    "transcript",
+    "keyframe",
+    "video frame"
+  ],
+  "requiredCapabilities": []
+}

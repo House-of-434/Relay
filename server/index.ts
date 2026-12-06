@@ -58,14 +58,16 @@ import {
   cleanupStaleAttachmentPartials,
   deleteAttachment,
   extensionForMime,
-  FILE_MAX_BYTES,
   IMAGE_MAX_BYTES,
   MAX_ATTACHMENT_FILES,
+  maxBytesForMime,
+  MEDIA_RETENTION_DAYS,
   parseAudioRange,
   readAttachment,
   saveFile,
   saveImage,
   saveImageUpload,
+  sweepExpiredMedia,
   type SavedAttachment,
   validateAttachmentUploadId,
 } from "./attachments.ts";
@@ -17115,11 +17117,18 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     // branch derives conversation/workspace roots; the user branch is limited
     // to Relay's private attachment directory. This is deliberately not
     // a general path reader.
+    //
+    // GET serves two shapes: the existing image preview (by rendered-image
+    // offset) and an inline file by its authored path, which is how a video
+    // player streams and seeks — POST stays the download form.
     m = path.match(/^\/api\/threads\/([\w-]+)\/messages\/([\w-]+)\/file$/);
+    const inlineFileRequest = Boolean(
+      m && method === "GET" && url.searchParams.get("preview") !== "1" && url.searchParams.get("path"),
+    );
     const streamsMessageImage = Boolean(
       m && method === "GET" && url.searchParams.get("preview") === "1",
     );
-    if (m && (method === "POST" || streamsMessageImage)) {
+    if (m && (method === "POST" || streamsMessageImage || inlineFileRequest)) {
       if (method === "POST" && !String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
         return json(res, 415, { error: "content-type must be application/json" });
       }
@@ -17141,7 +17150,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       const href = method === "POST"
         ? (typeof body.path === "string" ? body.path : "")
-        : messageImageTargetAt(messageText, Number(rawReference));
+        : streamsMessageImage
+          ? messageImageTargetAt(messageText, Number(rawReference))
+          : (url.searchParams.get("path") ?? "");
       if (!href) return json(res, 400, { error: "path is required" });
 
       let roots: string[];
@@ -17182,30 +17193,50 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         await file.handle.close();
         return json(res, 415, { error: "only images can be previewed here" });
       }
-      res.writeHead(200, {
+      // Range on the inline GET: a browser player asks for byte windows and
+      // seeks without downloading the whole file. POST stays whole-file.
+      const range = inlineFileRequest
+        ? parseAudioRange(Array.isArray(req.headers.range) ? req.headers.range[0] : req.headers.range, file.bytes)
+        : { kind: "none" as const };
+      const forceDownload = inlineFileRequest && url.searchParams.get("download") === "1";
+      if (range.kind === "unsatisfiable") {
+        await file.handle.close();
+        res.writeHead(416, { "content-range": `bytes */${file.bytes}`, "accept-ranges": "bytes" });
+        return res.end();
+      }
+      const baseHeaders = {
         "content-type": file.mime,
-        "content-length": String(file.bytes),
-        ...(streamsMessageImage
-          ? { "content-disposition": "inline" }
-          : { "content-disposition": messageFileDisposition(messageFileDownloadName(downloadName, file.name)) }),
+        ...(inlineFileRequest ? { "accept-ranges": "bytes" } : {}),
         "cache-control": streamsMessageImage ? "private, max-age=3600" : "private, no-store",
         "cdn-cache-control": "no-store",
         "cloudflare-cdn-cache-control": "no-store",
         pragma: "no-cache",
         vary: "Authorization",
         "x-content-type-options": "nosniff",
-        ...(streamsMessageImage
+      };
+      const start = range.kind === "range" ? range.start : 0;
+      const end = range.kind === "range" ? range.end : Math.max(0, file.bytes - 1);
+      res.writeHead(range.kind === "range" ? 206 : 200, {
+        ...baseHeaders,
+        "content-length": String(file.bytes === 0 ? 0 : end - start + 1),
+        ...(range.kind === "range" ? { "content-range": `bytes ${start}-${end}/${file.bytes}` } : {}),
+        ...(streamsMessageImage || (inlineFileRequest && !forceDownload)
           ? {
+              "content-disposition": "inline",
               "cross-origin-resource-policy": "same-origin",
               "referrer-policy": "no-referrer",
             }
-          : {}),
+          : {
+              "content-disposition":
+                messageFileDisposition(messageFileDownloadName(downloadName, file.name)),
+              "referrer-policy": "no-referrer",
+            }),
       });
       if (file.bytes === 0) {
         await file.handle.close();
         return res.end();
       }
-      const stream = file.handle.createReadStream({ start: 0, end: file.bytes - 1, autoClose: true });
+      const stream = file.handle.createReadStream({ start, end, autoClose: true });
       stream.on("error", () => res.destroy());
       res.on("close", () => stream.destroy());
       stream.pipe(res);
@@ -17306,9 +17337,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         req.resume();
         return json(res, 400, { error: "content-length must be a non-negative integer" });
       }
-      if (declaredLength !== undefined && declaredLength > FILE_MAX_BYTES) {
+      const maxBytes = maxBytesForMime(rawType ?? "");
+      if (declaredLength !== undefined && declaredLength > maxBytes) {
         req.resume();
-        return json(res, 413, { error: `file exceeds ${FILE_MAX_BYTES} bytes` });
+        return json(res, 413, { error: `file exceeds ${maxBytes} bytes` });
       }
       try {
         // Returning from this iterator must not destroy the request socket:
@@ -21471,6 +21503,25 @@ try {
 } catch (error) {
   console.warn(`attachments: startup partial cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
 }
+
+// Media retention: original audio and video expire; documents and images do
+// not. Derived thread files (transcripts, frames, OCR text) are ordinary
+// workspace files, never touched here. Runs on a timer because a quiet server
+// would otherwise never reclaim the disk.
+const MEDIA_RETENTION_SWEEP_MS = 6 * 60 * 60 * 1000;
+function sweepExpiredMediaNow(): void {
+  if (!(MEDIA_RETENTION_DAYS > 0)) return;
+  try {
+    const { removed } = sweepExpiredMedia();
+    if (removed > 0) {
+      console.log(`[retention] removed ${removed} media attachment(s) past ${MEDIA_RETENTION_DAYS} day(s)`);
+    }
+  } catch (error) {
+    console.warn(`attachments: media retention sweep failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+sweepExpiredMediaNow();
+setInterval(sweepExpiredMediaNow, MEDIA_RETENTION_SWEEP_MS).unref();
 
 // #1280: retention for per-thread event logs. Off unless configured, and
 // even then it only removes log files — transcripts, thread records, and

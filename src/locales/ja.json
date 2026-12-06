@@ -982,5 +982,6 @@
   "botAccess.grants.verb.modify": "変更",
   "botAccess.grants.verb.delete": "削除",
   "connectors.grants.limited": "ツールが制限されているボット: {count}",
-  "connectors.grants.more": " +{count} 件"
+  "connectors.grants.more": " +{count} 件",
+  "attach.mediaExpired": "元の録画は期限切れになった可能性があります。文字起こしとフレームはこの会話のファイルに残っています。"
 }

@@ -32,6 +32,22 @@ describe("bundled skill library", () => {
     expect(skillInstructionsFor("Write a poem", ["phoneMcp"], [phone])).toBe("");
   });
 
+  it("ships the video skill and selects it from a video attachment tag", () => {
+    const bundled = loadBundledSkills();
+    const video = bundled.find((skill) => skill.manifest.id === "video");
+    expect(video).toBeTruthy();
+    expect(video?.manifest.requiredCapabilities).toEqual([]);
+    const rendered = skillInstructionsFor(
+      '<attached-file path="/data/.relay/attachments/abc.mp4" name="founder-demo.mp4" /> what did he say?',
+      [],
+      bundled,
+      { includeRoot: true },
+    );
+    expect(rendered).toContain('id="video"');
+    expect(rendered).toContain("scripts/video.sh");
+    expect(skillInstructionsFor("write me a poem", [], bundled)).not.toContain('id="video"');
+  });
+
   it("requires the manifest id to match its isolated folder", () => {
     expect(() => parseSkillManifest({
       ...phone.manifest,

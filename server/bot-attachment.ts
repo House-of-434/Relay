@@ -7,8 +7,8 @@ import { basename, posix } from "node:path";
 import {
   extensionForFileMime,
   extensionForMime,
-  FILE_MAX_BYTES,
   IMAGE_MAX_BYTES,
+  maxBytesForMime,
   saveFile,
   saveImage,
 } from "./attachments.ts";
@@ -64,7 +64,9 @@ export async function saveBotAttachment(input: SaveBotAttachmentInput): Promise<
     if (!extensionForFileMime(mime)) {
       throw statusError(415, `${file.name} is not a supported attachment type. Supported: ${ATTACH_SUPPORTED_TYPES}.`);
     }
-    if (file.bytes > FILE_MAX_BYTES) throw statusError(413, `file exceeds ${FILE_MAX_BYTES} bytes`);
+    if (file.bytes > maxBytesForMime(mime)) {
+      throw statusError(413, `file exceeds ${maxBytesForMime(mime)} bytes`);
+    }
     const saved = await saveFile(file.handle.createReadStream({ start: 0, autoClose: false }), name || basename(file.name), mime, {
       expectedBytes: file.bytes,
     });

@@ -1,8 +1,8 @@
 import {
-  FILE_MAX_BYTES,
   IMAGE_MAX_BYTES,
   extensionForFileMime,
   extensionForMime,
+  maxBytesForMime,
 } from "./attachments.ts";
 
 export class AttachmentContentError extends Error {
@@ -179,7 +179,7 @@ export function validateAttachmentContent(input: {
   bytes: Buffer;
 }): ValidatedAttachmentContent {
   const header = validateAttachmentHeader(input);
-  const maxBytes = header.kind === "image" ? IMAGE_MAX_BYTES : FILE_MAX_BYTES;
+  const maxBytes = header.kind === "image" ? IMAGE_MAX_BYTES : maxBytesForMime(header.mime);
   if (input.bytes.byteLength > maxBytes) {
     throw new AttachmentContentError(`attachment exceeds ${maxBytes} bytes`, 413);
   }

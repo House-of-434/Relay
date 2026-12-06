@@ -993,5 +993,6 @@
   "botAccess.grants.verb.modify": "Modificar",
   "botAccess.grants.verb.delete": "Excluir",
   "connectors.grants.limited": "Bots com ferramentas limitadas: {count}",
-  "connectors.grants.more": " +{count} mais"
+  "connectors.grants.more": " +{count} mais",
+  "attach.mediaExpired": "A gravação original pode ter expirado. A transcrição e os quadros continuam nos arquivos desta conversa."
 }

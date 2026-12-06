@@ -1505,5 +1505,6 @@
   "botAccess.grants.verb.modify": "Змінити",
   "botAccess.grants.verb.delete": "Видалити",
   "connectors.grants.limited": "Боти з обмеженими інструментами: {count}",
-  "connectors.grants.more": " +{count} ще"
+  "connectors.grants.more": " +{count} ще",
+  "attach.mediaExpired": "Оригінальний запис міг завершити термін зберігання. Його транскрипт і кадри залишаються у файлах цієї розмови."
 }
