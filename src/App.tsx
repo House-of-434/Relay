@@ -12,7 +12,7 @@ import { GroupView } from "@/components/GroupView";
 import { BotSettingsDialog } from "@/components/BotSettingsDialog";
 import { RemoteAgentSettingsPanel } from "@/components/RemoteAgentSettingsPanel";
 import { NewBotDialog } from "@/components/NewBotDialog";
-import { PluginsPanel, type ConnectionAccount, type ConnectionService, type GithubConnection, type NotionConnection } from "@/components/PluginsPanel";
+import { PluginsPanel, type ConnectionAccount, type ConnectionService, type GithubConnection, type NotionConnection, type SlackConnection } from "@/components/PluginsPanel";
 import { DocPane } from "@/components/DocPane";
 import { FilesPanel } from "@/components/FilesPanel";
 import { InspectorPanel } from "@/components/InspectorPanel";
@@ -49,29 +49,37 @@ interface NotionConnectorInventory {
   notion: NotionConnection;
 }
 
+interface SlackConnectorInventory {
+  slack: SlackConnection;
+}
+
 function GoogleConnectionsDialog() {
   const { state } = useStore();
   const [inventory, setInventory] = useState<GoogleConnectionInventory>({ accounts: [], services: {} });
   const [github, setGithub] = useState<GithubConnection | null>(null);
   const [notion, setNotion] = useState<NotionConnection | null>(null);
+  const [slack, setSlack] = useState<SlackConnection | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const refreshGithub = useCallback(async (signal?: AbortSignal) => {
+  const refreshConnectors = useCallback(async (signal?: AbortSignal) => {
     try {
       const response = await fetch("/api/connectors", { credentials: "same-origin", signal });
       if (!response.ok) {
         setGithub(null);
         setNotion(null);
+        setSlack(null);
         return;
       }
-      const body = await response.json() as Partial<GithubConnectorInventory & NotionConnectorInventory>;
+      const body = await response.json() as Partial<GithubConnectorInventory & NotionConnectorInventory & SlackConnectorInventory>;
       setGithub(body.github ?? null);
       setNotion(body.notion ?? null);
+      setSlack(body.slack ?? null);
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === "AbortError") return;
       setGithub(null);
       setNotion(null);
+      setSlack(null);
     }
   }, []);
 
@@ -102,9 +110,9 @@ function GoogleConnectionsDialog() {
     if (!state.pluginsOpen) return;
     const controller = new AbortController();
     void refresh(controller.signal);
-    void refreshGithub(controller.signal);
+    void refreshConnectors(controller.signal);
     return () => controller.abort();
-  }, [refresh, refreshGithub, state.pluginsOpen]);
+  }, [refresh, refreshConnectors, state.pluginsOpen]);
 
   const connect = async (service: ConnectionService["id"]) => {
     const response = await fetch(`/api/google/connections/${encodeURIComponent(service)}/connect`, {
@@ -167,7 +175,7 @@ function GoogleConnectionsDialog() {
       method: "DELETE",
       credentials: "same-origin",
     });
-    await refreshGithub();
+    await refreshConnectors();
     if (!response.ok && response.status !== 404) throw new Error("Could not disconnect GitHub.");
   };
 
@@ -205,8 +213,46 @@ function GoogleConnectionsDialog() {
         return false;
       }
     }));
-    await refreshGithub();
+    await refreshConnectors();
     if (revoked.includes(false)) throw new Error("Could not disconnect every Notion workspace.");
+  };
+
+  // Mirrors Notion's connect: the BFF answers with a Slack authorization URL
+  // and the browser leaves Relay for it, so success never returns here.
+  const connectSlack = async () => {
+    const response = await fetch("/api/slack/connection/connect", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    if (response.status === 503) throw new Error("Slack is not configured yet.");
+    if (!response.ok) throw new Error("Could not start Slack authorization.");
+    const result = await response.json() as { authorizationUrl?: unknown };
+    if (typeof result.authorizationUrl !== "string") throw new Error("Slack authorization did not return a sign-in URL.");
+    const authorizationUrl = new URL(result.authorizationUrl);
+    if (authorizationUrl.origin !== "https://slack.com") throw new Error("Slack authorization returned an unexpected destination.");
+    window.location.assign(authorizationUrl.toString());
+  };
+
+  // Disconnect revokes every workspace Relay holds for the teammate, then
+  // reads the state back so a partial failure cannot leave a surviving
+  // workspace hidden behind a row the user believes is gone.
+  const disconnectSlack = async () => {
+    const connections = slack?.connections ?? [];
+    const revoked = await Promise.all(connections.map(async (connection) => {
+      try {
+        const response = await fetch(`/api/slack/connection/${encodeURIComponent(connection.id)}`, {
+          method: "DELETE",
+          credentials: "same-origin",
+        });
+        return response.ok || response.status === 404;
+      } catch {
+        return false;
+      }
+    }));
+    await refreshConnectors();
+    if (revoked.includes(false)) throw new Error("Could not disconnect every Slack workspace.");
   };
 
   return state.pluginsOpen ? (
@@ -223,6 +269,9 @@ function GoogleConnectionsDialog() {
       notion={notion ?? undefined}
       onConnectNotion={connectNotion}
       onDisconnectNotion={disconnectNotion}
+      slack={slack ?? undefined}
+      onConnectSlack={connectSlack}
+      onDisconnectSlack={disconnectSlack}
     />
   ) : null;
 }

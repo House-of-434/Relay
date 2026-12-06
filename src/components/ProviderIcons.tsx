@@ -239,6 +239,19 @@ export function NotionMark({ size = 16, className }: IconProps) {
   );
 }
 
+/** Simple Slack mark (original drawing, not the official logo): four rounded
+ *  bars in the row's own ink, matching the monochrome treatment. */
+export function SlackMark({ size = 16, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" className={cn("fill-[var(--color-ink)]", className)} aria-hidden="true">
+      <rect x="2.5" y="6.6" width="8.4" height="3.2" rx="1.6" />
+      <rect x="6.6" y="2.5" width="3.2" height="8.4" rx="1.6" />
+      <rect x="13.1" y="14.2" width="8.4" height="3.2" rx="1.6" />
+      <rect x="14.2" y="13.1" width="3.2" height="8.4" rx="1.6" />
+    </svg>
+  );
+}
+
 export function InstanceProviderMark({ instance, size = 16, className }: IconProps & {
   instance: Pick<InstanceInfo, "driverKind" | "icon">;
 }) {

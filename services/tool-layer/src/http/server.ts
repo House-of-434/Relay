@@ -20,6 +20,7 @@ import { ArxivProvider } from "../infra/arxiv.js";
 import { SecProvider } from "../infra/sec.js";
 import { RelayGitHubClient } from "../infra/github.js";
 import { RelayNotionClient } from "../infra/notion.js";
+import { RelaySlackClient } from "../infra/slack.js";
 import { ConnectorStateClient } from "../infra/connector-state.js";
 import { createAgentMcpServer, type ConnectorToolContext } from "../mcp/agent-server.js";
 import { databaseToolCallLogger } from "../mcp/tool-log.js";
@@ -561,6 +562,12 @@ async function buildConnectors(
   if (state.notion.connected) {
     connectors.notion = {
       client: new RelayNotionClient({ bffInternalUrl, capability }),
+      actorAssertion,
+    };
+  }
+  if (state.slack.connected) {
+    connectors.slack = {
+      client: new RelaySlackClient({ bffInternalUrl, capability }),
       actorAssertion,
     };
   }

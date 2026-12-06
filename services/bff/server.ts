@@ -16,6 +16,9 @@ import { handleInternalGitHub, isInternalGitHubPath } from "./github-internal.ts
 import { handleInternalNotion, isInternalNotionPath } from "./notion-internal.ts";
 import { exchangeNotionToken, normalizeNotionId, NOTION_OAUTH_AUTHORIZE_URL } from "./notion-api.ts";
 import { NotionConnectionStore } from "./notion-connections.ts";
+import { handleInternalSlack, isInternalSlackPath } from "./slack-internal.ts";
+import { exchangeSlackCode, slackAuthorizeUrl } from "./slack-api.ts";
+import { SlackConnectionStore } from "./slack-connections.ts";
 import { jsonResponse, verifyInternalRequest } from "./internal-request.ts";
 import { GITHUB_OAUTH_AUTHORIZE_URL, GitHubAppGateway, GitHubApiError } from "./github-api.ts";
 import { GitHubUserConnectionStore } from "./github-user-connections.ts";
@@ -40,6 +43,7 @@ const OAUTH_STATE_COOKIE_NAME = "relay_bff_oauth_state";
 const GOOGLE_OAUTH_STATE_COOKIE_PREFIX = "relay_google_oauth_state_";
 const GITHUB_OAUTH_STATE_COOKIE = "relay_github_oauth_state";
 const NOTION_OAUTH_STATE_COOKIE = "relay_notion_oauth_state";
+const SLACK_OAUTH_STATE_COOKIE = "relay_slack_oauth_state";
 const GITHUB_INSTALL_BASE = "https://github.com/apps";
 const DEFAULT_BFF_PORT = 8798;
 const DEFAULT_RELAY_PORT = 8799;
@@ -117,6 +121,12 @@ export interface RelayBffConfig {
   /** Normalized (32-hex) database ids Notion writes are permitted to target.
    * During evaluation this holds only the Dealflow copy. */
   notionAllowedDatabaseIds?: string[];
+  /** Public Slack OAuth app for per-user history access. The bot token Relay
+   * uses to converse in Slack is configured on the harness, never here. */
+  slackClientId?: string;
+  slackClientSecret?: string;
+  slackTokenEncryptionKey?: string;
+  slackRedirectUri?: string;
 }
 
 export interface VerifiedSupabaseIdentity {
@@ -183,6 +193,12 @@ export function configFromEnvironment(env: NodeJS.ProcessEnv = process.env): Rel
     .split(",")
     .map((entry) => normalizeNotionId(entry))
     .filter((entry): entry is string => entry !== undefined);
+  const slackClientId = env.RELAY_CONN_SLACK_CLIENT_ID?.trim();
+  const slackClientSecret = env.RELAY_CONN_SLACK_CLIENT_SECRET?.trim();
+  // One connector key for every store, on purpose: rotating it rotates Google,
+  // Notion and Slack together instead of leaving a connector on a stale key.
+  const slackTokenEncryptionKey = env.RELAY_TOKEN_ENCRYPTION_KEY?.trim();
+  const slackRedirectUri = env.RELAY_SLACK_REDIRECT_URI?.trim();
   return validateConfig({
     supabaseProjectUrl: env.SUPABASE_PROJECT_URL!,
     supabaseAnonKey: env.SUPABASE_ANON_KEY!,
@@ -221,6 +237,10 @@ export function configFromEnvironment(env: NodeJS.ProcessEnv = process.env): Rel
     ...(notionTokenEncryptionKey ? { notionTokenEncryptionKey } : {}),
     ...(notionRedirectUri ? { notionRedirectUri } : {}),
     ...(notionAllowedDatabaseIds.length ? { notionAllowedDatabaseIds } : {}),
+    ...(slackClientId ? { slackClientId } : {}),
+    ...(slackClientSecret ? { slackClientSecret } : {}),
+    ...(slackTokenEncryptionKey ? { slackTokenEncryptionKey } : {}),
+    ...(slackRedirectUri ? { slackRedirectUri } : {}),
   });
 }
 
@@ -858,7 +878,7 @@ function googleUserIdentity(value: unknown): { sub: string; email: string } | un
 
 /** Sign-in and connector calls are the ones that fail silently, so record their
  * outcome. Only the path is ever logged: the query string carries OAuth codes. */
-const AUTH_LOG_PATHS = /^\/(?:auth|api\/google|api\/internal)\b/;
+const AUTH_LOG_PATHS = /^\/(?:auth|api\/google|api\/slack|api\/internal)\b/;
 
 function logAuthRequest(_req: IncomingMessage, res: ServerResponse, method: string, pathname: string): void {
   if (!AUTH_LOG_PATHS.test(pathname)) return;
@@ -1006,6 +1026,15 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
     config.notionClientId && config.notionClientSecret && config.notionTokenEncryptionKey,
   );
   const notionTransactions = new Map<string, { userId: string; sessionId: string; redirectUri: string; expiresAt: number }>();
+  const slackConnections = new SlackConnectionStore({
+    dataDir: config.dataDir,
+    encryptionKey: config.slackTokenEncryptionKey,
+  });
+  const slackConfigured = Boolean(
+    config.slackClientId && config.slackClientSecret && config.slackTokenEncryptionKey,
+  );
+  const slackTransactions = new Map<string, { userId: string; sessionId: string; redirectUri: string; expiresAt: number }>();
+  console.log(`[relay-bff] slack connector ${slackConfigured ? "configured" : "not configured (set RELAY_CONN_SLACK_CLIENT_ID and _SECRET)"}`);
   const verifySupabaseToken = createSupabaseJwtVerifier({
     projectUrl: config.supabaseProjectUrl,
     anonKey: config.supabaseAnonKey,
@@ -1206,6 +1235,86 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
     return state;
   };
 
+  const slackCallbackUri = (): URL => new URL(
+    config.slackRedirectUri ?? `${publicUrl.origin}/api/slack/callback`,
+  );
+  const setSlackStateCookie = (res: ServerResponse, state: string): void => {
+    const maxAge = Math.floor(oauthStateTtlMs / 1000);
+    appendSetCookie(
+      res,
+      `${SLACK_OAUTH_STATE_COOKIE}=${state}; Path=/api/slack/callback; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${cookieSecurity(publicUrl)}`,
+    );
+  };
+  const clearSlackStateCookie = (res: ServerResponse): void => {
+    appendSetCookie(
+      res,
+      `${SLACK_OAUTH_STATE_COOKIE}=; Path=/api/slack/callback; HttpOnly; SameSite=Lax; Max-Age=0${cookieSecurity(publicUrl)}`,
+    );
+  };
+  const createSlackState = (userId: string, sessionId: string, redirectUri: string): string => {
+    if (slackTransactions.size >= MAX_PENDING_LOGINS) {
+      const oldest = slackTransactions.keys().next().value;
+      if (oldest !== undefined) slackTransactions.delete(oldest);
+    }
+    const state = randomBytes(32).toString("base64url");
+    slackTransactions.set(state, { userId, sessionId, redirectUri, expiresAt: now() + oauthStateTtlMs });
+    return state;
+  };
+
+  /** Slack OAuth callback. Same binding as Notion's: the state must match its
+   * HttpOnly cookie and the live session, so a stolen state cannot attach a
+   * workspace to another account. Only the person's user token is stored; the
+   * bot half of the OAuth response is ignored. */
+  const handleSlackCallback = async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> => {
+    res.setHeader("cache-control", "no-store");
+    clearSlackStateCookie(res);
+    const state = url.searchParams.get("state");
+    const cookieState = cookieValue(req, SLACK_OAUTH_STATE_COOKIE);
+    const transaction = state && cookieState === state ? slackTransactions.get(state) : undefined;
+    if (state) slackTransactions.delete(state);
+    if (!transaction || transaction.expiresAt <= now() || !slackConfigured) {
+      reject(req, res, 400, "Slack connection could not be completed");
+      return;
+    }
+    const activeId = cookieValue(req);
+    const activeSession = activeId ? sessions.get(activeId) : undefined;
+    if (activeId !== transaction.sessionId || !activeSession || activeSession.subject !== transaction.userId) {
+      reject(req, res, 401, "Slack connection could not be completed");
+      return;
+    }
+    const code = singleQueryValue(url, "code", OAUTH_CODE_PATTERN);
+    if (url.searchParams.has("error") || !code) {
+      reject(req, res, 400, "Slack connection could not be completed");
+      return;
+    }
+    try {
+      const exchanged = await exchangeSlackCode({
+        code,
+        redirectUri: transaction.redirectUri,
+        clientId: config.slackClientId!,
+        clientSecret: config.slackClientSecret!,
+        fetcher,
+      });
+      await slackConnections.save({
+        userId: transaction.userId,
+        teamId: exchanged.teamId,
+        ...(exchanged.teamName ? { teamName: exchanged.teamName } : {}),
+        ...(exchanged.slackUserId ? { slackUserId: exchanged.slackUserId } : {}),
+        ...(exchanged.scopes ? { scopes: exchanged.scopes } : {}),
+        accessToken: exchanged.accessToken,
+        now: now(),
+      });
+    } catch {
+      reject(req, res, 502, "Slack connection could not be saved");
+      return;
+    }
+    res.statusCode = 303;
+    const connectedLocation = new URL(uiLocation);
+    connectedLocation.searchParams.set("connections", "connected");
+    res.setHeader("location", connectedLocation.toString());
+    res.end();
+  };
+
   /** Notion OAuth callback. Mirrors the GitHub callback's binding: the state
    * must match its HttpOnly cookie and the *live* session, so a stolen state
    * cannot attach a workspace to another account. */
@@ -1360,6 +1469,7 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
     if (url.pathname === "/api/connectors" && method === "GET") {
       const githubUser = await githubUsers.get(session.subject);
       const notionList = await notionConnections.list(session.subject);
+      const slackList = await slackConnections.list(session.subject);
       json(res, 200, {
         github: {
           configured: githubOAuthConfigured,
@@ -1376,6 +1486,15 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
           connections: notionList.map((connection) => ({
             id: connection.id,
             workspace: connection.workspaceName ?? connection.workspaceId,
+          })),
+        },
+        slack: {
+          configured: slackConfigured,
+          connected: slackList.length > 0,
+          team: slackList.at(-1)?.teamName,
+          connections: slackList.map((connection) => ({
+            id: connection.id,
+            team: connection.teamName ?? connection.teamId,
           })),
         },
       });
@@ -1449,6 +1568,45 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
       return;
     }
 
+    if (url.pathname === "/api/slack/connection/connect" && method === "POST") {
+      if (typeof req.headers.origin !== "string") {
+        reject(req, res, 403, "forbidden");
+        return;
+      }
+      if (!slackConfigured) {
+        json(res, 503, { error: "Slack is not configured" });
+        return;
+      }
+      const redirectUri = slackCallbackUri().toString();
+      const state = createSlackState(session.subject, sessionId!, redirectUri);
+      setSlackStateCookie(res, state);
+      json(res, 200, {
+        authorizationUrl: slackAuthorizeUrl({
+          clientId: config.slackClientId!,
+          redirectUri,
+          state,
+        }),
+      });
+      return;
+    }
+
+    if (url.pathname === "/api/slack/callback" && method === "GET") {
+      await handleSlackCallback(req, res, url);
+      return;
+    }
+
+    if (url.pathname === "/api/slack/connection" && method === "GET") {
+      const slackList = await slackConnections.list(session.subject);
+      json(res, 200, {
+        configured: slackConfigured,
+        connections: slackList.map((connection) => ({
+          id: connection.id,
+          team: connection.teamName ?? connection.teamId,
+        })),
+      });
+      return;
+    }
+
     if (url.pathname === "/api/github/connection" && method === "GET") {
       const githubUser = await githubUsers.get(session.subject);
       json(res, 200, {
@@ -1498,6 +1656,20 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
       const removed = await notionConnections.delete(session.subject, id);
       if (removed === "not-found") {
         json(res, 404, { error: "Notion connection not found" });
+        return;
+      }
+      json(res, 200, { ok: true, disconnected: true });
+      return;
+    }
+
+    // Local removal only, like Notion. Slack keeps its grant until the person
+    // removes Relay from their Slack account settings.
+    const slackDisconnectMatch = method === "DELETE" ? /^\/api\/slack\/connection\/([a-f0-9]{64})$/.exec(url.pathname) : null;
+    if (slackDisconnectMatch) {
+      const id = slackDisconnectMatch[1]!;
+      const removed = await slackConnections.delete(session.subject, id);
+      if (removed === "not-found") {
+        json(res, 404, { error: "Slack connection not found" });
         return;
       }
       json(res, 200, { ok: true, disconnected: true });
@@ -1925,7 +2097,11 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
       url.pathname === "/api/notion/connection" ||
       url.pathname === "/api/notion/connection/connect" ||
       url.pathname === "/api/notion/callback" ||
-      url.pathname.startsWith("/api/notion/connection/")
+      url.pathname.startsWith("/api/notion/connection/") ||
+      url.pathname === "/api/slack/connection" ||
+      url.pathname === "/api/slack/connection/connect" ||
+      url.pathname === "/api/slack/callback" ||
+      url.pathname.startsWith("/api/slack/connection/")
     ) {
       await handleConnectorRoutes(req, res, url, method);
       return;
@@ -2006,9 +2182,11 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
       const githubUser = await githubUsers.get(verified.actor.userId);
       const githubConnected = Boolean(githubUser) && githubUser?.reauthRequired !== true;
       const notionConnected = (await notionConnections.list(verified.actor.userId)).length > 0;
+      const slackConnected = (await slackConnections.list(verified.actor.userId)).length > 0;
       jsonResponse(res, 200, {
         github: { connected: githubConnected, reauthorizationRequired: githubUser?.reauthRequired === true },
         notion: { connected: notionConnected },
+        slack: { connected: slackConnected },
       });
       return;
     }
@@ -2084,6 +2262,21 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
           }, actor, input);
           return { filename: attachment.filename, mimeType: attachment.mimeType, data: attachment.bytes.toString("base64") };
         },
+      });
+      return;
+    }
+
+    if (isInternalSlackPath(url.pathname)) {
+      if (!slackConfigured) {
+        jsonResponse(res, 503, { error: "Slack is not configured" });
+        return;
+      }
+      await handleInternalSlack(req, res, url.pathname, {
+        capability: config.relayBffCapability,
+        actorSecret: config.relayToolActorSecret,
+        connections: slackConnections,
+        fetcher,
+        now,
       });
       return;
     }

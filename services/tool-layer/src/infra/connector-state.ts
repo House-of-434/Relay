@@ -11,11 +11,13 @@
 export interface ConnectorState {
   github: { connected: boolean };
   notion: { connected: boolean };
+  slack: { connected: boolean };
 }
 
 export const NO_CONNECTORS: ConnectorState = {
   github: { connected: false },
   notion: { connected: false },
+  slack: { connected: false },
 };
 
 export interface ConnectorStateClientOptions {
@@ -68,5 +70,6 @@ export function parseConnectorState(raw: unknown): ConnectorState {
   return {
     github: { connected: bool(value.github, "connected") },
     notion: { connected: bool(value.notion, "connected") },
+    slack: { connected: bool(value.slack, "connected") },
   };
 }

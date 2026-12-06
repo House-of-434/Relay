@@ -532,7 +532,7 @@ import { ROUTES, dispatchRoutes } from "./routes/table.ts";
 import { createHostedSlackRoutes } from "./routes/hosted-slack.ts";
 import { readSlackConfig } from "./slack-config.ts";
 import { SlackIdentityStore, type SlackIdentity, type SlackMemberLookup } from "./slack-identities.ts";
-import { createSlackMonitor, SlackMonitor, type SlackThreadContextMessage } from "./slack-monitor.ts";
+import { createSlackMonitor, slackContextTime, SlackMonitor, type SlackThreadContextMessage } from "./slack-monitor.ts";
 import type { SlackInteractiveAction } from "./slack-events.ts";
 import type { ProposalTarget } from "./slack-proposal-card.ts";
 import { slackAttachmentTags, type SlackInputAttachment } from "./slack-attachments.ts";
@@ -8701,12 +8701,6 @@ function backfillSlackThreadOwners(): void {
     }).kind === "claimed") created += 1;
   }
   if (created > 0) console.log(`[slack] backfilled ${created} thread owner(s)`);
-}
-
-function slackContextTime(ts: string): string {
-  const seconds = Number(ts);
-  if (!Number.isFinite(seconds) || seconds <= 0) return ts;
-  return new Date(seconds * 1_000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
 
 function slackMessageText(
