@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -38,7 +38,7 @@ describe("connector actions", () => {
   });
 
   it("names the attendee count and every attendee on an invite preview", () => {
-    const display = connectorActionDisplay(INVITE);
+    const display = connectorActionDisplay({ kind: "calendar-invite", target: INVITE });
     expect(display.title).toBe("Confirm event and invitations");
     expect(display.subtitle).toContain("Project Review");
     expect(display.detail).toContain("creates this on your primary calendar");
@@ -48,14 +48,14 @@ describe("connector actions", () => {
 
   it("summarizes a long attendee list instead of printing all of it", () => {
     const attendees = Array.from({ length: 14 }, (_, index) => `person${index}@example.test`);
-    const display = connectorActionDisplay({ ...INVITE, attendees });
+    const display = connectorActionDisplay({ kind: "calendar-invite", target: { ...INVITE, attendees } });
     expect(display.detail).toContain("and 4 more");
     expect(display.detail).not.toContain("person13@example.test");
   });
 
   it("tells the person when a Meet link will be added", () => {
-    expect(connectorActionDisplay(INVITE).detail).not.toContain("Google Meet");
-    expect(connectorActionDisplay({ ...INVITE, createMeet: true }).detail)
+    expect(connectorActionDisplay({ kind: "calendar-invite", target: INVITE }).detail).not.toContain("Google Meet");
+    expect(connectorActionDisplay({ kind: "calendar-invite", target: { ...INVITE, createMeet: true } }).detail)
       .toContain("A Google Meet link will be added");
   });
 
@@ -208,5 +208,82 @@ describe("durable pending actions", () => {
     now += CONNECTOR_ACTION_TTL_MS + 1;
     expect(actions.isKnown(submitted.requestId)).toBe(true);
     expect(actions.isKnown("someone-elses-request")).toBe(false);
+  });
+});
+
+describe("email send proposals", () => {
+  const EMAIL = {
+    to: ["bomboclatt@example.test"],
+    subject: "Coffee?",
+    body: "Hi,\n\nWhen would be a good time to meet for coffee?\n\nPranam",
+  };
+
+  it("stores the complete draft and names it on the card", () => {
+    const actions = new PendingConnectorActions();
+    const action = actions.submit({ kind: "email-send", target: EMAIL, botId: BOT, threadId: THREAD });
+    expect(action.kind).toBe("email-send");
+    expect(action.target).toEqual(EMAIL);
+
+    const display = connectorActionDisplay(action);
+    expect(display.title).toBe("Send this email?");
+    expect(display.subtitle).toBe("Coffee? · to bomboclatt@example.test");
+    expect(display.detail).toContain("To: bomboclatt@example.test");
+    expect(display.detail).toContain("Subject: Coffee?");
+    expect(display.detail).toContain("When would be a good time to meet for coffee?");
+    expect(display.detail).toContain("Nothing is sent until you confirm");
+  });
+
+  it("mentions cc and bcc when they are set", () => {
+    const actions = new PendingConnectorActions();
+    const action = actions.submit({
+      kind: "email-send",
+      target: { ...EMAIL, cc: ["ana@example.test"], bcc: ["audit@example.test"] },
+      botId: BOT,
+      threadId: THREAD,
+    });
+    const display = connectorActionDisplay(action);
+    expect(display.detail).toContain("Cc: ana@example.test");
+    expect(display.detail).toContain("Bcc: audit@example.test");
+  });
+
+  it("validates addresses and bounds the body", () => {
+    const actions = new PendingConnectorActions();
+    expect(() => actions.submit({ kind: "email-send", target: { ...EMAIL, to: ["nope"] }, botId: BOT, threadId: THREAD }))
+      .toThrowError(ConnectorActionError);
+    expect(() => actions.submit({ kind: "email-send", target: { ...EMAIL, body: "" }, botId: BOT, threadId: THREAD }))
+      .toThrowError(ConnectorActionError);
+    expect(() => actions.submit({ kind: "email-send", target: { ...EMAIL, body: "x".repeat(20_001) }, botId: BOT, threadId: THREAD }))
+      .toThrowError(ConnectorActionError);
+  });
+
+  it("keeps kind and draft across a restart", () => {
+    const dir = mkdtempSync(join(tmpdir(), "relay-connector-actions-"));
+    try {
+      const file = join(dir, "connector-actions.json");
+      const before = new PendingConnectorActions(Date.now, file);
+      const submitted = before.submit({ kind: "email-send", target: EMAIL, botId: BOT, threadId: THREAD });
+
+      const after = new PendingConnectorActions(Date.now, file);
+      expect(after.peek(submitted.requestId)).toMatchObject({ kind: "email-send", target: EMAIL });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reads a row written before email sends existed as a calendar invitation", () => {
+    const dir = mkdtempSync(join(tmpdir(), "relay-connector-actions-"));
+    try {
+      const file = join(dir, "connector-actions.json");
+      writeFileSync(file, JSON.stringify({
+        version: 1,
+        pending: [{ requestId: "legacy-1", target: INVITE, botId: BOT, threadId: THREAD, createdAt: Date.now() }],
+        settled: [],
+        expired: [],
+      }));
+      const actions = new PendingConnectorActions(Date.now, file);
+      expect(actions.peek("legacy-1")).toMatchObject({ kind: "calendar-invite", target: INVITE });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
