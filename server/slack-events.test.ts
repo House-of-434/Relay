@@ -31,8 +31,36 @@ function envelope(event: Record<string, unknown>, overrides: Record<string, unkn
 }
 
 function eventOf(result: ReturnType<typeof parseSlackEnvelope>): SlackInboundEvent {
-  if (result.kind !== "event") throw new Error(`expected an event, got ${result.reason}`);
+  if (result.kind !== "event") {
+    throw new Error(`expected an event, got ${result.kind === "ignored" ? result.reason : result.kind}`);
+  }
   return result.event;
+}
+
+function actionEnvelope(
+  payload: Record<string, unknown> = {},
+  container: Record<string, unknown> = {},
+): SlackSocketEnvelope {
+  return {
+    envelope_id: "env-a",
+    type: "interactive",
+    payload: {
+      type: "block_actions",
+      team: { id: "T123" },
+      channel: { id: "C123" },
+      user: { id: "U123" },
+      container: { message_ts: "200.1", channel_id: "C123", ...container },
+      actions: [{ action_id: "relay.proposal.confirm", value: "v1|allow|research|req-1" }],
+      message: { text: "Confirm deep research", blocks: [{ type: "section", text: { type: "mrkdwn", text: "plan" } }] },
+      response_url: "https://hooks.slack.com/actions/T123/1/2",
+      ...payload,
+    },
+  };
+}
+
+function actionOf(result: ReturnType<typeof parseSlackEnvelope>) {
+  if (result.kind !== "action") throw new Error(`expected an action, got ${result.kind}`);
+  return result.action;
 }
 
 describe("Slack event parsing", () => {
@@ -105,6 +133,32 @@ describe("Slack event parsing", () => {
     expect(event.ts).toBe("101.2");
   });
 
+  it("parses a DM thread reply against its thread root", () => {
+    const event = eventOf(parseSlackEnvelope(envelope({
+      type: "message",
+      channel: "D123",
+      channel_type: "im",
+      thread_ts: "50.1",
+      ts: "51.2",
+      text: "and the follow-up too",
+    })));
+    expect(event.direct).toBe(true);
+    expect(event.rootTs).toBe("50.1");
+    expect(event.ts).toBe("51.2");
+  });
+
+  it("parses a channel top-level message as its own root", () => {
+    const event = eventOf(parseSlackEnvelope(envelope({
+      type: "message",
+      channel: "C123",
+      channel_type: "channel",
+      thread_ts: undefined,
+      ts: "301.4",
+    })));
+    expect(event.direct).toBe(false);
+    expect(event.rootTs).toBe("301.4");
+  });
+
   it("parses file shares instead of rejecting them", () => {
     const event = eventOf(parseSlackEnvelope(envelope({
       subtype: "file_share",
@@ -152,5 +206,62 @@ describe("Slack event parsing", () => {
   it("strips only the bot mention", () => {
     expect(stripSlackMention("<@UBOT> check this <@UOTHER>", "UBOT")).toBe("check this <@UOTHER>");
     expect(stripSlackMention("<@UBOT|relay> hello", "UBOT")).toBe("hello");
+  });
+});
+
+describe("Slack proposal button parsing", () => {
+  it("parses a click on a channel top-level card as its own root", () => {
+    const action = actionOf(parseSlackEnvelope(actionEnvelope()));
+    expect(action).toMatchObject({
+      teamId: "T123",
+      channelId: "C123",
+      userId: "U123",
+      rootTs: "200.1",
+      messageTs: "200.1",
+      actionId: "relay.proposal.confirm",
+      value: "v1|allow|research|req-1",
+      text: "Confirm deep research",
+      responseUrl: "https://hooks.slack.com/actions/T123/1/2",
+    });
+    expect(action.blocks).toEqual([{ type: "section", text: { type: "mrkdwn", text: "plan" } }]);
+  });
+
+  it("parses a click on a channel thread card against its thread root", () => {
+    const action = actionOf(parseSlackEnvelope(actionEnvelope({}, { thread_ts: "100.1", message_ts: "201.2" })));
+    expect(action.rootTs).toBe("100.1");
+    expect(action.messageTs).toBe("201.2");
+  });
+
+  it("parses a top-level DM card against the DM channel", () => {
+    const action = actionOf(parseSlackEnvelope(actionEnvelope({ channel: { id: "D123" } })));
+    expect(action.channelId).toBe("D123");
+    expect(action.rootTs).toBe("D123");
+  });
+
+  it("parses a threaded DM card against its thread root", () => {
+    const action = actionOf(parseSlackEnvelope(actionEnvelope(
+      { channel: { id: "D123" } },
+      { thread_ts: "50.1", message_ts: "51.2" },
+    )));
+    expect(action.rootTs).toBe("50.1");
+  });
+
+  it("carries an absent message payload without inventing one", () => {
+    const action = actionOf(parseSlackEnvelope(actionEnvelope({ message: undefined })));
+    expect(action.blocks).toBeUndefined();
+    expect(action.text).toBeUndefined();
+  });
+
+  it("ignores other interaction payloads and incomplete clicks", () => {
+    expect(parseSlackEnvelope(actionEnvelope({ type: "view_submission" })))
+      .toMatchObject({ kind: "ignored", reason: "not_block_actions" });
+    expect(parseSlackEnvelope(actionEnvelope({ actions: [] })))
+      .toMatchObject({ kind: "ignored", reason: "missing_action_fields" });
+    expect(parseSlackEnvelope(actionEnvelope({ user: undefined })))
+      .toMatchObject({ kind: "ignored", reason: "missing_action_fields" });
+    expect(parseSlackEnvelope(actionEnvelope({}, { message_ts: undefined })))
+      .toMatchObject({ kind: "ignored", reason: "missing_action_fields" });
+    expect(parseSlackEnvelope({ envelope_id: "e", type: "interactive" }))
+      .toMatchObject({ kind: "ignored" });
   });
 });

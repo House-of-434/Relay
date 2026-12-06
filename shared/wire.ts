@@ -15,6 +15,7 @@ import type { BotAvatarCrop } from "./bot-avatar.ts";
 import type { MascotBodyId } from "./mascot-bodies.ts";
 import type { TeamSetupRequest } from "./team-setup.ts";
 import type { RoutineRequestCardData } from "./routine-request.ts";
+import type { ProposalKind } from "./proposal-card.ts";
 import type { ProfileRequestCardData } from "./profile-request.ts";
 import type { ModelRequestCardData } from "./model-request.ts";
 import type { TighteningRequestCardData } from "./tightening-request.ts";
@@ -465,6 +466,11 @@ export interface OptionCardData {
   answeredBy?: CardAnswerer;
   /** Present when this card is a live provider ask (approval/question). */
   requestId?: string;
+  /** Marks a server-authored proposal the person must approve or decline.
+   * Kinds live in shared/proposal-card.ts; permission asks, questions and
+   * passive lists never carry it, which is what keeps them out of the Slack
+   * mirror. */
+  proposal?: ProposalKind;
   /** permission cards: the tool being requested. */
   tool?: string;
   /** why this card is waiting: guard, mode, sandbox or delivery error. */

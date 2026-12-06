@@ -26,8 +26,33 @@ export interface SlackInboundEvent {
   files: SlackFileRef[];
 }
 
+/** A button click delivered over Socket Mode as an `interactive` envelope.
+ * Everything needed to authorize and settle the card is here: the workspace,
+ * the conversation, the person, the exact message, and the action value. */
+export interface SlackInteractiveAction {
+  teamId: string;
+  channelId: string;
+  userId: string;
+  /** The conversation root a proposal card belongs to, normalized the same
+   * way an inbound message is: a thread reply keeps its thread root, a DM
+   * top-level message belongs to the DM channel, and any other top-level
+   * message is its own root. */
+  rootTs: string;
+  /** The clicked message itself, for `chat.update`. */
+  messageTs: string;
+  actionId: string;
+  value: string;
+  /** The message as Slack presents it in the payload, for a best-effort
+   * re-render. Untrusted and possibly absent; settleProposalBlocks tolerates
+   * both. */
+  blocks?: unknown;
+  text?: string;
+  responseUrl?: string;
+}
+
 export type SlackInboundParse =
   | { kind: "event"; event: SlackInboundEvent }
+  | { kind: "action"; action: SlackInteractiveAction }
   | {
       kind: "ignored";
       reason: string;
@@ -75,12 +100,59 @@ function filesOf(value: unknown): SlackFileRef[] {
   });
 }
 
-/** Turn one Socket Mode envelope into either a routable Slack event or a
- * deliberate ignore. The caller persists the result before acking. */
+/** A `block_actions` payload. Slack includes the clicked message in
+ * `message`, so a settle can re-render it without a history fetch. */
+function parseInteractiveAction(payload: unknown): SlackInboundParse {
+  const body = record(payload);
+  if (!body || body.type !== "block_actions") return { kind: "ignored", reason: "not_block_actions" };
+  const teamId = nonEmpty(record(body.team)?.id);
+  const channelId = nonEmpty(record(body.channel)?.id);
+  const userId = nonEmpty(record(body.user)?.id);
+  const container = record(body.container);
+  const messageTs = nonEmpty(container?.message_ts);
+  const action = Array.isArray(body.actions) ? record(body.actions[0]) : undefined;
+  const actionId = nonEmpty(action?.action_id);
+  const value = typeof action?.value === "string" ? action.value : undefined;
+  if (!teamId || !channelId || !userId || !messageTs || !actionId || value === undefined) {
+    return {
+      kind: "ignored",
+      reason: "missing_action_fields",
+      ...(teamId ? { teamId } : {}),
+      ...(channelId ? { channelId } : {}),
+    };
+  }
+  const threadTs = nonEmpty(container?.thread_ts);
+  const direct = isSlackDirectChannel(channelId);
+  const message = record(body.message);
+  const text = typeof message?.text === "string" ? message.text : undefined;
+  const responseUrl = nonEmpty(body.response_url);
+  return {
+    kind: "action",
+    action: {
+      teamId,
+      channelId,
+      userId,
+      rootTs: threadTs ?? (direct ? channelId : messageTs),
+      messageTs,
+      actionId,
+      value,
+      ...(message && "blocks" in message ? { blocks: message.blocks } : {}),
+      ...(text ? { text } : {}),
+      ...(responseUrl ? { responseUrl } : {}),
+    },
+  };
+}
+
+/** Turn one Socket Mode envelope into either a routable Slack event, a
+ * button click, or a deliberate ignore. The caller persists an event before
+ * acking; a click is acked first and then handled, because Slack expects an
+ * answer in three seconds and the decision itself is not a durable inbox
+ * row. */
 export function parseSlackEnvelope(
   envelope: SlackSocketEnvelope,
   options: { botUserId?: string } = {},
 ): SlackInboundParse {
+  if (envelope.type === "interactive") return parseInteractiveAction(envelope.payload);
   if (envelope.type !== "events_api") return { kind: "ignored", reason: "not_events_api" };
   const payload = record(envelope.payload);
   if (!payload) return { kind: "ignored", reason: "invalid_payload" };

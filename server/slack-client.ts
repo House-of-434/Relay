@@ -108,6 +108,14 @@ export interface SlackApi {
     metadata?: Record<string, unknown>;
     blocks?: Record<string, unknown>[];
   }): Promise<SlackPostMessageResult>;
+  /** Replace a message in place. Used to retire a proposal card's buttons
+   * after it is decided; best effort, never a decision path of its own. */
+  update(input: {
+    channel: string;
+    ts: string;
+    text: string;
+    blocks?: Record<string, unknown>[];
+  }): Promise<SlackPostMessageResult>;
   replies(input: {
     channel: string;
     ts: string;
@@ -277,6 +285,12 @@ export function createSlackApi(options: {
       text: input.text,
       ...(input.threadTs ? { thread_ts: input.threadTs } : {}),
       ...(input.metadata ? { metadata: JSON.stringify(input.metadata) } : {}),
+      ...(input.blocks ? { blocks: JSON.stringify(input.blocks) } : {}),
+    }),
+    update: (input) => call<SlackPostMessageResult>("chat.update", {
+      channel: input.channel,
+      ts: input.ts,
+      text: input.text,
       ...(input.blocks ? { blocks: JSON.stringify(input.blocks) } : {}),
     }),
     replies: (input) => call<SlackRepliesResult>("conversations.replies", {

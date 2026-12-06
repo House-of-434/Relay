@@ -1112,6 +1112,38 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
     });
     return confirmationResult(r, "the calendar invitation", "invite");
   }
+  if (name === "propose_email") {
+    const isEmail = (value: unknown): value is string =>
+      typeof value === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+    const addressList = (value: unknown): string[] | undefined =>
+      Array.isArray(value) && value.length <= 20 && value.every(isEmail) ? value : undefined;
+    const to = addressList(args.to);
+    const cc = args.cc === undefined ? [] : addressList(args.cc);
+    const bcc = args.bcc === undefined ? [] : addressList(args.bcc);
+    const subject = typeof args.subject === "string" ? args.subject.trim() : "";
+    const body = typeof args.body === "string" ? args.body : "";
+    if (!to?.length || !cc || !bcc || !subject || subject.length > 250
+      || !body.trim() || body.length > 20_000) {
+      return { text: "propose_email needs 1-20 valid 'to' addresses and a subject (1-250 chars) plus body (1-20000 chars); cc and bcc are optional address arrays.", isError: true };
+    }
+    const r = await api("/api/internal/connector-action-requests", {
+      method: "POST",
+      body: JSON.stringify({
+        kind: "email-send",
+        fromBotId: BOT_ID,
+        fromThreadId: THREAD_ID,
+        target: {
+          to,
+          ...(cc.length ? { cc } : {}),
+          ...(bcc.length ? { bcc } : {}),
+          subject,
+          body,
+        },
+        reason: args.reason,
+      }),
+    });
+    return confirmationResult(r, to.length === 1 ? `the email to ${to[0]}` : `the email to ${to[0]} and ${to.length - 1} more`, "email");
+  }
   if (name === "propose_model") {
     const raw = args.model_selection;
     const fields = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw as Record<string, unknown> : null;

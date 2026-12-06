@@ -1,3 +1,13 @@
+/**
+ * Slack OpenUI cards: model-authored and display-only.
+ *
+ * These are the cards a model writes in its reply. They never carry buttons,
+ * because an OpenUI program is untrusted model output and Slack would be
+ * executing it. The one interactive card Relay posts is the server-authored
+ * proposal card (shared/proposal-card.ts, server/slack-proposal-card.ts),
+ * which is built from a typed proposal and resolved server-side. Do not add
+ * actions to a model-authored card.
+ */
 import { createEngine } from "@openuidev/channels";
 import { slackChannel, systemPrompt, type SlackBlock } from "@openuidev/channels/slack";
 

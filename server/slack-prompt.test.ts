@@ -17,6 +17,10 @@ describe("Slack turn prompt", () => {
     expect(prompt).toContain("Do not create files just to satisfy Slack");
     expect(prompt).toContain("Files produced by a successful delegated task are carried forward automatically");
     expect(prompt).toContain("Do not recreate or reattach those files");
+    expect(prompt).toContain("the confirmation card is posted in this Slack conversation");
+    expect(prompt).toContain("never send them to the Relay app");
+    expect(prompt).toContain("ask with your ask-question tool and short choice labels");
+    expect(prompt).toContain("call propose_email with the complete draft");
     expect(prompt).toContain("use a Slack OpenUI card following the Slack UI instructions");
     expect(prompt).not.toContain("Don't use OpenUI.");
     expect(prompt).not.toContain("Your ENTIRE response must be valid openui-lang code");

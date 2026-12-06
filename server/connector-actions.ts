@@ -7,12 +7,12 @@ import { newId } from "./contracts.ts";
 import { relayToolOrigin } from "./relay-mcp.ts";
 
 /**
- * User-confirmed calendar invites. The card the user sees is display-only: the
- * pending invite lives here, keyed by requestId, and the resolve path looks
- * it up instead of trusting anything on the wire. No wire payload was added
- * for this on purpose — the event id must never reach the
- * browser, where it could be substituted. Email sends keep no pending store
- * here; the agent shows the draft in chat and the tool-call log is the audit trail.
+ * User-confirmed connector actions: calendar invitations and email sends.
+ * The card the user sees is display-only: the pending action lives here,
+ * keyed by requestId, and the resolve path looks it up instead of trusting
+ * anything on the wire. No wire payload was added for this on purpose — the
+ * tool arguments must never reach the browser, where they could be
+ * substituted.
  */
 
 /** A person may review an invitation for a while before confirming it. Like a
@@ -25,6 +25,8 @@ const STORE_VERSION = 1;
 const MAX_EMAILS = 20;
 const MAX_ADDRESS = 320;
 const MAX_DISPLAY_ATTENDEES = 10;
+/** Enough of an email body to review the draft on a card. */
+const MAX_DISPLAY_BODY = 4_000;
 
 const email = z.string().email().max(MAX_ADDRESS);
 const eventTime = z.union([
@@ -58,15 +60,35 @@ export interface CalendarInviteTarget {
   createMeet?: boolean;
 }
 
-export type ConnectorActionTarget = CalendarInviteTarget;
+const emailSendSchema = z.object({
+  to: z.array(email).min(1).max(MAX_EMAILS),
+  cc: z.array(email).max(MAX_EMAILS).optional(),
+  bcc: z.array(email).max(MAX_EMAILS).optional(),
+  subject: z.string().min(1).max(250),
+  body: z.string().min(1).max(20_000),
+}).strict();
 
-export interface PendingConnectorAction {
+export interface EmailSendTarget {
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject: string;
+  body: string;
+}
+
+export type ConnectorActionKind = "calendar-invite" | "email-send";
+
+export type ConnectorActionTarget = CalendarInviteTarget | EmailSendTarget;
+
+export type PendingConnectorAction = {
   requestId: string;
-  target: ConnectorActionTarget;
   botId: string;
   threadId: string;
   createdAt: number;
-}
+} & (
+  | { kind: "calendar-invite"; target: CalendarInviteTarget }
+  | { kind: "email-send"; target: EmailSendTarget }
+);
 
 export class ConnectorActionError extends Error {
   readonly status: number;
@@ -83,12 +105,29 @@ function attendeeNames(attendees: string[]): string {
   return rest > 0 ? `${shown.join(", ")} and ${rest} more` : shown.join(", ");
 }
 
-export function connectorActionDisplay(target: ConnectorActionTarget): {
+export function connectorActionDisplay(action: {
+  kind: ConnectorActionKind;
+  target: ConnectorActionTarget;
+}): {
   title: string;
   subtitle: string;
   detail: string;
 } {
-  const invite = target;
+  if (action.kind === "email-send") {
+    const mail = action.target as EmailSendTarget;
+    const to = attendeeNames(mail.to);
+    const cc = mail.cc?.length ? `\nCc: ${attendeeNames(mail.cc)}` : "";
+    const bcc = mail.bcc?.length ? `\nBcc: ${attendeeNames(mail.bcc)}` : "";
+    const body = mail.body.length > MAX_DISPLAY_BODY
+      ? `${mail.body.slice(0, MAX_DISPLAY_BODY)}\n…(truncated for display; the full body is sent)`
+      : mail.body;
+    return {
+      title: "Send this email?",
+      subtitle: `${mail.subject} · to ${to}`,
+      detail: `To: ${to}${cc}${bcc}\nSubject: ${mail.subject}\n\n${body}\n\nConfirming sends it from your connected Gmail. Nothing is sent until you confirm.`,
+    };
+  }
+  const invite = action.target as CalendarInviteTarget;
   const guests = invite.attendees.length === 1 ? "this attendee" : "all these attendees";
   const meet = invite.createMeet
     ? "\n\nA Google Meet link will be added to the event and included in the invitation."
@@ -101,17 +140,24 @@ export function connectorActionDisplay(target: ConnectorActionTarget): {
 }
 
 /** One durable row, validated on load so a tampered or truncated file cannot
- * smuggle an arbitrary target into a confirmed tool call. */
+ * smuggle an arbitrary target into a confirmed tool call. Rows written before
+ * email sends existed carry no `kind`; those are calendar invitations. */
 function storedAction(raw: unknown): PendingConnectorAction | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const row = raw as Record<string, unknown>;
-  const target = calendarInviteSchema.safeParse(row.target);
-  if (!target.success) return undefined;
   if (typeof row.requestId !== "string" || row.requestId.length === 0) return undefined;
   if (typeof row.botId !== "string" || row.botId.length === 0) return undefined;
   if (typeof row.threadId !== "string" || row.threadId.length === 0) return undefined;
   if (typeof row.createdAt !== "number" || !Number.isFinite(row.createdAt)) return undefined;
-  return { requestId: row.requestId, target: target.data, botId: row.botId, threadId: row.threadId, createdAt: row.createdAt };
+  const base = { requestId: row.requestId, botId: row.botId, threadId: row.threadId, createdAt: row.createdAt };
+  const kind = row.kind ?? "calendar-invite";
+  if (kind === "email-send") {
+    const target = emailSendSchema.safeParse(row.target);
+    return target.success ? { ...base, kind, target: target.data } : undefined;
+  }
+  if (kind !== "calendar-invite") return undefined;
+  const target = calendarInviteSchema.safeParse(row.target);
+  return target.success ? { ...base, kind, target: target.data } : undefined;
 }
 
 /** Pending actions, server-side only, persisted so a restart or a deploy does
@@ -141,11 +187,17 @@ export class PendingConnectorActions {
   }
 
   submit(args: {
+    /** Missing kind is a calendar invitation: rows and callers that predate
+     * email sends keep their meaning. */
+    kind?: ConnectorActionKind;
     target: unknown;
     botId: string;
     threadId: string;
   }): PendingConnectorAction {
-    const parsed = calendarInviteSchema.safeParse(args.target);
+    const kind = args.kind ?? "calendar-invite";
+    const parsed = kind === "email-send"
+      ? emailSendSchema.safeParse(args.target)
+      : calendarInviteSchema.safeParse(args.target);
     if (!parsed.success) throw new ConnectorActionError("invalid connector action", 400);
 
     this.evictExpired();
@@ -154,13 +206,9 @@ export class PendingConnectorActions {
       throw new ConnectorActionError("too many pending connector actions on this conversation", 429);
     }
 
-    const action: PendingConnectorAction = {
-      requestId: newId(),
-      target: parsed.data,
-      botId: args.botId,
-      threadId: args.threadId,
-      createdAt: this.now(),
-    };
+    const action: PendingConnectorAction = kind === "email-send"
+      ? { requestId: newId(), kind, target: parsed.data as EmailSendTarget, botId: args.botId, threadId: args.threadId, createdAt: this.now() }
+      : { requestId: newId(), kind: "calendar-invite", target: parsed.data as CalendarInviteTarget, botId: args.botId, threadId: args.threadId, createdAt: this.now() };
     this.pending.set(action.requestId, action);
     this.save();
     return action;

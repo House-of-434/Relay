@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { cronScheduleLabel } from "../shared/cron-label.ts";
 import { normalizeCronSchedule, nextCronRuns } from "../shared/routine-schedule.ts";
+import type { ProposalKind } from "../shared/proposal-card.ts";
 import { newId } from "./contracts.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { parseJson, schemaIssue, type JsonObject, type JsonValue } from "./schema.ts";
@@ -264,6 +265,8 @@ export interface RoutineRequestOptionCard {
   dismissed?: boolean;
   expired?: boolean;
   requestId?: string;
+  /** Marks the card as a Slack-mirrorable proposal; see shared/proposal-card.ts. */
+  proposal?: ProposalKind;
   tool?: string;
   held?: string;
   routineRequest?: RoutineRequestCardData;
@@ -1147,6 +1150,7 @@ export class RoutineRequestService {
         subtitle: copy.detail,
         options: ["Confirm", "Cancel"],
         requestId,
+        proposal: "routine",
         tool: copy.tool,
         routineRequest: payload,
       },

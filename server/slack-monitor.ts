@@ -3,7 +3,7 @@ import { Buffer } from "node:buffer";
 import { ATTACHMENTS_DIR } from "./attachments.ts";
 import type { SlackConfig } from "./slack-config.ts";
 import { createSlackApi, SlackSocketMode, type SlackApi, type SlackSocketEnvelope } from "./slack-client.ts";
-import { parseSlackEnvelope, stripSlackMention, type SlackInboundEvent } from "./slack-events.ts";
+import { parseSlackEnvelope, stripSlackMention, type SlackInboundEvent, type SlackInteractiveAction } from "./slack-events.ts";
 import {
   claimSlackInbox,
   completeSlackInbox,
@@ -27,11 +27,21 @@ import {
 } from "./slack-outbox.ts";
 import {
   consumeSlackPendingQuestion,
+  readSlackPendingQuestion,
   slackPendingForConversation,
   type SlackPendingQuestion,
 } from "./slack-pending.ts";
 import { downloadSlackAttachments, type SlackInputAttachment } from "./slack-attachments.ts";
 import { readSlackThreadOwner, type SlackOrigin } from "./slack-routed.ts";
+import {
+  parseProposalAction,
+  renderProposalCard,
+  type ProposalTarget,
+} from "./slack-proposal-card.ts";
+import { renderQuestionCard, parseQuestionAction, type QuestionTarget } from "./slack-question-card.ts";
+import { settleCardBlocks } from "./slack-card-blocks.ts";
+import type { ProposalCardView } from "../shared/proposal-card.ts";
+import type { SlackProposalOutcome } from "./slack-proposal-resolve.ts";
 
 export interface SlackThreadContextMessage {
   userId: string;
@@ -64,10 +74,18 @@ export interface SlackMonitorDeps {
     identity: SlackIdentity;
     text: string;
   }) => Promise<"answered" | "unavailable">;
+  /** Resolve a clicked proposal card. Must claim before it yields; see
+   * slack-proposal-resolve.ts. */
+  resolveProposal?: (input: {
+    action: SlackInteractiveAction;
+    target: ProposalTarget;
+    identity: SlackIdentity;
+  }) => Promise<SlackProposalOutcome>;
   relayUrl?: string;
   attachmentsDir?: string;
   now?: () => number;
   log?: (event: Record<string, unknown>) => void;
+  fetcher?: typeof fetch;
   socket?: SlackSocketMode;
 }
 
@@ -302,6 +320,7 @@ export class SlackMonitor {
   private readonly log: (event: Record<string, unknown>) => void;
   private readonly now: () => number;
   private readonly attachmentsDir: string;
+  private readonly fetcher: typeof fetch;
   private timer: ReturnType<typeof setInterval> | null = null;
   private botUserId: string | undefined;
   private workspaceTeamId: string | undefined;
@@ -315,6 +334,7 @@ export class SlackMonitor {
     this.log = deps.log ?? (() => {});
     this.now = deps.now ?? Date.now;
     this.attachmentsDir = deps.attachmentsDir ?? ATTACHMENTS_DIR;
+    this.fetcher = deps.fetcher ?? fetch;
     this.workspaceTeamId = deps.config.teamId;
     this.socket = deps.socket ?? new SlackSocketMode({
       appToken: deps.appToken,
@@ -455,13 +475,17 @@ export class SlackMonitor {
     question: string;
     choices?: string[];
   }): Promise<void> {
-    const choices = input.choices?.length
-      ? `\n${input.choices.map((choice) => `- ${choice}`).join("\n")}`
-      : "";
+    const card = input.choices?.length
+      ? renderQuestionCard({ requestId: input.requestId, question: input.question, choices: input.choices })
+      : undefined;
+    const text = card
+      ? `${card.fallbackText}\n\nChoose one below, or reply in this thread.`
+      : `Relay has a question for you:\n${input.question}${input.choices?.length ? `\n${input.choices.map((choice) => `- ${choice}`).join("\n")}` : ""}\n\nReply in this thread to answer.`;
     await this.enqueueNotice({
       dedupeKey: `question:${input.requestId}`,
       origin: input.origin,
-      text: `Relay has a question for you:\n${input.question}${choices}\n\nReply in this thread to answer.`,
+      text,
+      ...(card ? { blocks: card.blocks } : {}),
       metadata: { event_type: "relay", event_payload: { requestId: input.requestId, kind: "question" } },
     });
   }
@@ -475,10 +499,28 @@ export class SlackMonitor {
     });
   }
 
+  /** Post a proposal card with live buttons. One row per kind + requestId, so
+   * a patched card or a retried append can never post twice. */
+  async notifyProposal(input: { view: ProposalCardView; origin: SlackOrigin }): Promise<void> {
+    if (!this.conversationAllowed(input.origin.teamId, input.origin.channelId)) return;
+    const card = renderProposalCard(input.view);
+    await this.enqueueNotice({
+      dedupeKey: `proposal:${input.view.kind}:${input.view.requestId}`,
+      origin: input.origin,
+      text: card.fallbackText,
+      blocks: card.blocks,
+      metadata: {
+        event_type: "relay",
+        event_payload: { requestId: input.view.requestId, kind: "proposal", proposal: input.view.kind },
+      },
+    });
+  }
+
   private async enqueueNotice(input: {
     dedupeKey: string;
     origin: SlackOrigin;
     text: string;
+    blocks?: Record<string, unknown>[];
     metadata?: Record<string, unknown>;
   }): Promise<void> {
     if (!this.conversationAllowed(input.origin.teamId, input.origin.channelId)) return;
@@ -489,6 +531,7 @@ export class SlackMonitor {
       channelId: input.origin.channelId,
       rootTs: input.origin.rootTs,
       text: input.text,
+      ...(input.blocks ? { blocks: input.blocks } : {}),
       ...(input.metadata ? { metadata: input.metadata } : {}),
     });
     await this.drainOutbox();
@@ -530,6 +573,17 @@ export class SlackMonitor {
   private async receive(envelope: SlackSocketEnvelope): Promise<void> {
     if (this.stopping) return;
     const parsed = parseSlackEnvelope(envelope, { botUserId: this.botUserId });
+
+    if (parsed.kind === "action") {
+      // Ack first: Slack gives three seconds and a decision is not a durable
+      // inbox row. The handler is idempotent per proposal (the card is the
+      // gate), so a redelivery is harmless.
+      this.ack(envelope.envelope_id);
+      void this.handleAction(parsed.action).catch((error) => {
+        this.log({ event: "slack.action.failed", error: errorText(error) });
+      });
+      return;
+    }
 
     if (parsed.kind === "event") {
       if (!this.workspaceAllowed(parsed.event.teamId)) {
@@ -606,6 +660,141 @@ export class SlackMonitor {
       this.socket.ack(envelopeId);
     } catch (error) {
       this.log({ event: "slack.socket.ack-failed", error: errorText(error) });
+    }
+  }
+
+  /** A clicked proposal button. Authorization and the claim live in
+   * deps.resolveProposal; this method owns only transport: identity lookup,
+   * the clicker-only refusal, and the best-effort settle of the card. */
+  private async handleAction(action: SlackInteractiveAction): Promise<void> {
+    if (!this.conversationAllowed(action.teamId, action.channelId)) return;
+    const questionTarget = parseQuestionAction(action.actionId, action.value);
+    const target = questionTarget ? undefined : parseProposalAction(action.actionId, action.value);
+    if (!questionTarget && !target) {
+      this.log({ event: "slack.action.ignored", reason: "unknown_action", actionId: action.actionId });
+      return;
+    }
+    let resolution: SlackIdentityResolution;
+    try {
+      resolution = await this.resolveIdentity(action);
+    } catch (error) {
+      this.log({ event: "slack.action.identity-failed", error: errorText(error) });
+      return;
+    }
+    if (resolution.kind !== "member") {
+      if (resolution.kind === "not_member") {
+        await this.respondEphemeral(action, "This Slack account isn’t linked to a Relay account that can decide this.");
+      } else {
+        this.log({ event: "slack.action.identity-unavailable", reason: resolution.reason });
+      }
+      return;
+    }
+    if (questionTarget) {
+      await this.handleQuestionAction(action, questionTarget, resolution.identity);
+      return;
+    }
+    if (!target) return;
+    if (!this.deps.resolveProposal) {
+      this.log({ event: "slack.action.unrouted", requestId: target.requestId });
+      return;
+    }
+    const outcome = await this.deps.resolveProposal({ action, target, identity: resolution.identity });
+    if (outcome.state === "forbidden") {
+      // Never rewrite the shared card for one person's refusal: the owner
+      // still owns the decision and the buttons stay live for them.
+      await this.respondEphemeral(action, outcome.label);
+      return;
+    }
+    await this.settleCard(action, outcome.label);
+  }
+
+  /** A clicked question choice. The pending receipt is the claim: consuming it
+   * is atomic, so this click and a typed reply cannot both answer the ask,
+   * and a second click sees it consumed. The answer delivered is the stored
+   * label, never the value Slack echoed back.
+   *
+   * Every losing branch answers ephemerally and leaves the card alone: two
+   * racing clicks must not overwrite the winner's settled card with a stale
+   * "no longer open" line. */
+  private async handleQuestionAction(
+    action: SlackInteractiveAction,
+    target: QuestionTarget,
+    identity: SlackIdentity,
+  ): Promise<void> {
+    const pending = readSlackPendingQuestion(target.requestId);
+    if (
+      !pending ||
+      pending.state !== "pending" ||
+      pending.expiresAt <= this.now() ||
+      pending.relayUserId !== identity.relayUserId ||
+      pending.slackUserId !== action.userId ||
+      pending.teamId !== action.teamId ||
+      pending.channelId !== action.channelId ||
+      pending.rootTs !== action.rootTs
+    ) {
+      await this.respondEphemeral(action, "That question is no longer open.");
+      return;
+    }
+    const choice = pending.choices?.[target.index];
+    if (!choice) {
+      await this.respondEphemeral(action, "That choice is no longer available.");
+      return;
+    }
+    const consumed = consumeSlackPendingQuestion({
+      teamId: pending.teamId,
+      channelId: pending.channelId,
+      rootTs: pending.rootTs,
+      slackUserId: pending.slackUserId,
+      relayUserId: pending.relayUserId,
+      now: this.now(),
+    });
+    if (consumed.kind !== "consumed" || consumed.pending.requestId !== target.requestId) {
+      await this.respondEphemeral(action, "That question was already answered.");
+      return;
+    }
+    if (!this.deps.answerQuestion) {
+      this.log({ event: "slack.question.unrouted", requestId: target.requestId });
+      await this.settleCard(action, "This question can’t be answered from Slack — reply in the thread.");
+      return;
+    }
+    try {
+      const answered = await this.deps.answerQuestion({ pending: consumed.pending, identity, text: choice });
+      await this.settleCard(action, answered === "answered" ? `Answered: ${choice}` : "Couldn’t deliver that answer — answer in Relay.");
+    } catch (error) {
+      this.log({ event: "slack.question.answer-failed", error: errorText(error) });
+      await this.settleCard(action, "Couldn’t deliver that answer — answer in Relay.");
+    }
+  }
+
+  /** Retire the buttons on the clicked message. Best effort: a failed update
+   * leaves the card as it was and the decision still stands. Repeating it is
+   * idempotent — settleProposalBlocks drops the actions block and replaces
+   * its own outcome line, so a second click cannot stack a second verdict. */
+  private async settleCard(action: SlackInteractiveAction, label: string): Promise<void> {
+    try {
+      await this.deps.api.update({
+        channel: action.channelId,
+        ts: action.messageTs,
+        text: action.text ?? "",
+        blocks: settleCardBlocks(action.blocks, label, action.text),
+      });
+    } catch (error) {
+      this.log({ event: "slack.action.settle-failed", messageTs: action.messageTs, error: errorText(error) });
+    }
+  }
+
+  /** A clicker-only note. Slack's response_url takes the place of a message
+   * edit so a refusal never touches the card everyone else sees. */
+  private async respondEphemeral(action: SlackInteractiveAction, text: string): Promise<void> {
+    if (!action.responseUrl) return;
+    try {
+      await this.fetcher(action.responseUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ response_type: "ephemeral", replace_original: false, text }),
+      });
+    } catch (error) {
+      this.log({ event: "slack.action.ephemeral-failed", error: errorText(error) });
     }
   }
 
@@ -942,7 +1131,7 @@ export class SlackMonitor {
     };
   }
 
-  private async resolveIdentity(event: SlackInboundEvent): Promise<SlackIdentityResolution> {
+  private async resolveIdentity(event: { teamId: string; userId: string }): Promise<SlackIdentityResolution> {
     const mapped = this.deps.identities.get(event.teamId, event.userId);
     if (mapped) {
       return this.deps.identities.authorize({
