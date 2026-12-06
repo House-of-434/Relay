@@ -195,11 +195,7 @@ export function TakeoverCard({
                 <span className="text-[12px] font-medium tracking-wide">{t("takeover.expiredLabel")}</span>
               </div>
             </div>
-            <span className="pointer-events-none absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/50 text-white">
-              <X size={14} aria-hidden="true" />
-            </span>
           </div>
-          <p className="mt-1.5 text-[11.5px] leading-4 text-ink-secondary">{t("takeover.expiredHint")}</p>
           {error || takeover.error ? (
             <p className="mt-1 text-[11px] text-danger">{error ?? takeover.error}</p>
           ) : null}

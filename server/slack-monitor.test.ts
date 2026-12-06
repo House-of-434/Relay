@@ -10,7 +10,7 @@ import type { SlackConfig } from "./slack-config.ts";
 import type { SlackInboundEvent } from "./slack-events.ts";
 import { SlackIdentityStore, type SlackIdentity } from "./slack-identities.ts";
 import { readSlackInbox } from "./slack-inbox.ts";
-import { SlackMonitor, type SlackThreadContextMessage } from "./slack-monitor.ts";
+import { SlackMonitor, slackContextTime, type SlackThreadContextMessage } from "./slack-monitor.ts";
 import {
   consumeSlackPendingQuestion,
   readSlackPendingQuestion,
@@ -750,6 +750,122 @@ describe("Slack monitor", () => {
       "NVIDIA report attached",
     ]);
     expect(context[1]?.replyToTs).toBe("299.0");
+  });
+
+  it("flattens an app message's blocks and attachments into context", async () => {
+    const { monitor, deliver } = makeMonitor({
+      history: async () => ({
+        ok: true as const,
+        messages: [{
+          ts: "299.0",
+          user: "U9",
+          bot_id: "B1",
+          text: ":tada: New membership application: Ian Rowan",
+          blocks: [
+            { type: "header", text: { type: "plain_text", text: "New membership application" } },
+            { type: "section", text: { type: "mrkdwn", text: "*Ian Rowan*\n:rocket: Founder at *Cloud10*" } },
+            {
+              type: "section",
+              fields: [
+                { type: "mrkdwn", text: ":e-mail: *Email*\nian@cloudten.app" },
+                { type: "mrkdwn", text: ":round_pushpin: *Location*\nPortland, OR" },
+              ],
+            },
+            {
+              type: "rich_text",
+              elements: [{
+                type: "rich_text_section",
+                elements: [
+                  { type: "text", text: "Website: " },
+                  { type: "link", url: "https://cloudten.app", text: "Cloud10" },
+                ],
+              }],
+            },
+          ],
+          attachments: [{ pretext: "Membership", title: "Details", text: "AI-powered overbed lamp" }],
+        }],
+      }),
+    });
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({
+      type: "app_mention",
+      ts: "300.0",
+      text: "<@UBOT> could you find a website for this company?",
+    }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    const context = deliver.mock.calls[0]?.[0].context ?? [];
+    expect(context).toHaveLength(1);
+    expect(context[0]?.text).toContain("Founder at *Cloud10*");
+    expect(context[0]?.text).toContain("ian@cloudten.app");
+    expect(context[0]?.text).toContain("Cloud10 (https://cloudten.app)");
+    expect(context[0]?.text).toContain("AI-powered overbed lamp");
+    expect(context[0]?.text).toContain("New membership application: Ian Rowan");
+  });
+
+  it("keeps a message whose only content is blocks", async () => {
+    const { monitor, deliver } = makeMonitor({
+      history: async () => ({
+        ok: true as const,
+        messages: [{
+          ts: "299.0",
+          bot_id: "B1",
+          blocks: [{ type: "section", text: { type: "mrkdwn", text: "Founder at *Cloud10*" } }],
+        }],
+      }),
+    });
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({ type: "app_mention", ts: "300.0", text: "<@UBOT> this company?" }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    const context = deliver.mock.calls[0]?.[0].context ?? [];
+    expect(context.map((message) => message.text)).toEqual(["Founder at *Cloud10*"]);
+  });
+
+  it("skips link unfurls that would repeat the message", async () => {
+    const { monitor, deliver } = makeMonitor({
+      history: async () => ({
+        ok: true as const,
+        messages: [{
+          ts: "299.0",
+          user: "U1",
+          text: "https://cloudten.app",
+          attachments: [{
+            is_msg_unfurl: true,
+            from_url: "https://cloudten.app",
+            original_url: "https://cloudten.app",
+            title: "Cloud10",
+          }],
+        }],
+      }),
+    });
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({ type: "app_mention", ts: "300.0", text: "<@UBOT> this one?" }));
+    monitor.stop();
+
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    const context = deliver.mock.calls[0]?.[0].context ?? [];
+    expect(context.map((message) => message.text)).toEqual(["https://cloudten.app"]);
+  });
+
+  describe("slackContextTime", () => {
+    const now = new Date(2026, 11, 6, 12, 0, 0).getTime();
+    const at = (year: number, month: number, day: number, hour: number, minute: number) =>
+      String(new Date(year, month, day, hour, minute, 0).getTime() / 1_000);
+
+    it("shows only the clock for today", () => {
+      expect(slackContextTime(at(2026, 11, 6, 9, 5), now)).toBe("9:05 AM");
+    });
+
+    it("adds the date for an earlier day", () => {
+      expect(slackContextTime(at(2026, 11, 3, 20, 27), now)).toBe("Dec 3, 8:27 PM");
+    });
+
+    it("adds the year when it is not this year", () => {
+      expect(slackContextTime(at(2025, 11, 3, 20, 27), now)).toBe("Dec 3, 2025, 8:27 PM");
+    });
   });
 
   it("accepts a DM without a mention and stays out of channel allowlists", async () => {

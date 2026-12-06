@@ -147,6 +147,155 @@ function capSlackContext(
   return selected.sort((a, b) => Number(a.ts) - Number(b.ts));
 }
 
+/** Render a Slack message time for prompt context. A bare clock makes a
+ * message from days ago look like it arrived moments before the request. */
+export function slackContextTime(ts: string, now = Date.now()): string {
+  const seconds = Number(ts);
+  if (!Number.isFinite(seconds) || seconds <= 0) return ts;
+  const date = new Date(seconds * 1_000);
+  const time = date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const today = new Date(now);
+  if (
+    date.getFullYear() === today.getFullYear() &&
+    date.getMonth() === today.getMonth() &&
+    date.getDate() === today.getDate()
+  ) return time;
+  const options: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+  if (date.getFullYear() !== today.getFullYear()) options.year = "numeric";
+  return `${date.toLocaleDateString("en-US", options)}, ${time}`;
+}
+
+function objectValue(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+function trimmedString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+/** Slack text is either a plain string or a `{ type, text }` object. */
+function slackText(value: unknown): string | undefined {
+  if (typeof value === "string") return trimmedString(value);
+  const record = objectValue(value);
+  return record ? trimmedString(record.text) : undefined;
+}
+
+function slackFieldsText(fields: unknown): string[] {
+  if (!Array.isArray(fields)) return [];
+  return fields.flatMap((entry) => {
+    const field = objectValue(entry);
+    if (!field) return [];
+    const text = slackText(field.text);
+    if (text) return [text];
+    const title = trimmedString(field.title);
+    const value = trimmedString(field.value);
+    if (!title && !value) return [];
+    return [[title, value].filter(Boolean).join(": ")];
+  });
+}
+
+/** Walk a rich_text element tree and keep its visible words and links. */
+function richTextWords(elements: unknown): string[] {
+  if (!Array.isArray(elements)) return [];
+  return elements.flatMap((entry) => {
+    const element = objectValue(entry);
+    if (!element) return [];
+    const type = typeof element.type === "string" ? element.type : "";
+    if (type === "text") {
+      const text = trimmedString(element.text);
+      return text ? [text] : [];
+    }
+    if (type === "link") {
+      const url = trimmedString(element.url);
+      const label = trimmedString(element.text) ?? url;
+      if (!label) return [];
+      return url && url !== label ? [`${label} (${url})`] : [label];
+    }
+    if (type === "emoji") {
+      const name = trimmedString(element.name);
+      return name ? [`:${name}:`] : [];
+    }
+    if (type === "user") {
+      const id = trimmedString(element.user_id);
+      return id ? [`<@${id}>`] : [];
+    }
+    if (type === "channel") {
+      const id = trimmedString(element.channel_id);
+      return id ? [`<#${id}>`] : [];
+    }
+    return richTextWords(element.elements);
+  });
+}
+
+function slackBlockLines(value: unknown): string[] {
+  const block = objectValue(value);
+  if (!block) return [];
+  const type = typeof block.type === "string" ? block.type : "";
+  if (type === "section" || type === "header") {
+    return [slackText(block.text), ...slackFieldsText(block.fields)]
+      .filter((line): line is string => Boolean(line));
+  }
+  if (type === "context") {
+    return (Array.isArray(block.elements) ? block.elements : []).flatMap((entry) => {
+      const element = objectValue(entry);
+      if (!element) return [];
+      return [slackText(element), trimmedString(element.alt_text)]
+        .filter((line): line is string => Boolean(line));
+    });
+  }
+  if (type === "rich_text") {
+    const text = richTextWords(block.elements).join(" ");
+    return text ? [text] : [];
+  }
+  if (type === "markdown") {
+    return [slackText(block.text)].filter((line): line is string => Boolean(line));
+  }
+  if (type === "image") {
+    const alt = trimmedString(block.alt_text);
+    return alt ? [alt] : [];
+  }
+  return [];
+}
+
+function slackAttachmentLines(value: unknown): string[] {
+  const attachment = objectValue(value);
+  if (!attachment) return [];
+  // URL unfurls repeat a link preview the message already carries.
+  if (attachment.is_msg_unfurl === true) return [];
+  if (typeof attachment.from_url === "string" && typeof attachment.original_url === "string") return [];
+  return [
+    trimmedString(attachment.pretext),
+    trimmedString(attachment.title),
+    trimmedString(attachment.text),
+    ...slackFieldsText(attachment.fields),
+  ].filter((line): line is string => Boolean(line));
+}
+
+/** App and integration messages keep their substance in `blocks` (or legacy
+ * `attachments`); `text` is often only the notification fallback. Flatten all
+ * three so the model sees what the person saw. */
+function slackMessageContent(message: Record<string, unknown>): string {
+  const parts = [trimmedString(message.text) ?? ""];
+  if (Array.isArray(message.blocks)) {
+    for (const block of message.blocks) parts.push(...slackBlockLines(block));
+  }
+  if (Array.isArray(message.attachments)) {
+    for (const attachment of message.attachments) parts.push(...slackAttachmentLines(attachment));
+  }
+  const seen = new Set<string>();
+  return parts
+    .flatMap((part) => part.split("\n"))
+    .map((line) => line.trim())
+    .filter((line) => {
+      if (!line || seen.has(line)) return false;
+      seen.add(line);
+      return true;
+    })
+    .join("\n");
+}
+
 export class SlackMonitor {
   private readonly deps: SlackMonitorDeps;
   private readonly socket: SlackSocketMode;
@@ -653,7 +802,7 @@ export class SlackMonitor {
     if (typeof message.ts !== "string") return undefined;
     const ts = Number(message.ts);
     if (!Number.isFinite(ts) || ts >= current) return undefined;
-    const text = typeof message.text === "string" ? message.text : "";
+    const text = slackMessageContent(message);
     const files = Array.isArray(message.files)
       ? message.files.flatMap((entry) => {
         if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
