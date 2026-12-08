@@ -405,6 +405,11 @@ export function titleFromLlm(raw: string): string | null {
 export interface BotRecord extends Omit<WireBot, "avatarUrl" | "tasks"> {
   /** Immutable workspace-owned role; never accepted from a client patch. */
   relayAgent?: RelayAgentRole;
+  /** Where a Relay agent's soul came from. A seeded default ("seed") follows
+   * later releases automatically; a person's edit ("person") is never
+   * replaced. Absent on records written before the field existed; the boot
+   * migration classifies those from the published-soul hash ledger. */
+  soulOrigin?: "seed" | "person";
   /** every task this bot has, newest first */
   tasks?: TaskRecord[];
   /** App-owned attachment served as this bot's custom profile image. */
@@ -449,7 +454,7 @@ export interface BotRecord extends Omit<WireBot, "avatarUrl" | "tasks"> {
  * WireTask[], avatarUrl is coerced to always-present). The exactness
  * assertion fails to compile when either side drifts, so a new server
  * field forces a decision — wire-visible or private here. */
-export type BotWirePrivateKeys = "resumeCursors" | "tasks" | "avatarUrl" | "approvalGrant" | "lastProfileRequestId" | "lastTighteningRequestId" | "lastTeamSetupReceipt" | "packageBase" | "ownerUserId" | "seededSkills";
+export type BotWirePrivateKeys = "resumeCursors" | "tasks" | "avatarUrl" | "approvalGrant" | "lastProfileRequestId" | "lastTighteningRequestId" | "lastTeamSetupReceipt" | "packageBase" | "ownerUserId" | "seededSkills" | "soulOrigin";
 export type BotWireProjection = Pick<BotRecord, Exclude<keyof BotRecord, BotWirePrivateKeys>>;
 export type BotWireProjectionIsExact = AssertExact<Omit<WireBot, "avatarUrl" | "tasks">, BotWireProjection> & AssertSameKeys<Omit<WireBot, "avatarUrl" | "tasks">, BotWireProjection>;
 export const botWireProjectionIsExact: BotWireProjectionIsExact = true;
@@ -1765,7 +1770,7 @@ export class Store {
       modelSelection: this.newBotSelection(profile.modelSelection),
       resumeCursors: {},
       createdAt: Date.now(),
-      ...(opts.relayAgent ? { relayAgent: opts.relayAgent } : {}),
+      ...(opts.relayAgent ? { relayAgent: opts.relayAgent, soulOrigin: "seed" as const } : {}),
       ...(opts.ownerUserId ? { ownerUserId: opts.ownerUserId } : {}),
     };
     if (section) bot.section = section;
@@ -2003,13 +2008,16 @@ export class Store {
 
   /** Commit a validated profile change before publishing its fields. Unlike
    * runtime revocation, a failed user edit must leave the old profile intact. */
-  patchBotProfile(id: string, patch: BotProfilePatch & Partial<Pick<BotRecord, "cwd" | "lastProfileRequestId">>): BotRecord | null {
+  patchBotProfile(id: string, patch: BotProfilePatch & Partial<Pick<BotRecord, "cwd" | "lastProfileRequestId" | "soulOrigin">>): BotRecord | null {
     const bot = this.bot(id);
     if (!bot) return null;
     const next = { ...bot, ...patch };
     if (patch.soul !== undefined) {
       next.soulHash = soulHash(patch.soul);
       next.soulDrift = false;
+      // Any soul written through the profile API is the person's own text
+      // unless the seed migration says otherwise, so a later release keeps it.
+      next.soulOrigin = patch.soulOrigin ?? "person";
     }
     // Persist all fields together before publishing anything to the live
     // record. A failed write leaves both memory and disk at the old profile.
@@ -2025,9 +2033,11 @@ export class Store {
   }
 
   /** Convenience for a soul-only change. The record is canonical; a failed
-   * mirror write is reported in logs and can be retried by discarding drift. */
-  setSoul(id: string, soul: string): BotRecord | null {
-    return this.patchBotProfile(id, { soul });
+   * mirror write is reported in logs and can be retried by discarding drift.
+   * `origin` separates a shipped default (the seed migration) from a person's
+   * edit, so only the former follows later releases. */
+  setSoul(id: string, soul: string, origin: "seed" | "person" = "person"): BotRecord | null {
+    return this.patchBotProfile(id, { soul, soulOrigin: origin });
   }
 
   /** File visible bots into one sidebar section as a single durable write.
@@ -2768,22 +2778,48 @@ export class Store {
     return bot;
   }
 
-  /** Replace a released Relay-agent default soul only when the record still
-   * carries it byte-for-byte; never overwrite a person's edit. */
+  /** Adopt a newer Relay-agent default for every bot that still carries a
+   * shipped one; a person's edit is never overwritten.
+   *
+   * The hash ledger is the one-time bridge for records written before
+   * `soulOrigin` existed: a soul whose hash is listed (or that still names a
+   * retired tool) is a shipped default, so it is classified and adopted.
+   * Everything else is marked as the person's own and kept. After that first
+   * pass, `soulOrigin` alone decides, so later releases need no new hashes. */
   migrateRelayAgentSouls(seeds: readonly {
     role: RelayAgentRole;
     profile: { soul?: string };
-    previousSoul?: string;
-  }[]): void {
+    replacesSoulHashes?: readonly string[];
+  }[]): { migrated: number; customized: number } {
+    let migrated = 0;
+    let customized = 0;
     for (const seed of seeds) {
       const next = seed.profile.soul;
-      if (seed.previousSoul === undefined || next === undefined) continue;
+      if (next === undefined) continue;
+      const published = new Set(seed.replacesSoulHashes ?? []);
       for (const bot of this.bots) {
-        if (bot.relayAgent !== seed.role || bot.soul === next) continue;
-        if (bot.soul !== seed.previousSoul && !hasStaleRelayAgentInstructions(bot.soul)) continue;
-        this.setSoul(bot.id, next);
+        if (bot.relayAgent !== seed.role) continue;
+        if (bot.soul === next) {
+          if (bot.soulOrigin === undefined) this.patchBotProfile(bot.id, { soulOrigin: "seed" });
+          continue;
+        }
+        const hash = bot.soulHash ?? soulHash(bot.soul ?? "");
+        const stale = hasStaleRelayAgentInstructions(bot.soul);
+        const origin = stale
+          ? "seed"
+          : bot.soulOrigin ?? (published.has(hash) ? "seed" : "person");
+        if (origin === "seed") {
+          this.setSoul(bot.id, next, "seed");
+          migrated += 1;
+        } else {
+          if (bot.soulOrigin === undefined) {
+            this.patchBotProfile(bot.id, { soulOrigin: "person" });
+            customized += 1;
+          }
+        }
       }
     }
+    return { migrated, customized };
   }
 
   /** Seed the three Relay agents for one account. Idempotent per role per
@@ -2793,7 +2829,7 @@ export class Store {
   seedRelayAgentsForOwner(ownerUserId: string | undefined, seeds: readonly {
     role: RelayAgentRole;
     profile: NonNullable<Parameters<Store["createBot"]>[0]>;
-    previousSoul?: string;
+    replacesSoulHashes?: readonly string[];
   }[]) {
     const owned = (bot: BotRecord) => ownerUserId === undefined || bot.ownerUserId === ownerUserId;
     const present = new Map(this.bots.filter(owned).flatMap((bot) => bot.relayAgent ? [[bot.relayAgent, bot] as const] : []));
@@ -2801,15 +2837,18 @@ export class Store {
     for (const seed of seeds) {
       const existing = present.get(seed.role);
       if (existing) {
-        // A released default may be replaced only when the record still holds
-        // exactly that default; any person edit is left untouched.
+        // A shipped default follows the current release; a person edit stays.
         const nextSoul = seed.profile.soul;
-        if (
-          nextSoul !== undefined &&
-          nextSoul !== existing.soul &&
-          (existing.soul === seed.previousSoul || hasStaleRelayAgentInstructions(existing.soul))
-        ) {
-          this.setSoul(existing.id, nextSoul);
+        if (nextSoul !== undefined && nextSoul !== existing.soul) {
+          const hash = existing.soulHash ?? soulHash(existing.soul ?? "");
+          const stale = hasStaleRelayAgentInstructions(existing.soul);
+          const origin = stale
+            ? "seed"
+            : existing.soulOrigin ?? ((seed.replacesSoulHashes ?? []).includes(hash) ? "seed" : "person");
+          if (origin === "seed") this.setSoul(existing.id, nextSoul, "seed");
+          else if (existing.soulOrigin === undefined) this.patchBotProfile(existing.id, { soulOrigin: "person" });
+        } else if (nextSoul !== undefined && existing.soulOrigin === undefined) {
+          this.patchBotProfile(existing.id, { soulOrigin: "seed" });
         }
         // Server-owned default: a seeded agent runs at Auto so its sandboxed
         // tools do not stop to ask on every turn; outward actions keep their

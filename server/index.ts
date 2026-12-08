@@ -2926,7 +2926,13 @@ bootSelection = await defaultSelection();
 // Bots seeded before any engine was runnable carry an empty selection; adopt
 // the now-resolved workspace default so the shipped roster can run.
 store.healEmptyModelSelections();
-store.migrateRelayAgentSouls(RELAY_AGENT_SEEDS);
+const soulMigration = store.migrateRelayAgentSouls(RELAY_AGENT_SEEDS);
+if (soulMigration.migrated || soulMigration.customized) {
+  console.log(
+    `[agents] relay souls: ${soulMigration.migrated} adopted the current default, ` +
+    `${soulMigration.customized} kept as edited`,
+  );
+}
 seedAllScoutSkills(store);
 hostedModels?.reconcile(store);
 

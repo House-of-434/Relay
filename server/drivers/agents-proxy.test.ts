@@ -791,6 +791,19 @@ describe("agents-proxy MCP surface", () => {
     expect((await callTool("attach_file", { path: "a.png", fileId: "file_abc123" })).result.isError).toBe(true);
   });
 
+  it("refuses a message id where a file id belongs and names the recovery", async () => {
+    const before = lastAttachBody;
+    const res = await callTool("attach_file", {
+      fileId: "e2ed7f32-1234-4abc-8def-0123456789ab",
+      name: "report.md",
+    });
+    expect(res.result.isError).toBe(true);
+    expect(res.result.content[0].text).toContain("not a message or thread id");
+    expect(res.result.content[0].text).toContain("list_files");
+    // Refused before the harness: no half-attempt reaches the server.
+    expect(lastAttachBody).toBe(before);
+  });
+
   it("attach_file hands a refusal to the model so it can fix the file and retry", async () => {
     attachStatus = 415;
     attachResponse = { error: "logo.svg is not a supported attachment type. Supported: images (png, jpg, gif, webp)." };

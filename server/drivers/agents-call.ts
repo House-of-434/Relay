@@ -492,6 +492,17 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
     if ([path, fileId].filter(Boolean).length !== 1) {
       return { text: "attach_file needs exactly one of path or fileId.", isError: true };
     }
+    if (fileId && !/^file_[a-z0-9]{6,32}$/i.test(fileId)) {
+      // A message or thread id is the usual mistake: session_read returns those,
+      // and they look close enough to a handle to be passed here.
+      const looksLikeMessage = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(fileId);
+      return {
+        text: looksLikeMessage
+          ? `attach_file needs a file id (file_…), not a message or thread id. Run list_files to get the file's id, or pass path for a file in this conversation's folder.`
+          : "attach_file needs a file id from list_files or a handoff (for example file_7f3k2m9q), or path for a file in this conversation's folder.",
+        isError: true,
+      };
+    }
     const { ok, body } = await apiResponse("/api/internal/attach-file", {
       method: "POST",
       body: JSON.stringify({

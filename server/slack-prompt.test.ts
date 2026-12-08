@@ -15,6 +15,8 @@ describe("Slack turn prompt", () => {
     expect(prompt).toContain("never call coordinate_bots only to satisfy this prompt");
     expect(prompt).toContain("If the result is only a URL, return the URL as a link");
     expect(prompt).toContain("Do not create files just to satisfy Slack");
+    expect(prompt).toContain("Keep the Slack reply short");
+    expect(prompt).toContain("never repost a report that was already delivered");
     expect(prompt).toContain("Files produced by a successful delegated task are carried forward automatically");
     expect(prompt).toContain("Do not recreate or reattach those files");
     expect(prompt).toContain("the confirmation card is posted in this Slack conversation");

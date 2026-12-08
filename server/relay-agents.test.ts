@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { soulHash } from "./bot-folder.ts";
 import { RELAY_AGENT_SEEDS } from "./relay-agents.ts";
 
 const scout = RELAY_AGENT_SEEDS.find((seed) => seed.role === "scout");
@@ -85,5 +86,22 @@ describe("repository delegation prompts", () => {
 
   it("names no browser tools in Mercury's prompt", () => {
     expect(mercury.profile.soul).not.toMatch(/browser_(?:open|read|act|extract|upgrade_headful|request_human)/);
+  });
+
+  it("keeps the published-soul ledger for every role that has shipped a default", () => {
+    for (const seed of RELAY_AGENT_SEEDS) {
+      const hashes = seed.replacesSoulHashes ?? [];
+      for (const hash of hashes) expect(hash).toMatch(/^[a-f0-9]{64}$/);
+      // The current text must never be listed as a superseded default.
+      expect(hashes).not.toContain(soulHash(seed.profile.soul));
+    }
+    // These are the defaults the production bots were actually carrying: the
+    // ledger is what recognises them after several releases of drift.
+    expect(scout.replacesSoulHashes).toContain(
+      "1f123939cd217857e2d1c1a6734070e746006f8547b9b2366a4cf04444781a21",
+    );
+    expect(mercury.replacesSoulHashes).toContain(
+      "ac93a72b24facdd9fa87e6a54104c6de1b2244172e93823e0ccdf146aea9d07c",
+    );
   });
 });
