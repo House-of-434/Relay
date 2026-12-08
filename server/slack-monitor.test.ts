@@ -959,6 +959,25 @@ describe("Slack monitor", () => {
     expect(readSlackInbox("T1:D1:100.1")?.state).toBe("ignored");
   });
 
+  it("sends the authentication notice when a channel mention arrives as a message event", async () => {
+    const { monitor, deliver, postMessage } = makeMonitor({
+      lookupMember: async () => ({ kind: "not_member" }),
+    });
+    await started(monitor);
+    await monitor.handleEnvelope(envelope({
+      type: "message",
+      text: "<@UBOT> start deep research on this company",
+    }, "EvMessage", "env-1"));
+
+    await vi.waitFor(() => expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      channel: "C1",
+      text: expect.stringContaining("isn’t linked to a Relay account"),
+    })));
+    monitor.stop();
+    expect(deliver).not.toHaveBeenCalled();
+    expect(readSlackInbox("T1:C1:100.1")).toMatchObject({ state: "ignored", reason: "not_linked" });
+  });
+
   it("deduplicates app_mention and message variants of one Slack message", async () => {
     const { monitor, deliver } = makeMonitor();
     await started(monitor);

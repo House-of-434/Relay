@@ -1101,7 +1101,10 @@ export class SlackMonitor {
   }
 
   private async notifyAuth(event: SlackInboundEvent, messageKey: string): Promise<void> {
-    if (event.eventType !== "app_mention" && !event.direct) return;
+    // Slack can deliver a channel mention as a `message` event as well as an
+    // `app_mention`; the mention flag, not the event type, says whether this
+    // person was asking Relay directly.
+    if (!event.direct && !event.mentionsBot) return;
     await this.enqueueNotice({
       dedupeKey: `auth:${messageKey}`,
       origin: this.originFor(event),
