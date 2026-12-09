@@ -1325,7 +1325,7 @@
           "attachments": {
             "type": "array",
             "maxItems": 10,
-            "description": "Files to attach, up to 10 (20 MB each, 25 MB total). Never a filesystem path.",
+            "description": "Files to attach, up to 10. Never a filesystem path.",
             "items": {
               "type": "object",
               "additionalProperties": false,
