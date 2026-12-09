@@ -4,7 +4,7 @@ import { posix } from "node:path";
 import {
   deleteAttachment,
   extensionForFileMime,
-  extensionForMime,
+  imageExtensionForMime,
   IMAGE_MAX_BYTES,
   MAX_ATTACHMENT_FILES,
   maxBytesForMime,
@@ -12,6 +12,7 @@ import {
   saveImage,
 } from "./attachments.ts";
 import { AttachmentContentError, validateAttachmentContent, validateAttachmentStream } from "./attachment-content.ts";
+import { safeAttachmentName } from "./attachment-name.ts";
 import type { SlackApi } from "./slack-client.ts";
 import type { SlackFileRef } from "./slack-events.ts";
 
@@ -28,20 +29,6 @@ export class SlackAttachmentError extends Error {
     super(message);
     this.name = "SlackAttachmentError";
   }
-}
-
-function displayName(name: string | undefined, fallback: string): string {
-  const base = (name ?? "").replace(/\\/g, "/").split("/").pop() ?? "";
-  const safe = Array.from(base, (character) => {
-    const code = character.charCodeAt(0);
-    return code <= 31 || code === 127 || "<>:\"|?*".includes(character) ? "_" : character;
-  }).join("");
-  const cleaned = safe
-    .replace(/^\.+/, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  const bounded = Array.from(cleaned).slice(0, 180).join("");
-  return bounded || fallback;
 }
 
 /** Stable upload id so a retry after a crash reuses the same committed file
@@ -75,7 +62,7 @@ export async function downloadSlackAttachments(input: {
       const info = await input.api.filesInfo(ref.id);
       const mime = (info.file.mimetype ?? ref.mimetype ?? "").split(";")[0]!.trim().toLowerCase();
       if (!mime) throw new SlackAttachmentError("attachment has no content type");
-      const isImage = extensionForMime(mime) !== null;
+      const isImage = imageExtensionForMime(mime) !== null;
       const supported = isImage || extensionForFileMime(mime) !== null;
       if (!supported) throw new SlackAttachmentError(`${mime} files are not supported`);
       const cap = isImage ? IMAGE_MAX_BYTES : maxBytesForMime(mime);
@@ -84,7 +71,7 @@ export async function downloadSlackAttachments(input: {
       }
       const url = info.file.url_private_download ?? info.file.url_private;
       if (!url) throw new SlackAttachmentError("Slack did not provide a downloadable file");
-      const name = displayName(info.file.name ?? info.file.title ?? ref.name, "attachment");
+      const name = safeAttachmentName(info.file.name ?? info.file.title ?? ref.name, "attachment");
       const uploadId = attachmentUploadId(ref.id);
 
       if (isImage) {

@@ -3,15 +3,16 @@
 // uses (realpath containment, O_NOFOLLOW, size cap), then copied into the
 // private attachment store, so the chat never needs to reach into a bot's
 // workspace afterwards.
-import { basename, posix } from "node:path";
+import { basename } from "node:path";
 import {
   extensionForFileMime,
-  extensionForMime,
+  imageExtensionForMime,
   IMAGE_MAX_BYTES,
   maxBytesForMime,
   saveFile,
   saveImage,
 } from "./attachments.ts";
+import { safeAttachmentName } from "./attachment-name.ts";
 import { mimeFor, openMessageFile } from "./message-file.ts";
 import type { Message } from "./store.ts";
 
@@ -23,14 +24,6 @@ export const ATTACH_SUPPORTED_TYPES =
 
 function statusError(status: number, message: string): Error & { status: number } {
   return Object.assign(new Error(message), { status });
-}
-
-/** A display name for the chat: the model's suggestion if it gave one, else
- * the file's own name. Directory parts are dropped, never trusted. */
-function displayNameFor(requested: string | undefined, fallback: string): string {
-  const cleaned = requested?.trim().replace(/\\/g, "/");
-  const name = cleaned ? posix.basename(cleaned) : "";
-  return name || fallback;
 }
 
 export interface SaveBotAttachmentInput {
@@ -55,8 +48,8 @@ export async function saveBotAttachment(input: SaveBotAttachmentInput): Promise<
   const file = await openMessageFile(requested, input.roots);
   try {
     const mime = mimeFor(file.name);
-    const name = displayNameFor(input.name, file.name);
-    if (extensionForMime(mime)) {
+    const name = safeAttachmentName(input.name, file.name);
+    if (imageExtensionForMime(mime)) {
       if (file.bytes > IMAGE_MAX_BYTES) throw statusError(413, `image exceeds ${IMAGE_MAX_BYTES} bytes`);
       const saved = saveImage(await file.handle.readFile(), mime);
       return { attachment: { kind: "image", path: saved.path, mime: saved.mime }, bytes: saved.bytes, sourcePath: file.path };

@@ -53,7 +53,7 @@ const {
   cleanupStaleAttachmentPartials,
   deleteAttachment,
   extensionForFileMime,
-  extensionForMime,
+  imageExtensionForMime,
   isMediaFileName,
   maxBytesForMime,
   parseAudioRange,
@@ -79,23 +79,23 @@ function resetDir() {
 const UPLOAD_A = "11111111-1111-4111-8111-111111111111";
 const UPLOAD_B = "22222222-2222-4222-8222-222222222222";
 
-describe("extensionForMime", () => {
+describe("imageExtensionForMime", () => {
   it("maps the accepted image mimes to extensions", () => {
-    expect(extensionForMime("image/png")).toBe(".png");
-    expect(extensionForMime("image/jpeg")).toBe(".jpg");
-    expect(extensionForMime("image/gif")).toBe(".gif");
-    expect(extensionForMime("image/webp")).toBe(".webp");
+    expect(imageExtensionForMime("image/png")).toBe(".png");
+    expect(imageExtensionForMime("image/jpeg")).toBe(".jpg");
+    expect(imageExtensionForMime("image/gif")).toBe(".gif");
+    expect(imageExtensionForMime("image/webp")).toBe(".webp");
   });
 
   it("tolerates parameters and casing", () => {
-    expect(extensionForMime("Image/PNG; charset=binary")).toBe(".png");
-    expect(extensionForMime("  image/webp  ")).toBe(".webp");
+    expect(imageExtensionForMime("Image/PNG; charset=binary")).toBe(".png");
+    expect(imageExtensionForMime("  image/webp  ")).toBe(".webp");
   });
 
   it("refuses everything else — including svg, which executes script", () => {
-    expect(extensionForMime("image/svg+xml")).toBeNull();
-    expect(extensionForMime("text/plain")).toBeNull();
-    expect(extensionForMime(undefined)).toBeNull();
+    expect(imageExtensionForMime("image/svg+xml")).toBeNull();
+    expect(imageExtensionForMime("text/plain")).toBeNull();
+    expect(imageExtensionForMime(undefined)).toBeNull();
   });
 });
 

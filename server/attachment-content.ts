@@ -1,7 +1,7 @@
 import {
   IMAGE_MAX_BYTES,
   extensionForFileMime,
-  extensionForMime,
+  imageExtensionForMime,
   maxBytesForMime,
 } from "./attachments.ts";
 
@@ -20,7 +20,6 @@ export type AttachmentContentKind = "image" | "file";
 export interface ValidatedAttachmentContent {
   kind: AttachmentContentKind;
   mime: string;
-  maxBytes: number;
 }
 
 function normalizedMime(mime: string | undefined): string {
@@ -28,7 +27,7 @@ function normalizedMime(mime: string | undefined): string {
 }
 
 function attachmentKind(mime: string): AttachmentContentKind | undefined {
-  if (extensionForMime(mime)) return "image";
+  if (imageExtensionForMime(mime)) return "image";
   if (extensionForFileMime(mime)) return "file";
   return undefined;
 }
@@ -193,7 +192,7 @@ export function validateAttachmentContent(input: {
   if (header.mime.startsWith("text/") || header.mime === "application/json") {
     assertText(input.bytes);
   }
-  return { kind: header.kind, mime: header.mime, maxBytes };
+  return { kind: header.kind, mime: header.mime };
 }
 
 /** Validate the prefix of a streamed upload before any chunk is committed.

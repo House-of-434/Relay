@@ -57,7 +57,7 @@ import {
   attachmentExists,
   cleanupStaleAttachmentPartials,
   deleteAttachment,
-  extensionForMime,
+  imageExtensionForMime,
   IMAGE_MAX_BYTES,
   MAX_ATTACHMENT_FILES,
   maxBytesForMime,
@@ -9095,7 +9095,7 @@ function slackReplyAttachments(
 
   const delegated = receiptsForSourceThread(threadId, cutoff).flatMap((receipt) =>
     (receipt.attachments ?? []).map((ref) => ({
-      kind: ref.kind ?? (extensionForMime(ref.mimeType) ? "image" as const : "file" as const),
+      kind: ref.kind ?? (imageExtensionForMime(ref.mimeType) ? "image" as const : "file" as const),
       path: ref.path,
       name: ref.filename,
       mime: ref.mimeType,
@@ -17260,7 +17260,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       const rawType = Array.isArray(req.headers["content-type"]) ? req.headers["content-type"][0] : req.headers["content-type"];
       const mime = rawType?.split(";")[0]?.trim().toLowerCase();
-      if (!mime || !extensionForMime(mime)) {
+      if (!mime || !imageExtensionForMime(mime)) {
         return json(res, 400, { error: "content-type must be an image type" });
       }
       const rawLength = Array.isArray(req.headers["content-length"])

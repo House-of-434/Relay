@@ -179,7 +179,7 @@ export const FILE_MIMES: Readonly<Record<string, string>> = {
   "application/vnd.oasis.opendocument.presentation": ".odp",
 };
 
-export function extensionForMime(mime: string | undefined): string | null {
+export function imageExtensionForMime(mime: string | undefined): string | null {
   if (!mime) return null;
   return IMAGE_MIMES[mime.split(";")[0]!.trim().toLowerCase()] ?? null;
 }
@@ -622,7 +622,7 @@ export async function saveFile(
  * is never attacker-controlled and never collides; the extension preserves
  * the format the sender claimed. */
 export function saveImage(bytes: Buffer, mime: string, requestedUploadId?: string): SavedAttachment {
-  const ext = extensionForMime(mime);
+  const ext = imageExtensionForMime(mime);
   if (!ext) throw Object.assign(new Error("unsupported image type"), { status: 400 });
   if (bytes.byteLength === 0) throw Object.assign(new Error("empty image"), { status: 400 });
   if (bytes.byteLength > IMAGE_MAX_BYTES) {
