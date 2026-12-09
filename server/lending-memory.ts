@@ -76,13 +76,18 @@ function describe(file: string): string | undefined {
  * undefined: not a folder (absent, never created, a file or a link). */
 type Listing = { key: string; names: ReadonlySet<string>; overflow: boolean };
 const listingCache = new Map<string, Listing>();
+/** A directory's mtime/ctime do not reliably move when an entry is created on
+ * Windows, so a cached listing can outlive the entry that should have
+ * invalidated it (a new AGENTS.md or .mcp.json would be missed). Unix keeps
+ * the cache; Windows lists each time. */
+const LISTING_CACHE_ENABLED = process.platform !== "win32";
 function listing(dir: string, cap: number): Listing | undefined {
   let stat;
   try { stat = lstatSync(dir, { bigint: true, throwIfNoEntry: false }); } catch { return undefined; }
   if (!stat?.isDirectory()) return undefined;
   const key = `${stat.dev}:${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}`;
   const cacheKey = `${cap}\u0000${dir}`;
-  const cached = listingCache.get(cacheKey);
+  const cached = LISTING_CACHE_ENABLED ? listingCache.get(cacheKey) : undefined;
   if (cached?.key === key) return cached;
   const names = new Set<string>();
   let overflow = false;
@@ -100,6 +105,7 @@ function listing(dir: string, cap: number): Listing | undefined {
     names.clear();
   }
   const listed = { key, names, overflow };
+  if (!LISTING_CACHE_ENABLED) return listed;
   if (listingCache.size > 50_000) listingCache.clear();
   listingCache.set(cacheKey, listed);
   return listed;
