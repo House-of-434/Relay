@@ -100,8 +100,13 @@ function gmailGateway(calls: GmailCall[], behaviour: "ok" | "fail" = "ok"): Goog
               id,
               threadId: "thread-1",
               snippet: "hello there",
+              internalDate: String(Date.parse("2026-12-08T20:00:00.000Z")),
               payload: {
-                headers: [{ name: "Subject", value: "Hi" }, { name: "From", value: "someone@example.com" }],
+                headers: [
+                  { name: "Subject", value: "Hi" },
+                  { name: "From", value: "someone@example.com" },
+                  { name: "Date", value: "Wed, 09 Dec 2026 10:00:00 +0000" },
+                ],
               },
             },
           };
@@ -203,6 +208,63 @@ test("the BFF derives the mailbox from the verified actor and refuses any accoun
   assert.equal(calls.every((call) => call.userId === "" || call.userId === USER_ID), true);
   assert.equal(calls.every((call) => call.accountId !== "somebody-elses-account"), true);
   assert.equal(text.includes("refresh-token-for-"), false);
+});
+
+test("a search hit already carries sender, subject and received time", async () => {
+  const { gmail } = await createFixture({
+    accounts: [{ userId: USER_ID, service: "gmail", googleSub: "gmail-sub", email: "one@example.com" }],
+  });
+
+  const response = await gmail(actorAssertion(USER_ID, USER_EMAIL));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { messages: Array<Record<string, unknown>> };
+  assert.deepEqual(body.messages, [{
+    id: "message-1",
+    threadId: "thread-1",
+    from: "someone@example.com",
+    subject: "Hi",
+    // The header says Dec 9; the received time is what "today" must use.
+    date: "Wed, 09 Dec 2026 10:00:00 +0000",
+    receivedAt: "2026-12-08T20:00:00.000Z",
+    snippet: "hello there",
+  }]);
+});
+
+test("one unreadable hit does not fail the whole search", async () => {
+  const notFound = Object.assign(new Error("not found"), { response: { status: 404 } });
+  const gateway = {
+    withClient: async (
+      _userId: string,
+      _service: string,
+      _accountId: string,
+      _scopes: string[],
+      run: (client: unknown) => Promise<unknown>,
+    ) => run({
+      users: {
+        messages: {
+          list: async () => ({ data: { messages: [{ id: "message-1", threadId: "thread-1" }] } }),
+          get: async () => { throw notFound; },
+        },
+      },
+    }),
+  } as unknown as GoogleApiGateway;
+  const { gmail } = await createFixture({
+    gateway,
+    accounts: [{ userId: USER_ID, service: "gmail", googleSub: "gmail-sub", email: "one@example.com" }],
+  });
+
+  const response = await gmail(actorAssertion(USER_ID, USER_EMAIL));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { messages: Array<Record<string, unknown>> };
+  assert.deepEqual(body.messages, [{
+    id: "message-1",
+    threadId: "thread-1",
+    from: null,
+    subject: null,
+    date: null,
+    receivedAt: null,
+    snippet: null,
+  }]);
 });
 
 test("a wrong actor cannot reach another user's Gmail token", async () => {

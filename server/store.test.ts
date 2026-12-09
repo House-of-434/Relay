@@ -1236,20 +1236,49 @@ describe("Store", () => {
       .toEqual(["curator", "mercury", "scout"]);
   });
 
-  it("replaces a released Relay-agent default only when the soul is byte-identical", () => {
+  it("adopts a published default from any earlier release, not just the last one", () => {
+    const store = new Store(selection);
+    const seed = RELAY_AGENT_SEEDS.find((candidate) => candidate.role === "scout")!;
+    const oldest = "Scout default from two releases ago.";
+    const previous = "Scout default from the last release.";
+    const seeds = RELAY_AGENT_SEEDS.map((candidate) =>
+      candidate.role === "scout"
+        ? { ...candidate, replacesSoulHashes: [soulHash(oldest), soulHash(previous)] }
+        : candidate);
+
+    // A record written before soulOrigin existed: hash in the ledger, no flag.
+    const oldBot = store.createBot({ name: "Scout", soul: oldest }, { relayAgent: "scout" });
+    const recentBot = store.createBot({ name: "Scout", soul: previous }, { relayAgent: "scout" });
+    store.patchBotProfile(oldBot.id, { soulOrigin: undefined });
+    store.patchBotProfile(recentBot.id, { soulOrigin: undefined });
+
+    expect(store.migrateRelayAgentSouls(seeds).migrated).toBe(2);
+    expect(store.bot(oldBot.id)?.soul).toBe(seed.profile.soul);
+    expect(store.bot(recentBot.id)?.soul).toBe(seed.profile.soul);
+    expect(store.bot(oldBot.id)?.soulOrigin).toBe("seed");
+  });
+
+  it("keeps a person's soul and never adopts a later default over it", () => {
     const store = new Store(selection);
     const scout = store.seedRelayAgentsForOwner(undefined, RELAY_AGENT_SEEDS).find((bot) => bot.relayAgent === "scout")!;
-    const seed = RELAY_AGENT_SEEDS.find((candidate) => candidate.role === "scout")!;
-    expect(seed.previousSoul).toBeDefined();
-    expect(scout.soul).toBe(seed.profile.soul);
-
-    store.setSoul(scout.id, seed.previousSoul!);
-    store.migrateRelayAgentSouls(RELAY_AGENT_SEEDS);
-    expect(store.bot(scout.id)?.soul).toBe(seed.profile.soul);
-
     store.setSoul(scout.id, "My own Scout instructions.");
-    store.migrateRelayAgentSouls(RELAY_AGENT_SEEDS);
+    expect(store.bot(scout.id)?.soulOrigin).toBe("person");
+
+    expect(store.migrateRelayAgentSouls(RELAY_AGENT_SEEDS)).toEqual({ migrated: 0, customized: 0 });
     expect(store.bot(scout.id)?.soul).toBe("My own Scout instructions.");
+  });
+
+  it("classifies an unknown soul as edited once, then leaves it alone", () => {
+    const store = new Store(selection);
+    const scout = store.createBot({ name: "Scout", soul: "Hand-written Scout." }, { relayAgent: "scout" });
+    store.patchBotProfile(scout.id, { soulOrigin: undefined });
+
+    expect(store.migrateRelayAgentSouls(RELAY_AGENT_SEEDS)).toEqual({ migrated: 0, customized: 1 });
+    expect(store.bot(scout.id)?.soulOrigin).toBe("person");
+    expect(store.bot(scout.id)?.soul).toBe("Hand-written Scout.");
+
+    // The classification is durable: a later boot does not re-count it.
+    expect(store.migrateRelayAgentSouls(RELAY_AGENT_SEEDS)).toEqual({ migrated: 0, customized: 0 });
   });
 
   it("hard-refreshes a stale Relay-agent soul that names retired repository tools", () => {
@@ -1263,10 +1292,13 @@ describe("Store", () => {
 
   it("migrates an old default when the roster seeds on first sight", () => {
     const store = new Store(selection);
-    const scout = store.seedRelayAgentsForOwner(undefined, RELAY_AGENT_SEEDS).find((bot) => bot.relayAgent === "scout")!;
     const seed = RELAY_AGENT_SEEDS.find((candidate) => candidate.role === "scout")!;
-    store.setSoul(scout.id, seed.previousSoul!);
-    store.seedRelayAgentsForOwner(undefined, RELAY_AGENT_SEEDS);
+    const oldSoul = "Scout default from an earlier release.";
+    const scout = store.createBot({ name: "Scout", soul: oldSoul }, { relayAgent: "scout" });
+    store.patchBotProfile(scout.id, { soulOrigin: undefined });
+    const seeds = RELAY_AGENT_SEEDS.map((candidate) =>
+      candidate.role === "scout" ? { ...candidate, replacesSoulHashes: [soulHash(oldSoul)] } : candidate);
+    store.seedRelayAgentsForOwner(undefined, seeds);
     expect(store.bot(scout.id)?.soul).toBe(seed.profile.soul);
   });
 

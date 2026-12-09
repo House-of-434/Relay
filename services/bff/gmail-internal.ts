@@ -26,6 +26,7 @@ const INTERNAL_GMAIL_PATHS = [
 const MAX_QUERY_LENGTH = 512;
 const MAX_MESSAGE_ID_LENGTH = 512;
 const MAX_SUBJECT_LENGTH = 250;
+const MAX_SNIPPET_LENGTH = 512;
 const MAX_ADDRESS_LENGTH = 320;
 const MAX_BODY_LENGTH = 20_000;
 /** A trusted routed reply carries the report in the body, so its limits are
@@ -902,6 +903,23 @@ export async function fetchGmailAttachment(
   return { email: account.email, attachment };
 }
 
+/** Run `fn` over every item with at most `limit` in flight, preserving order.
+ * A Gmail search enrich is one metadata read per hit; 50 sequential round
+ * trips would stall the turn, and 50 parallel ones would spike the quota. */
+async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (;;) {
+      const index = next++;
+      if (index >= items.length) return;
+      results[index] = await fn(items[index]!);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 export async function handleInternalGmail(
   req: IncomingMessage,
   res: ServerResponse,
@@ -971,9 +989,51 @@ export async function handleInternalGmail(
             q: parsed.data.query,
             maxResults: parsed.data.maxResults ?? MAX_LIST_RESULTS,
           });
-          return (response.data.messages ?? []).flatMap((message) => message.id
-            ? [{ id: message.id, threadId: message.threadId }]
-            : []);
+          // A list hit carries only ids, which forces a read per message just to
+          // learn who sent it. Enrich server-side (bounded) so the model can
+          // choose without sampling, and so "today" has a received time that a
+          // misleading Date header cannot contradict.
+          const hits = (response.data.messages ?? []).flatMap((message) => message.id ? [message] : []);
+          return mapBounded(hits, 8, async (message) => {
+            const id = message.id!;
+            try {
+              const detail = await client.users.messages.get({
+                userId: "me",
+                id,
+                format: "metadata",
+                metadataHeaders: ["From", "Subject", "Date"],
+              });
+              const headers = detail.data.payload?.headers ?? [];
+              const header = (name: string): string | null => {
+                const match = headers.find((candidate) => candidate.name?.toLowerCase() === name);
+                return typeof match?.value === "string" ? match.value.slice(0, MAX_SUBJECT_LENGTH) : null;
+              };
+              const internal = Number(detail.data.internalDate);
+              return {
+                id,
+                threadId: message.threadId ?? detail.data.threadId ?? null,
+                from: header("from"),
+                subject: header("subject"),
+                date: header("date"),
+                receivedAt: Number.isFinite(internal) && internal > 0 ? new Date(internal).toISOString() : null,
+                snippet: typeof detail.data.snippet === "string"
+                  ? detail.data.snippet.slice(0, MAX_SNIPPET_LENGTH)
+                  : null,
+              };
+            } catch {
+              // One unreadable hit must not fail the search; its metadata is
+              // reported as absent and the rest still return.
+              return {
+                id,
+                threadId: message.threadId ?? null,
+                from: null,
+                subject: null,
+                date: null,
+                receivedAt: null,
+                snippet: null,
+              };
+            }
+          });
         },
       );
       json(res, 200, { account: { email: account.email }, messages: result });
@@ -1064,6 +1124,9 @@ export async function handleInternalGmail(
             to: headerValue("to"),
             subject: headerValue("subject"),
             date: headerValue("date"),
+            receivedAt: Number.isFinite(Number(response.data.internalDate)) && Number(response.data.internalDate) > 0
+              ? new Date(Number(response.data.internalDate)).toISOString()
+              : null,
             snippet: typeof response.data.snippet === "string"
               ? response.data.snippet.slice(0, MAX_BODY_LENGTH)
               : undefined,
