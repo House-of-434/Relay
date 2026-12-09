@@ -173,6 +173,13 @@ class MeetSession {
    *  draft re-publishes the same segment every few seconds; without this the
    *  same gesture re-fires on every draft until the segment confirms. */
   private lastAvatarKey: string | null = null;
+  /** Resolved by requestStop(); raced against the admission wait so stopping
+   *  during joining releases the room slot immediately instead of after the
+   *  waiting-room timeout. */
+  private readonly stopSignal: Promise<void>;
+  private stopResolve: (() => void) | null = null;
+  /** Capture-loop tick counter for throttled diagnostics (3D FPS sampling). */
+  private loopTick = 0;
   private captureStartMs = 0;
   /** First and last time a remote frame carried above-silence energy. Drives
    * voice-idle end: the clock starts at first voice; 3 quiet minutes after
@@ -195,6 +202,7 @@ class MeetSession {
     this.avatar = config.avatar && descriptor.platform === "google_meet"
       ? new AvatarReactor({ cooldownMs: config.avatarCooldownMs })
       : null;
+    this.stopSignal = new Promise<void>((resolve) => { this.stopResolve = resolve; });
   }
 
   private meetingRow(status: CaptureStatus, extra: Partial<MeetingRow> = {}): MeetingRow {
@@ -339,6 +347,16 @@ class MeetSession {
           if (!existsSync(DEFAULT_AVATAR3D_BUNDLE)) {
             throw new Error(`avatar3d bundle missing at ${DEFAULT_AVATAR3D_BUNDLE} — run: pnpm --filter @relay/scribe-capture build:capture`);
           }
+          // Config BEFORE bundle: the bundle reads it synchronously at load.
+          await this.page.addInitScript({
+            content: `window.__relayAvatar3dConfig = ${JSON.stringify({
+              width: this.config.avatarWidth,
+              height: this.config.avatarHeight,
+              fps: this.config.avatarFps,
+              adaptive: this.config.avatarAdaptive,
+              forceFail: this.config.avatar3dForceFail,
+            })};`,
+          });
           await this.page.addInitScript({ path: DEFAULT_AVATAR3D_BUNDLE });
         } else {
           await this.page.addInitScript({ content: AVATAR_INIT_SCRIPT });
@@ -347,7 +365,7 @@ class MeetSession {
 
       this.status = "joining";
       const { joinMeeting } = await loadVexaJoin();
-      const result = await joinMeeting(this.page, {
+      const joinPromise = joinMeeting(this.page, {
         meetingUrl: this.descriptor.meeting_url,
         platform: this.descriptor.platform,
         botName: "Relay Scribe",
@@ -358,6 +376,17 @@ class MeetSession {
         authenticated: this.descriptor.platform === "google_meet" || this.descriptor.platform === "zoom",
         waitingRoomTimeoutMs: 600_000,
       });
+      // Stop must cancel admission: the vendored polling loop has no cancel
+      // seam and would otherwise hold the room slot for the full timeout.
+      // Racing loses the wait; finalize() then closes the page, which makes
+      // the orphaned join reject into the void (caught below).
+      const result = await raceWithStop(joinPromise, this.stopSignal);
+      if (result === null) {
+        joinPromise.catch(() => { /* page closing under it; expected */ });
+        console.log(`scribe: ${this.descriptor.instance_id} stop during admission; leaving`);
+        await this.finalize("partial");
+        return;
+      }
       if (!result.admitted) {
         this.status = "awaiting_admission";
         this.error = "not admitted within the waiting-room timeout";
@@ -386,7 +415,12 @@ class MeetSession {
       }
       // After the capture lane is running: show the avatar if the in-call
       // camera control is available. Cosmetic, so a failure is logged only.
-      if (this.avatar) await this.enableAvatarCamera();
+      // 3D failure (WebGL/GLB/init) falls back to the 2D face BEFORE the
+      // camera click, so Meet's first getUserMedia hits the working renderer.
+      if (this.avatar) {
+        if (this.config.avatar3d) await this.ensureAvatarRenderer();
+        await this.enableAvatarCamera();
+      }
 
       const deadline = Date.now() + this.config.maxMeetingMs;
       let endedIdle = false;
@@ -399,6 +433,8 @@ class MeetSession {
         if (lane !== "mixed") await this.channelFeedOnce(laneApi(lane));
         else await this.captureTeamsOnce();
         await this.flush(false, "active");
+        this.loopTick += 1;
+        if (this.loopTick % 15 === 0 && this.avatar && this.config.avatar3d) void this.sampleAvatarFps();
         if (lane === "gmeet" && this.config.gmeetProbe) await this.probeTick();
         // Voice-idle end (per-channel gmeet and zoom lanes; not mixed): no remote voice for 3 minutes means
         // the meeting is over whether or not tiles agree; 5 minutes without
@@ -577,6 +613,47 @@ class MeetSession {
 
   // ── Silent avatar (Meet) ──
 
+  /** Probe the 3D renderer before turning the camera on: if the injected
+   *  bundle failed (WebGL unavailable, GLB/init throw), install the 2D face
+   *  instead. Runs before any in-call getUserMedia, so Meet's camera track
+   *  comes from the working renderer. */
+  private async ensureAvatarRenderer(): Promise<void> {
+    if (!this.page) return;
+    try {
+      const ok = await this.page.evaluate(() => {
+        const a = (window as any).__relayAvatar;
+        return typeof a?.play === "function" && a.state?.() !== "failed";
+      });
+      if (ok) return;
+      console.log(`scribe: ${this.descriptor.instance_id} avatar3d unavailable; falling back to 2D`);
+      await this.page.evaluate((script: string) => {
+        // The 2D script guards on an existing __relayAvatar; clear the failed
+        // 3D surface first so the fallback installs cleanly.
+        delete (window as any).__relayAvatar;
+        eval(script);
+      }, AVATAR_INIT_SCRIPT);
+    } catch {
+      // Page may be gone; camera-on below will simply fail cosmetically.
+      console.log(`scribe: ${this.descriptor.instance_id} avatar renderer probe failed`);
+    }
+  }
+
+  /** Periodic 3D render diagnostics (~30s cadence from the capture loop). */
+  private async sampleAvatarFps(): Promise<void> {
+    if (!this.page) return;
+    try {
+      const s = await this.page.evaluate(() => (window as any).__relayAvatar?.fpsStats?.() ?? null) as {
+        rendered: number; avgIntervalMs: number; maxIntervalMs: number; throttleActive: boolean; mode: string;
+      } | null;
+      if (!s) return;
+      const fps = s.avgIntervalMs > 0 ? Math.round((1000 / s.avgIntervalMs) * 10) / 10 : 0;
+      console.log(
+        `scribe: ${this.descriptor.instance_id} avatar3d fps=${fps} rendered=${s.rendered} ` +
+        `avgMs=${s.avgIntervalMs} maxMs=${s.maxIntervalMs} throttle=${s.throttleActive ? "on" : "off"} mode=${s.mode}`,
+      );
+    } catch { /* page gone */ }
+  }
+
   /** Turn the in-call camera on so Meet publishes the injected canvas. The
    *  join flow leaves mic and camera off; only the camera is toggled here and
    *  the mic stays muted (the avatar is silent). */
@@ -730,6 +807,7 @@ class MeetSession {
 
   requestStop(): void {
     this.stopped = true;
+    this.stopResolve?.();
   }
 
   outcome(): StatusOutcome {
@@ -753,6 +831,14 @@ class MeetSession {
   get roomLive(): boolean {
     return this.status === "joining" || this.status === "awaiting_admission" || this.status === "active";
   }
+}
+
+/** Race work against a stop signal: resolves to the work value, or null when
+ *  stop fired first. Work rejections propagate. Extracted pure for tests; the
+ *  session uses it so stopping during admission cancels the wait instead of
+ *  holding the room slot until the waiting-room timeout. */
+export async function raceWithStop<T>(work: Promise<T>, stop: Promise<void>): Promise<T | null> {
+  return Promise.race([work, stop.then(() => null)]);
 }
 
 /** Cross-instance room dedup, extracted pure for tests: the live instance for

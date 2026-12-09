@@ -15,6 +15,8 @@
  */
 import { chromium, type BrowserContext } from "playwright";
 
+import { cleanupStaleChromeLocks } from "./chrome-locks.js";
+
 export interface SharedBrowserOptions {
   profileDir: string;
   headless: boolean;
@@ -42,6 +44,10 @@ export async function sharedBrowserContext(options: SharedBrowserOptions): Promi
   sharedContext = null;
   const launching = (async () => {
     try {
+      // A previous container incarnation may have left stale Singleton locks
+      // that make Chromium exit instantly. Only the real launch path cleans
+      // them (and only when no live Chrome uses the profile).
+      if (!options.launch) cleanupStaleChromeLocks(options.profileDir);
       const launch = options.launch ?? ((launchOptions) => chromium.launchPersistentContext(
         launchOptions.profileDir,
         {

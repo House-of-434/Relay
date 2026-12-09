@@ -3,9 +3,12 @@
  * browser IIFE (see scripts/build-capture.mjs) and injected by the worker when
  * RELAY_SCRIBE_AVATAR_3D=1.
  *
- * Exposes the same `window.__relayAvatar` surface as the 2D avatar
- * (avatar-init.ts): play(gesture), state(), stream(). The worker's reaction
- * engine is renderer-agnostic; this entry only swaps the face behind it.
+ * Exposes `window.__relayAvatar` = { play, state, stream, fpsStats } — the
+ * same surface as the 2D avatar (avatar-init.ts) plus render diagnostics.
+ * The worker's reaction engine is renderer-agnostic.
+ *
+ * Config arrives via `window.__relayAvatar3dConfig` (worker-injected before
+ * this bundle): { width, height, fps, adaptive, forceFail }.
  *
  * Upstream: github.com/joeblau/broski via Developer/workshop/broski-persona-web
  * (web/ port). That source carries no license file — confirm before shipping
@@ -13,18 +16,55 @@
  */
 import { createPersona } from "../../../third_party/broski-persona-web/src/persona.js";
 
+export interface AvatarFpsStats {
+  /** Persona frame callbacks presented to the throttle since last read. */
+  callbacks: number;
+  /** Renders actually executed since last read. */
+  rendered: number;
+  avgIntervalMs: number;
+  maxIntervalMs: number;
+  /** True when the throttle deferred at least one callback in this window. */
+  throttleActive: boolean;
+  mode: "gesture" | "listening" | "idle";
+}
+
+interface Avatar3dConfig {
+  width?: number;
+  height?: number;
+  fps?: number;
+  adaptive?: boolean;
+  forceFail?: boolean;
+}
+
 declare global {
   interface Window {
+    __relayAvatar3dConfig?: Avatar3dConfig;
     __relayAvatar?: {
       play: (name: string) => void;
       state: () => string;
       stream: () => MediaStreamTrack | null;
+      fpsStats: () => AvatarFpsStats;
     };
   }
 }
 
+const cfg: Required<Avatar3dConfig> = {
+  width: window.__relayAvatar3dConfig?.width ?? 480,
+  height: window.__relayAvatar3dConfig?.height ?? 270,
+  fps: window.__relayAvatar3dConfig?.fps ?? 24,
+  adaptive: window.__relayAvatar3dConfig?.adaptive ?? true,
+  forceFail: window.__relayAvatar3dConfig?.forceFail ?? false,
+};
+
+const W = Math.max(160, Math.min(1280, Math.round(cfg.width) || 480));
+const H = Math.max(90, Math.min(720, Math.round(cfg.height) || 270));
+const FPS = Math.max(5, Math.min(60, Math.round(cfg.fps) || 24));
+
+type Persona = ReturnType<typeof createPersona>;
+type PersonaGesture = Parameters<Persona["play"]>[0];
+
 /** Our reaction vocabulary -> Broski gesture clips. */
-const GESTURE_MAP: Record<string, Parameters<ReturnType<typeof createPersona>["play"]>[0]> = {
+const GESTURE_MAP: Record<string, PersonaGesture> = {
   listen: "listen",
   nod: "nod",
   happy: "smile",
@@ -32,58 +72,112 @@ const GESTURE_MAP: Record<string, Parameters<ReturnType<typeof createPersona>["p
   thinking: "think",
 };
 
-const W = 480;
-const H = 270;
-const FPS = 24;
+// --- Adaptive render policy -------------------------------------------------
+// Gesture active: cfg.fps. Listening (recent gesture/play): 15. Idle: 12.
+// Static pause is intentionally NOT implemented: freezing the engine clock
+// risks a large-dt spring jump on resume, and a frozen canvas track reads as
+// a stalled camera. 12fps idle keeps the track alive at low cost.
+let gestureUntil = 0;
+let lastPlayAt = 0;
 
-// Cap ONLY the persona's own render loop (`frame`) at the capture rate.
-// Software WebGL rendering every animation frame was ~165% CPU on the VM;
-// Meet samples the track at FPS, so renders between samples are waste.
-// A global throttle starved Meet's lobby (measured), so non-persona
-// callbacks pass through untouched. Keyed by callback identity because the
+function currentMode(now: number): "gesture" | "listening" | "idle" {
+  if (!cfg.adaptive) return "gesture";
+  if (now < gestureUntil) return "gesture";
+  if (now - lastPlayAt < 10_000) return "listening";
+  return "idle";
+}
+
+function targetFps(now: number): number {
+  if (!cfg.adaptive) return FPS;
+  const mode = currentMode(now);
+  if (mode === "gesture") return FPS;
+  if (mode === "listening") return Math.min(15, FPS);
+  return Math.min(12, FPS);
+}
+
+// --- Scoped rAF throttle + FPS stats ---------------------------------------
+// Only the persona's own `frame` callback is throttled; every other callback
+// (Meet's rendering) passes through untouched. A global throttle starved the
+// Meet lobby in round-1 testing. Keyed by callback identity because the
 // persona re-registers the same `frame` function every tick.
+let statCallbacks = 0;
+let statRendered = 0;
+let statIntervalSum = 0;
+let statIntervalMax = 0;
+let statIntervalN = 0;
+let lastRenderAt = 0;
+
 const origRaf = window.requestAnimationFrame.bind(window);
 const lastByCb = new WeakMap<FrameRequestCallback, number>();
 window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
   if (cb.name !== "frame") return origRaf(cb);
   const step = (t: number) => {
+    statCallbacks += 1;
+    const now = performance.now();
+    const interval = 1000 / targetFps(now);
     const last = lastByCb.get(cb) ?? 0;
-    if (t - last >= 1000 / FPS) {
-      lastByCb.set(cb, t);
-      cb(t);
-    } else {
+    if (t - last < interval) {
       origRaf(step);
+      return;
     }
+    lastByCb.set(cb, t);
+    if (lastRenderAt > 0) {
+      const dt = now - lastRenderAt;
+      statIntervalSum += dt;
+      statIntervalMax = Math.max(statIntervalMax, dt);
+      statIntervalN += 1;
+    }
+    lastRenderAt = now;
+    statRendered += 1;
+    cb(t);
   };
   return origRaf(step);
 }) as typeof window.requestAnimationFrame;
 
-// Created lazily on the first video getUserMedia request. Creating the
-// WebGL persona (GLB parse + shader compile + render loop) during page load
-// starves the Meet lobby on software WebGL — the join CTA never rendered in
-// time. Until then play() just records the latest gesture.
-type Persona = ReturnType<typeof createPersona>;
-let persona: Persona | null = null;
-let current = "listen";
-
-function ensurePersona(): Persona {
-  if (!persona) {
-    persona = createPersona(canvas, { width: W, height: H, pixelRatio: 1 });
-    persona.setState("listening");
-    const g = GESTURE_MAP[current];
-    if (g && current !== "listen") persona.play(g);
-  }
-  return persona;
+function fpsStats(): AvatarFpsStats {
+  const stats: AvatarFpsStats = {
+    callbacks: statCallbacks,
+    rendered: statRendered,
+    avgIntervalMs: statIntervalN ? Math.round((statIntervalSum / statIntervalN) * 10) / 10 : 0,
+    maxIntervalMs: Math.round(statIntervalMax * 10) / 10,
+    throttleActive: statRendered > 0 && statCallbacks > statRendered,
+    mode: currentMode(performance.now()),
+  };
+  statCallbacks = 0;
+  statRendered = 0;
+  statIntervalSum = 0;
+  statIntervalMax = 0;
+  statIntervalN = 0;
+  return stats;
 }
 
+// --- Persona lifecycle (lazy) ----------------------------------------------
 const canvas = document.createElement("canvas");
 canvas.width = W;
 canvas.height = H;
 
-// Media: the avatar is the camera; audio is silence (the bot stays muted).
+let persona: Persona | null = null;
+let personaFailed = false;
+let current = "listen";
+
+function ensurePersona(): Persona {
+  if (persona) return persona;
+  if (cfg.forceFail) throw new Error("forced 3D failure (RELAY_SCRIBE_AVATAR_3D_FORCE_FAIL=1)");
+  persona = createPersona(canvas, { width: W, height: H, pixelRatio: 1 });
+  persona.setState("listening");
+  const g = GESTURE_MAP[current];
+  if (g && current !== "listen") persona.play(g);
+  return persona;
+}
+
+// --- Media: the avatar is the camera; audio is silence (bot stays muted) ---
 let avatarStream: MediaStream | null = null;
 function videoTrack(): MediaStreamTrack | null {
-  ensurePersona();
+  try {
+    ensurePersona();
+  } catch {
+    personaFailed = true;
+  }
   if (!avatarStream) avatarStream = canvas.captureStream(FPS);
   let track = avatarStream.getVideoTracks()[0];
   // The join flow toggles the camera off, which can end the track; a stopped
@@ -103,12 +197,12 @@ function silentAudio(): MediaStreamTrack | null {
       const AC = window.AudioContext || (window as any).webkitAudioContext;
       audioCtx = new AC();
     }
-    if (audioCtx.state === "suspended") void audioCtx.resume().catch(() => {});
+    if (audioCtx!.state === "suspended") void audioCtx!.resume().catch(() => {});
     const existing = audioDest?.stream.getAudioTracks()[0];
     if (!existing || existing.readyState === "ended") {
-      audioDest = audioCtx.createMediaStreamDestination();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
+      audioDest = audioCtx!.createMediaStreamDestination();
+      const osc = audioCtx!.createOscillator();
+      const gain = audioCtx!.createGain();
       gain.gain.value = 0;
       osc.connect(gain);
       gain.connect(audioDest);
@@ -168,10 +262,20 @@ window.__relayAvatar = {
     const gesture = GESTURE_MAP[name];
     if (!gesture) return;
     current = name;
+    const now = performance.now();
+    lastPlayAt = now;
+    gestureUntil = now + 1800;
     // Before first camera use the persona does not exist yet; ensurePersona
-    // replays the latest gesture when it is created.
-    persona?.play(gesture);
+    // replays the latest gesture when it is created. After a failure the
+    // worker-side fallback (2D) owns __relayAvatar, so this is inert.
+    try {
+      persona?.play(gesture);
+    } catch {
+      personaFailed = true;
+      persona = null;
+    }
   },
-  state: () => current,
+  state: () => (personaFailed ? "failed" : current),
   stream: videoTrack,
+  fpsStats,
 };
