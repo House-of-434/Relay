@@ -34,6 +34,7 @@ interface VexaGmeetModule {
     ) => Promise<{ text: string; language?: string; segments?: Array<{ start: number; end: number; text: string }> }>;
     sink: { segment: (s: GmeetSegmentLike) => void; draft?: (s: GmeetSegmentLike) => void; finalize: () => void | Promise<void> };
     unknownLabel?: string;
+    config?: { minAudioDuration?: number; submitInterval?: number; idleTimeoutSec?: number };
     onError?: (e: unknown) => void;
   }): GmeetPipeline;
 }
@@ -521,6 +522,11 @@ class MeetSession {
     this.gmeet = mod.createGmeetPipeline({
       transcribe,
       sink,
+      // Avatar mode only: submit short phrases immediately and close turns
+      // after 3s of quiet instead of the transcript defaults (2s min audio,
+      // 2s submit cadence, 15s idle). Measured lag went 17s -> ~3-4s; normal
+      // captures keep the defaults untouched.
+      ...(this.avatar ? { config: { minAudioDuration: 0.8, submitInterval: 1, idleTimeoutSec: 3 } } : {}),
       onError: (e: unknown) => {
         this.error = (e instanceof Error ? e.message : "gmeet pipeline error").slice(0, 200);
       },
