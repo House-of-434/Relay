@@ -36,6 +36,28 @@ const W = 480;
 const H = 270;
 const FPS = 24;
 
+// Cap ONLY the persona's own render loop (`frame`) at the capture rate.
+// Software WebGL rendering every animation frame was ~165% CPU on the VM;
+// Meet samples the track at FPS, so renders between samples are waste.
+// A global throttle starved Meet's lobby (measured), so non-persona
+// callbacks pass through untouched. Keyed by callback identity because the
+// persona re-registers the same `frame` function every tick.
+const origRaf = window.requestAnimationFrame.bind(window);
+const lastByCb = new WeakMap<FrameRequestCallback, number>();
+window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+  if (cb.name !== "frame") return origRaf(cb);
+  const step = (t: number) => {
+    const last = lastByCb.get(cb) ?? 0;
+    if (t - last >= 1000 / FPS) {
+      lastByCb.set(cb, t);
+      cb(t);
+    } else {
+      origRaf(step);
+    }
+  };
+  return origRaf(step);
+}) as typeof window.requestAnimationFrame;
+
 // Created lazily on the first video getUserMedia request. Creating the
 // WebGL persona (GLB parse + shader compile + render loop) during page load
 // starves the Meet lobby on software WebGL — the join CTA never rendered in
