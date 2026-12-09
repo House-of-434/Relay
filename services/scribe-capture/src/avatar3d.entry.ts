@@ -95,16 +95,16 @@ function targetFps(now: number): number {
   return Math.min(12, FPS);
 }
 
-// --- Render gate (WebGL draw-call level) -----------------------------------
-// Round-2 finding: gating via requestAnimationFrame does NOT engage inside
-// Meet — the page replaces/wraps rAF after our bundle loads, so the persona's
-// passes through untouched (rendered=0 in page stats while CPU stayed high).
-// Gating the GL draw calls themselves cannot be bypassed that way: the
-// persona issues one body drawArrays + one head drawElements per frame, and
-// dropping both drops the frame's fragment cost while the engine pose still
-// advances. Inert unless the persona is active, so Meet's own GL (if any)
-// is untouched.
+// --- Render gate (WebGL frame level) ---------------------------------------
+// Round-2 findings: gating via requestAnimationFrame does NOT engage inside
+// Meet — the page replaces/wraps rAF after our bundle loads. Gating draw
+// calls alone glitches: the renderer clears the canvas BEFORE drawing, so
+// dropped draws still presented blank frames (figure strobing). The gate
+// therefore decides at gl.clear() (the frame opener): a dropped frame drops
+// clear+body+head together and the last presented frame stays on the canvas.
+// Inert unless the persona is active, so Meet's own GL (if any) is untouched.
 let personaActive = false;
+let frameOpen = false;
 let statCallbacks = 0;
 let statRendered = 0;
 let statIntervalSum = 0;
@@ -112,42 +112,37 @@ let statIntervalMax = 0;
 let statIntervalN = 0;
 let lastRenderAt = 0;
 
-function gateAllows(now: number): boolean {
-  const interval = 1000 / targetFps(now);
-  const since = now - lastRenderAt;
-  // Same-frame burst (body+head draws back-to-back) always passes together.
-  if (lastRenderAt > 0 && since < 5) return true;
-  if (since < interval) return false;
-  if (lastRenderAt > 0) {
-    statIntervalSum += since;
-    statIntervalMax = Math.max(statIntervalMax, since);
-    statIntervalN += 1;
-  }
-  lastRenderAt = now;
-  statRendered += 1;
-  return true;
-}
-
 const GLproto = typeof WebGL2RenderingContext !== "undefined" ? WebGL2RenderingContext.prototype : null;
 if (GLproto && !(GLproto as any).__relayGateInstalled) {
   (GLproto as any).__relayGateInstalled = true;
+  const origClear = GLproto.clear;
   const origDrawArrays = GLproto.drawArrays;
   const origDrawElements = GLproto.drawElements;
-  GLproto.drawArrays = function (this: WebGL2RenderingContext, ...args: Parameters<typeof origDrawArrays>) {
-    if (!personaActive) return origDrawArrays.apply(this, args);
+  GLproto.clear = function (this: WebGL2RenderingContext, ...args: Parameters<typeof origClear>) {
+    if (!personaActive) return origClear.apply(this, args);
     statCallbacks += 1;
-    if (!gateAllows(performance.now())) return;
-    return origDrawArrays.apply(this, args);
+    const now = performance.now();
+    const interval = 1000 / targetFps(now);
+    if (lastRenderAt > 0 && now - lastRenderAt < interval) {
+      frameOpen = false;
+      return;
+    }
+    if (lastRenderAt > 0) {
+      const dt = now - lastRenderAt;
+      statIntervalSum += dt;
+      statIntervalMax = Math.max(statIntervalMax, dt);
+      statIntervalN += 1;
+    }
+    lastRenderAt = now;
+    statRendered += 1;
+    frameOpen = true;
+    return origClear.apply(this, args);
+  };
+  GLproto.drawArrays = function (this: WebGL2RenderingContext, ...args: Parameters<typeof origDrawArrays>) {
+    if (!personaActive || frameOpen) return origDrawArrays.apply(this, args);
   };
   GLproto.drawElements = function (this: WebGL2RenderingContext, ...args: Parameters<typeof origDrawElements>) {
-    if (!personaActive) return origDrawElements.apply(this, args);
-    const now = performance.now();
-    // Head draw follows the body draw in the same synchronous frame; pass it
-    // iff the body draw just passed (rendered moments ago). The window must
-    // stay well under the frame interval, or a dropped frame would still
-    // draw the head without its body (visible glitch).
-    if (lastRenderAt > 0 && now - lastRenderAt < 5) return origDrawElements.apply(this, args);
-    return;
+    if (!personaActive || frameOpen) return origDrawElements.apply(this, args);
   };
 }
 
