@@ -6,7 +6,7 @@ import { type BrowserContext, type Page } from "playwright";
 import type { WorkerConfig } from "./config.js";
 import { CAPTURE_INIT_SCRIPT } from "./capture-init.js";
 import { AVATAR_INIT_SCRIPT } from "./avatar-init.js";
-import { AvatarReactor } from "./avatar.js";
+import { AvatarReactor, gestureForText } from "./avatar.js";
 import { TEAMS_HINTS_SCRIPT } from "./teams-hints.js";
 import { attributeSegment, splitAtTransitions, type HintInterval } from "./teams-attribution.js";
 import { REMOTE_AUDIO_HOOK } from "./vexa-remote-audio-hook.js";
@@ -166,6 +166,10 @@ class MeetSession {
   private gmeet: GmeetPipeline | null = null;
   /** Silent avatar reactions; null unless avatar mode is on for Meet. */
   private readonly avatar: AvatarReactor | null;
+  /** `<speaker_key>:<start>|<gesture>` of the last fired reaction. A growing
+   *  draft re-publishes the same segment every few seconds; without this the
+   *  same gesture re-fires on every draft until the segment confirms. */
+  private lastAvatarKey: string | null = null;
   private captureStartMs = 0;
   /** First and last time a remote frame carried above-silence energy. Drives
    * voice-idle end: the clock starts at first voice; 3 quiet minutes after
@@ -501,14 +505,14 @@ class MeetSession {
         const seg = toSegment(s, captureStartSec);
         this.spool.add(seg);
         if (this.config.gmeetProbe) this.probeSegments.push(seg);
-        this.reactToSegment(seg.text);
+        this.reactToSegment(seg.text, `${s.speaker_key ?? ""}:${s.start}`, s.end, "confirmed");
       },
       draft: (s: GmeetSegmentLike): void => {
         // Drafts are reacting-only: never persisted (confirmed segments are the
         // record). A draft publishes seconds before confirmation, which is most
         // of the perceived reaction lag; the reactor cooldown absorbs repeats
         // as the draft text grows.
-        this.reactToSegment(s.text);
+        this.reactToSegment(s.text, `${s.speaker_key ?? ""}:${s.start}`, s.end, "draft");
       },
       finalize: (): void => {
         /* no-op */
@@ -571,12 +575,21 @@ class MeetSession {
     }
   }
 
-  /** Fire-and-forget a gesture for a confirmed segment. Never awaited from the
-   *  pipeline sink and never allowed to break capture. */
-  private reactToSegment(text: string): void {
-    const gesture = this.avatar?.react(text);
-    if (!gesture || !this.page) return;
-    console.log(`scribe: ${this.descriptor.instance_id} avatar ${gesture} <- "${text.trim().slice(0, 80)}"`);
+  /** Fire-and-forget a gesture for a transcript segment (draft or confirmed).
+   *  Deduped per segment+gesture so a growing draft fires once. `lagS` is
+   *  wall-clock now minus the segment's audio end — the reaction latency we
+   *  tune against. Never awaited and never allowed to break capture. */
+  private reactToSegment(text: string, segKey: string, segEndEpochSec: number, kind: "draft" | "confirmed"): void {
+    if (!this.avatar || !this.page) return;
+    const candidate = gestureForText(text);
+    if (!candidate) return;
+    const dedupeKey = `${segKey}|${candidate}`;
+    if (dedupeKey === this.lastAvatarKey) return;
+    const gesture = this.avatar.react(text);
+    if (!gesture) return;
+    this.lastAvatarKey = dedupeKey;
+    const lagS = Math.round((Date.now() / 1000 - segEndEpochSec) * 10) / 10;
+    console.log(`scribe: ${this.descriptor.instance_id} avatar ${gesture} (${kind}, lag=${lagS}s) <- "${text.trim().slice(0, 80)}"`);
     void this.page
       .evaluate((g) => (window as any).__relayAvatar?.play?.(g), gesture)
       .catch(() => { /* page gone or avatar not installed */ });
