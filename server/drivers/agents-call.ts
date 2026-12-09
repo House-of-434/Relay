@@ -1117,14 +1117,39 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
       typeof value === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
     const addressList = (value: unknown): string[] | undefined =>
       Array.isArray(value) && value.length <= 20 && value.every(isEmail) ? value : undefined;
+    const textWithin = (value: unknown, max: number): string | undefined =>
+      typeof value === "string" && value.trim() && value.length <= max ? value : undefined;
+    const attachmentList = (value: unknown): Array<Record<string, string>> | undefined => {
+      if (!Array.isArray(value) || value.length > 10) return undefined;
+      const out: Array<Record<string, string>> = [];
+      for (const entry of value) {
+        if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return undefined;
+        const item = entry as Record<string, unknown>;
+        if (item.source === "attachment") {
+          const ref = textWithin(item.ref, 255);
+          const filename = item.filename === undefined ? undefined : textWithin(item.filename, 255);
+          if (!ref || (item.filename !== undefined && !filename)) return undefined;
+          out.push({ source: "attachment", ref, ...(filename ? { filename } : {}) });
+        } else if (item.source === "inbound") {
+          const messageId = textWithin(item.messageId, 512);
+          const attachmentId = textWithin(item.attachmentId, 512);
+          if (!messageId || !attachmentId) return undefined;
+          out.push({ source: "inbound", messageId, attachmentId });
+        } else {
+          return undefined;
+        }
+      }
+      return out;
+    };
     const to = addressList(args.to);
     const cc = args.cc === undefined ? [] : addressList(args.cc);
     const bcc = args.bcc === undefined ? [] : addressList(args.bcc);
+    const attachments = args.attachments === undefined ? [] : attachmentList(args.attachments);
     const subject = typeof args.subject === "string" ? args.subject.trim() : "";
     const body = typeof args.body === "string" ? args.body : "";
-    if (!to?.length || !cc || !bcc || !subject || subject.length > 250
+    if (!to?.length || !cc || !bcc || !attachments || !subject || subject.length > 250
       || !body.trim() || body.length > 20_000) {
-      return { text: "propose_email needs 1-20 valid 'to' addresses and a subject (1-250 chars) plus body (1-20000 chars); cc and bcc are optional address arrays.", isError: true };
+      return { text: "propose_email needs 1-20 valid 'to' addresses and a subject (1-250 chars) plus body (1-20000 chars); cc and bcc are optional address arrays, and attachments optional (max 10, each with a ref or messageId and attachmentId).", isError: true };
     }
     const r = await api("/api/internal/connector-action-requests", {
       method: "POST",
@@ -1138,6 +1163,7 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
           ...(bcc.length ? { bcc } : {}),
           subject,
           body,
+          ...(attachments.length ? { attachments } : {}),
         },
         reason: args.reason,
       }),

@@ -209,6 +209,60 @@ describe("propose_email", () => {
     ]);
     expect(result.text).toContain("not been applied yet");
   });
+
+  it("forwards attachments to the request in the tool's flat shape", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const ctx = context({
+      client: {
+        api: async (path, init) => {
+          calls.push({ path, body: JSON.parse(String(init?.body)) });
+          return { requestId: "req-1", summary: "card-shown" };
+        },
+        apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+      },
+    });
+    const result = await callTool("propose_email", {
+      to: ["bomboclatt@example.test"],
+      subject: "Q3 report",
+      body: "Attached.",
+      attachments: [
+        { source: "attachment", ref: "3f2504e0-4f89-41d3-9a0c-0305e82c3301.pdf", filename: "Q3 report.pdf", extra: "ignored" },
+        { source: "inbound", messageId: "message-1", attachmentId: "attachment-1" },
+      ],
+      reason: "You asked me to send it.",
+    }, ctx);
+    expect(result.isError).toBeFalsy();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.body.target.attachments).toEqual([
+      { source: "attachment", ref: "3f2504e0-4f89-41d3-9a0c-0305e82c3301.pdf", filename: "Q3 report.pdf" },
+      { source: "inbound", messageId: "message-1", attachmentId: "attachment-1" },
+    ]);
+  });
+
+  it("rejects malformed or oversized attachment lists without proposing", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const ctx = context({
+      client: {
+        api: async (path, init) => {
+          calls.push({ path, body: JSON.parse(String(init?.body)) });
+          return {};
+        },
+        apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+      },
+    });
+    const draft = { to: ["bomboclatt@example.test"], subject: "Coffee?", body: "Hi", reason: "Coffee." };
+    for (const attachments of [
+      [{ source: "attachment" }],
+      [{ source: "inbound", messageId: "m-1" }],
+      [{ source: "url", ref: "x.pdf" }],
+      Array.from({ length: 11 }, () => ({ source: "attachment", ref: "x.pdf" })),
+    ]) {
+      const result = await callTool("propose_email", { ...draft, attachments }, ctx);
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("attachments optional");
+    }
+    expect(calls).toEqual([]);
+  });
 });
 
 describe("propose_deep_research", () => {

@@ -24,6 +24,9 @@ const MAX_STORED = 1_000;
 const STORE_VERSION = 1;
 const MAX_EMAILS = 20;
 const MAX_ADDRESS = 320;
+const MAX_ATTACHMENTS = 10;
+const MAX_ATTACHMENT_REF = 255;
+const MAX_ATTACHMENT_ID = 512;
 const MAX_DISPLAY_ATTENDEES = 10;
 /** Enough of an email body to review the draft on a card. */
 const MAX_DISPLAY_BODY = 4_000;
@@ -60,12 +63,45 @@ export interface CalendarInviteTarget {
   createMeet?: boolean;
 }
 
+/** A file attached to an outgoing email. The flat shape matches the
+ * gmail_send_email tool so an agent can pass through what attach_file or
+ * gmail_read returned; only the fields that source needs are kept. */
+export type EmailSendAttachment =
+  | { source: "attachment"; ref: string; filename?: string }
+  | { source: "inbound"; messageId: string; attachmentId: string };
+
+const emailAttachmentSchema = z.object({
+  source: z.enum(["attachment", "inbound"]),
+  ref: z.string().min(1).max(MAX_ATTACHMENT_REF).optional(),
+  filename: z.string().min(1).max(MAX_ATTACHMENT_REF).optional(),
+  messageId: z.string().min(1).max(MAX_ATTACHMENT_ID).optional(),
+  attachmentId: z.string().min(1).max(MAX_ATTACHMENT_ID).optional(),
+}).strict().superRefine((attachment, ctx) => {
+  if (attachment.source === "attachment" && !attachment.ref) {
+    ctx.addIssue({ code: "custom", message: 'an attachment needs a ref from attach_file' });
+  }
+  if (attachment.source === "inbound" && (!attachment.messageId || !attachment.attachmentId)) {
+    ctx.addIssue({ code: "custom", message: "an inbound attachment needs messageId and attachmentId" });
+  }
+}).transform((attachment): EmailSendAttachment => attachment.source === "attachment"
+  ? {
+    source: "attachment",
+    ref: attachment.ref!,
+    ...(attachment.filename ? { filename: attachment.filename } : {}),
+  }
+  : {
+    source: "inbound",
+    messageId: attachment.messageId!,
+    attachmentId: attachment.attachmentId!,
+  });
+
 const emailSendSchema = z.object({
   to: z.array(email).min(1).max(MAX_EMAILS),
   cc: z.array(email).max(MAX_EMAILS).optional(),
   bcc: z.array(email).max(MAX_EMAILS).optional(),
   subject: z.string().min(1).max(250),
   body: z.string().min(1).max(20_000),
+  attachments: z.array(emailAttachmentSchema).max(MAX_ATTACHMENTS).optional(),
 }).strict();
 
 export interface EmailSendTarget {
@@ -74,6 +110,7 @@ export interface EmailSendTarget {
   bcc?: string[];
   subject: string;
   body: string;
+  attachments?: EmailSendAttachment[];
 }
 
 export type ConnectorActionKind = "calendar-invite" | "email-send";
@@ -105,6 +142,16 @@ function attendeeNames(attendees: string[]): string {
   return rest > 0 ? `${shown.join(", ")} and ${rest} more` : shown.join(", ");
 }
 
+/** A name the model supplied is display text, never a path: reduce it to one
+ * basename and fall back to the store ref (already an opaque basename) or an
+ * ordinal for inbound files, which carry no display name. */
+function attachmentDisplayName(attachment: EmailSendAttachment, index: number): string {
+  const requested = attachment.source === "attachment" ? attachment.filename : undefined;
+  const name = (requested ?? "").replace(/\\/g, "/").split("/").pop()?.trim();
+  const fallback = attachment.source === "attachment" ? attachment.ref : `attachment ${index + 1}`;
+  return (name || fallback).slice(0, MAX_ATTACHMENT_REF);
+}
+
 export function connectorActionDisplay(action: {
   kind: ConnectorActionKind;
   target: ConnectorActionTarget;
@@ -118,13 +165,16 @@ export function connectorActionDisplay(action: {
     const to = attendeeNames(mail.to);
     const cc = mail.cc?.length ? `\nCc: ${attendeeNames(mail.cc)}` : "";
     const bcc = mail.bcc?.length ? `\nBcc: ${attendeeNames(mail.bcc)}` : "";
+    const attachments = mail.attachments?.length
+      ? `\nAttachments (${mail.attachments.length}): ${mail.attachments.map(attachmentDisplayName).join(", ")}`
+      : "";
     const body = mail.body.length > MAX_DISPLAY_BODY
       ? `${mail.body.slice(0, MAX_DISPLAY_BODY)}\n…(truncated for display; the full body is sent)`
       : mail.body;
     return {
       title: "Send this email?",
       subtitle: `${mail.subject} · to ${to}`,
-      detail: `To: ${to}${cc}${bcc}\nSubject: ${mail.subject}\n\n${body}\n\nConfirming sends it from your connected Gmail. Nothing is sent until you confirm.`,
+      detail: `To: ${to}${cc}${bcc}\nSubject: ${mail.subject}${attachments}\n\n${body}\n\nConfirming sends it from your connected Gmail. Nothing is sent until you confirm.`,
     };
   }
   const invite = action.target as CalendarInviteTarget;
@@ -136,6 +186,37 @@ export function connectorActionDisplay(action: {
     title: "Confirm event and invitations",
     subtitle: `${invite.summary} · ${invite.when}`,
     detail: `Attendees (${invite.attendees.length}): ${attendeeNames(invite.attendees)}\n\nConfirming creates this on your primary calendar and Google emails invitations to ${guests}.${meet}`,
+  };
+}
+
+/** The Tool Layer arguments for a confirmed action. Built only from the stored
+ * pending action, never from the wire, so an attachment a browser or Slack
+ * click tried to substitute is not part of the send. */
+export function connectorActionToolArgs(action: PendingConnectorAction): Record<string, unknown> {
+  if (action.kind === "email-send") {
+    const mail = action.target;
+    return {
+      to: mail.to,
+      ...(mail.cc?.length ? { cc: mail.cc } : {}),
+      ...(mail.bcc?.length ? { bcc: mail.bcc } : {}),
+      subject: mail.subject,
+      body: mail.body,
+      ...(mail.attachments?.length ? { attachments: mail.attachments } : {}),
+    };
+  }
+  const invite = action.target;
+  return {
+    summary: invite.summary,
+    start: invite.start,
+    end: invite.end,
+    attendees: invite.attendees,
+    description: invite.description,
+    location: invite.location,
+    timeZone: invite.timeZone,
+    ...(invite.createMeet ? { createMeet: true } : {}),
+    // The confirmation this path verified is what asks Google to email the
+    // guests.
+    notify: "yes",
   };
 }
 

@@ -789,7 +789,7 @@ const toolDefinitions = (externalRuntime: boolean) => [
   {
     name: "propose_email",
     description:
-      "Ask the person to confirm sending an email from their connected Gmail. Put the complete draft in this call: recipients, subject, and the full body exactly as it should be sent. The confirmation card shows the draft and sends nothing until they confirm; on Confirm the email is sent once from their own account. Use this instead of asking for a typed yes, and instead of calling gmail_send_email for a draft the person has not confirmed. Attachments are not supported on this card." + PROPOSAL_OUTCOME,
+      "Ask the person to confirm sending an email from their connected Gmail. Put the complete draft in this call: recipients, subject, the full body exactly as it should be sent, and every attached file. The confirmation card shows the draft and the attachment names and sends nothing until they confirm; on Confirm the email is sent once from their own account. Use this instead of asking for a typed yes, and instead of calling gmail_send_email for a draft the person has not confirmed. Attachments use the same flat shape as gmail_send_email: a file you made is {source: \"attachment\", ref} from attach_file; a file from a message you read is {source: \"inbound\", messageId, attachmentId} from gmail_read. Up to 10 files, 20 MB each, 25 MB total. Never pass a filesystem path." + PROPOSAL_OUTCOME,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -799,6 +799,23 @@ const toolDefinitions = (externalRuntime: boolean) => [
         bcc: { type: "array", maxItems: 20, items: { type: "string", maxLength: 320 }, description: "Bcc addresses." },
         subject: { type: "string", minLength: 1, maxLength: 250, description: "Subject line, shown on the card." },
         body: { type: "string", minLength: 1, maxLength: 20000, description: "The complete plain-text body, exactly as it should be sent." },
+        attachments: {
+          type: "array",
+          maxItems: 10,
+          description: "Files to attach, up to 10 (20 MB each, 25 MB total). Never a filesystem path.",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              source: { type: "string", enum: ["attachment", "inbound"], description: "attachment for an attach_file ref, inbound for a file from gmail_read." },
+              ref: { type: "string", maxLength: 255, description: "The opaque ref attach_file returned; required when source is attachment." },
+              filename: { type: "string", maxLength: 255, description: "Display name shown on the card; optional." },
+              messageId: { type: "string", maxLength: 512, description: "The message gmail_read returned; required when source is inbound." },
+              attachmentId: { type: "string", maxLength: 512, description: "The attachment id gmail_read returned; required when source is inbound." },
+            },
+            required: ["source"],
+          },
+        },
         reason: { type: "string", minLength: 1, maxLength: 500, description: "One sentence the user will see explaining why." },
       },
       required: ["to", "subject", "body", "reason"],
