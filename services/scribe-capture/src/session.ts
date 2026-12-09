@@ -375,7 +375,9 @@ class MeetSession {
       let endedIdle = false;
       let idleFinalStatus: CaptureStatus = "completed";
       while (!this.stopped && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 6000));
+        // 2s drain cadence (was 6s): the drain is most of the reaction lag, and
+        // downstream spool/pipeline work is already gated on its own timers.
+        await new Promise((r) => setTimeout(r, 2000));
         if (this.stopped) break;
         if (lane !== "mixed") await this.channelFeedOnce(laneApi(lane));
         else await this.captureTeamsOnce();
@@ -501,8 +503,12 @@ class MeetSession {
         if (this.config.gmeetProbe) this.probeSegments.push(seg);
         this.reactToSegment(seg.text);
       },
-      draft: (): void => {
-        /* MVP persists confirmed segments only */
+      draft: (s: GmeetSegmentLike): void => {
+        // Drafts are reacting-only: never persisted (confirmed segments are the
+        // record). A draft publishes seconds before confirmation, which is most
+        // of the perceived reaction lag; the reactor cooldown absorbs repeats
+        // as the draft text grows.
+        this.reactToSegment(s.text);
       },
       finalize: (): void => {
         /* no-op */
