@@ -32,39 +32,36 @@ const GESTURE_MAP: Record<string, Parameters<ReturnType<typeof createPersona>["p
   thinking: "think",
 };
 
-const W = 640;
-const H = 360;
+const W = 480;
+const H = 270;
 const FPS = 24;
 
-// The persona loop renders on every animation frame; under Xvfb there is no
-// vsync cap worth trusting, and Meet only samples the track at FPS. Throttle
-// rAF to 30fps so software WebGL does no wasted work.
-const origRaf = window.requestAnimationFrame.bind(window);
-let lastFrameAt = 0;
-window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
-  const wrapped = (t: number) => {
-    if (t - lastFrameAt >= 1000 / 30) {
-      lastFrameAt = t;
-      cb(t);
-    } else {
-      window.requestAnimationFrame(wrapped);
-    }
-  };
-  return origRaf(wrapped);
-}) as typeof window.requestAnimationFrame;
+// Created lazily on the first video getUserMedia request. Creating the
+// WebGL persona (GLB parse + shader compile + render loop) during page load
+// starves the Meet lobby on software WebGL — the join CTA never rendered in
+// time. Until then play() just records the latest gesture.
+type Persona = ReturnType<typeof createPersona>;
+let persona: Persona | null = null;
+let current = "listen";
+
+function ensurePersona(): Persona {
+  if (!persona) {
+    persona = createPersona(canvas, { width: W, height: H, pixelRatio: 1 });
+    persona.setState("listening");
+    const g = GESTURE_MAP[current];
+    if (g && current !== "listen") persona.play(g);
+  }
+  return persona;
+}
 
 const canvas = document.createElement("canvas");
 canvas.width = W;
 canvas.height = H;
 
-const persona = createPersona(canvas, { width: W, height: H, pixelRatio: 1 });
-persona.setState("listening");
-
-let current = "listen";
-
 // Media: the avatar is the camera; audio is silence (the bot stays muted).
 let avatarStream: MediaStream | null = null;
 function videoTrack(): MediaStreamTrack | null {
+  ensurePersona();
   if (!avatarStream) avatarStream = canvas.captureStream(FPS);
   let track = avatarStream.getVideoTracks()[0];
   // The join flow toggles the camera off, which can end the track; a stopped
@@ -149,7 +146,9 @@ window.__relayAvatar = {
     const gesture = GESTURE_MAP[name];
     if (!gesture) return;
     current = name;
-    persona.play(gesture);
+    // Before first camera use the persona does not exist yet; ensurePersona
+    // replays the latest gesture when it is created.
+    persona?.play(gesture);
   },
   state: () => current,
   stream: videoTrack,
