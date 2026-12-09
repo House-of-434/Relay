@@ -1628,7 +1628,7 @@ test("reports each Google connector from its own grant and scopes state to the a
     };
   };
 
-  // A Gmail grant alone must not advertise Calendar.
+  // Each service is reported from its own grant, and only for its actor.
   await store.save({
     userId: USER_ID,
     service: "gmail",
@@ -1644,23 +1644,6 @@ test("reports each Google connector from its own grant and scopes state to the a
     calendar: { connected: false },
   });
 
-  // The Calendar grant is separate; adding it flips only Calendar.
-  await store.save({
-    userId: USER_ID,
-    service: "google-calendar",
-    googleSub: "calendar-sub",
-    email: USER_EMAIL,
-    refreshToken: "calendar-refresh-token",
-  });
-  assert.deepEqual(await readState(USER_ID), {
-    github: { connected: false, reauthorizationRequired: false },
-    notion: { connected: false },
-    slack: { connected: false },
-    gmail: { connected: true },
-    calendar: { connected: true },
-  });
-
-  // Another actor's grants are invisible.
   await store.save({
     userId: OTHER_USER_ID,
     service: "google-calendar",

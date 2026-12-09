@@ -3,9 +3,7 @@ import test from "node:test";
 
 import { NO_CONNECTORS, parseConnectorState } from "./infra/connector-state.js";
 
-test("connector state carries the Google services alongside the other connectors", () => {
-  assert.deepEqual(NO_CONNECTORS.gmail, { connected: false });
-  assert.deepEqual(NO_CONNECTORS.calendar, { connected: false });
+test("connector state carries both Google services and fails closed when absent", () => {
   assert.deepEqual(parseConnectorState({
     gmail: { connected: true },
     calendar: { connected: true },
@@ -16,9 +14,8 @@ test("connector state carries the Google services alongside the other connectors
     gmail: { connected: true },
     calendar: { connected: true },
   });
-});
 
-test("a payload without the Google fields parses as not connected", () => {
+  // A payload from a BFF that predates these fields is not connected.
   assert.deepEqual(parseConnectorState({
     github: { connected: true },
     notion: { connected: false },

@@ -295,27 +295,22 @@ test("only an agent with the capability is offered Gmail or calendar tools", asy
     }
   };
 
-  const mercury = await withConnectorState(
-    { ...ALL_DISCONNECTED, gmail: { connected: true }, calendar: { connected: true } },
-    async () => {
-      const connected = await names("mercury");
-      // Both Google services are connected, so both sets are advertised.
-      assert.equal(connected.includes("gmail_search"), true);
-      assert.equal(connected.includes("calendar_delete_event"), true);
-      return connected;
-    },
-  );
-  assert.equal(mercury.includes("gmail_search"), true);
-  assert.equal(mercury.includes("calendar_delete_event"), true);
+  const googleConnected = { ...ALL_DISCONNECTED, gmail: { connected: true }, calendar: { connected: true } };
+  const connected = await withConnectorState(googleConnected, async () => ({
+    mercury: await names("mercury"),
+    scout: await names("scout"),
+    curator: await names("curator"),
+  }));
+
+  // Both Google services are connected, so Mercury sees both sets.
+  assert.equal(connected.mercury.includes("gmail_search"), true);
+  assert.equal(connected.mercury.includes("calendar_delete_event"), true);
 
   // Scout and Curator hold no Gmail or calendar capability, so those tools must
   // not be advertised at all rather than offered and refused.
   // Scout additionally holds the research capabilities, visible only to an
   // authenticated caller; Curator holds none.
-  assert.deepEqual(await withConnectorState(
-    { ...ALL_DISCONNECTED, gmail: { connected: true }, calendar: { connected: true } },
-    () => names("scout"),
-  ), [
+  assert.deepEqual(connected.scout, [
     "arxiv_get",
     "arxiv_search",
     "browser_act",
@@ -331,42 +326,12 @@ test("only an agent with the capability is offered Gmail or calendar tools", asy
     "web_fetch",
     "web_search",
   ]);
-  assert.deepEqual(await withConnectorState(
-    { ...ALL_DISCONNECTED, gmail: { connected: true }, calendar: { connected: true } },
-    () => names("curator"),
-  ), ["find_teammate", "get_meeting_transcript", "relay_read", "relay_write", "search_meetings"], "curator");
-});
+  assert.deepEqual(connected.curator, ["find_teammate", "get_meeting_transcript", "relay_read", "relay_write", "search_meetings"], "curator");
 
-test("a disconnected Gmail or Calendar account is offered neither tool set", async () => {
-  const userId = "1457cb2a-7543-4b48-8854-a63cd160241f";
-  const database = {
-    async verifyRelayProject() {},
-    authenticateActorAssertion(value: string) {
-      return JSON.parse(value);
-    },
-  } as unknown as RelayDatabase;
-
-  const assertion = signActorAssertion({ userId, botId: BOT_ID, threadId: THREAD_ID, agent: "mercury" }, SECRET);
-  const names = await withConnectorState(ALL_DISCONNECTED, async () => {
-    const server = await createRelayToolServer(database, 0);
-    const address = server.address();
-    assert.ok(address && typeof address === "object");
-    const client = new Client({ name: "connector-gate-test", version: "0.1.0" });
-    const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${address.port}/mcp/mercury`), {
-      requestInit: { headers: { "x-relay-actor-user": assertion } },
-    });
-    try {
-      await client.connect(transport);
-      const { tools } = await client.listTools();
-      return tools.map((tool) => tool.name).sort();
-    } finally {
-      await client.close();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-  });
-
-  assert.equal(names.some((name) => name.startsWith("gmail_")), false);
-  assert.equal(names.some((name) => name.startsWith("calendar_")), false);
+  // A disconnected account gets neither Google tool set, even for Mercury.
+  const disconnected = await withConnectorState(ALL_DISCONNECTED, () => names("mercury"));
+  assert.equal(disconnected.some((name) => name.startsWith("gmail_")), false);
+  assert.equal(disconnected.some((name) => name.startsWith("calendar_")), false);
 });
 
 test("the Gmail send schema stays flat so engines cannot flatten it away", async () => {
