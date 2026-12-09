@@ -160,7 +160,7 @@ import { RETRY_MAX_ATTEMPTS } from "./drivers/retry.ts";
 import { recoveryCapabilityError } from "./automatic-recovery.ts";
 import { decodeGeneratedImage } from "./generated-image.ts";
 import { bindRelayMcpForBot, relaySigningOwner, relayToolMcpServer, relayToolProxySpec, signedActorContext } from "./relay-mcp.ts";
-import { callConfirmedRelayTool, confirmedMeetLink, ConnectorActionError, connectorActionDisplay, PendingConnectorActions } from "./connector-actions.ts";
+import { callConfirmedRelayTool, confirmedMeetLink, ConnectorActionError, connectorActionDisplay, connectorActionToolArgs, PendingConnectorActions } from "./connector-actions.ts";
 import { PendingResearchJobs, ResearchJobError, researchDisplay } from "./research-jobs.ts";
 import { RELAY_AGENT_SEEDS, relaySharedWorkspaceEnabled } from "./relay-agents.ts";
 import {
@@ -12134,27 +12134,7 @@ async function resolveConnectorConfirmation(input: {
   if (!proposedBy?.ownerUserId || !role || !toolUrl) {
     return { status: 403, body: { error: "connector actions are unavailable" } };
   }
-  const args = connectorPending.kind === "email-send"
-    ? {
-      to: connectorPending.target.to,
-      ...(connectorPending.target.cc?.length ? { cc: connectorPending.target.cc } : {}),
-      ...(connectorPending.target.bcc?.length ? { bcc: connectorPending.target.bcc } : {}),
-      subject: connectorPending.target.subject,
-      body: connectorPending.target.body,
-    }
-    : {
-      summary: connectorPending.target.summary,
-      start: connectorPending.target.start,
-      end: connectorPending.target.end,
-      attendees: connectorPending.target.attendees,
-      description: connectorPending.target.description,
-      location: connectorPending.target.location,
-      timeZone: connectorPending.target.timeZone,
-      ...(connectorPending.target.createMeet ? { createMeet: true } : {}),
-      // The confirmation this branch just verified is what asks Google to
-      // email the guests.
-      notify: "yes",
-    };
+  const args = connectorActionToolArgs(connectorPending);
   let assertion: string;
   try {
     assertion = signedActorContext(

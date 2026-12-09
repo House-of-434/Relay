@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { connectorActionDisplay, connectorActionToolArgs, PendingConnectorActions } from "../connector-actions.ts";
 import { callTool, type ToolCallContext } from "./agents-call.ts";
 
 function context(overrides: Partial<ToolCallContext> = {}): ToolCallContext {
@@ -208,6 +209,84 @@ describe("propose_email", () => {
       },
     ]);
     expect(result.text).toContain("not been applied yet");
+  });
+
+  it("carries attachments from proposal through the card and into the confirmed send", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const ctx = context({
+      client: {
+        api: async (path, init) => {
+          calls.push({ path, body: JSON.parse(String(init?.body)) });
+          return { requestId: "req-1", summary: "card-shown" };
+        },
+        apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+      },
+    });
+    const result = await callTool("propose_email", {
+      to: ["bomboclatt@example.test"],
+      subject: "Q3 report",
+      body: "Attached.",
+      attachments: [
+        { source: "attachment", ref: "3f2504e0-4f89-41d3-9a0c-0305e82c3301.pdf", filename: "Q3 report.pdf", extra: "ignored" },
+        { source: "attachment", ref: "5f2504e0-4f89-41d3-9a0c-0305e82c3301.txt", filename: "../../etc/passwd" },
+        { source: "inbound", messageId: "message-1", attachmentId: "attachment-1" },
+      ],
+      reason: "You asked me to send it.",
+    }, ctx);
+    expect(result.isError).toBeFalsy();
+    expect(calls).toHaveLength(1);
+
+    const actions = new PendingConnectorActions();
+    const action = actions.submit({
+      kind: "email-send",
+      target: calls[0]!.body.target,
+      botId: "bot-voice",
+      threadId: "thread-voice",
+    });
+    expect(action.target).toMatchObject({
+      attachments: [
+        { source: "attachment", ref: "3f2504e0-4f89-41d3-9a0c-0305e82c3301.pdf", filename: "Q3 report.pdf" },
+        { source: "attachment", ref: "5f2504e0-4f89-41d3-9a0c-0305e82c3301.txt", filename: "../../etc/passwd" },
+        { source: "inbound", messageId: "message-1", attachmentId: "attachment-1" },
+      ],
+    });
+
+    const display = connectorActionDisplay(action);
+    expect(display.detail).toContain("Attachments (3): Q3 report.pdf, passwd, attachment 3");
+    expect(display.detail).not.toContain("../../etc/passwd");
+
+    expect(connectorActionToolArgs(action)).toMatchObject({
+      attachments: [
+        { source: "attachment", ref: "3f2504e0-4f89-41d3-9a0c-0305e82c3301.pdf", filename: "Q3 report.pdf" },
+        { source: "attachment", ref: "5f2504e0-4f89-41d3-9a0c-0305e82c3301.txt", filename: "../../etc/passwd" },
+        { source: "inbound", messageId: "message-1", attachmentId: "attachment-1" },
+      ],
+    });
+  });
+
+  it("rejects invalid attachment lists without proposing", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const ctx = context({
+      client: {
+        api: async (path, init) => {
+          calls.push({ path, body: JSON.parse(String(init?.body)) });
+          return {};
+        },
+        apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+      },
+    });
+    const draft = { to: ["bomboclatt@example.test"], subject: "Coffee?", body: "Hi", reason: "Coffee." };
+    for (const attachments of [
+      [{ source: "attachment" }],
+      [{ source: "inbound", messageId: "m-1" }],
+      [{ source: "url", ref: "x.pdf" }],
+      Array.from({ length: 11 }, () => ({ source: "attachment", ref: "x.pdf" })),
+    ]) {
+      const result = await callTool("propose_email", { ...draft, attachments }, ctx);
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("attachments optional");
+    }
+    expect(calls).toEqual([]);
   });
 });
 
