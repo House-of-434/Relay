@@ -626,12 +626,12 @@ class MeetSession {
       });
       if (ok) return;
       console.log(`scribe: ${this.descriptor.instance_id} avatar3d unavailable; falling back to 2D`);
-      await this.page.evaluate((script: string) => {
+      await this.page.evaluate(() => {
         // The 2D script guards on an existing __relayAvatar; clear the failed
         // 3D surface first so the fallback installs cleanly.
         delete (window as any).__relayAvatar;
-        eval(script);
-      }, AVATAR_INIT_SCRIPT);
+      });
+      await this.page.addScriptTag({ content: AVATAR_INIT_SCRIPT });
     } catch {
       // Page may be gone; camera-on below will simply fail cosmetically.
       console.log(`scribe: ${this.descriptor.instance_id} avatar renderer probe failed`);
