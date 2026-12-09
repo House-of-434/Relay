@@ -260,7 +260,11 @@ describe("a bot's memory and a lent Mac (server/lending-memory.ts)", () => {
     // reads stay bounded by the files that exist — never one per folder.
     Object.assign(fsCalls, { lstat: 0, opendir: 0, read: 0 });
     snapshot();
-    expect(fsCalls.opendir).toBe(0);
+    // Windows does not reliably move a directory's timestamps when an entry is
+    // created, so the listing cache is Unix-only there; a warm look re-reads
+    // each folder instead of trusting a key that cannot prove it is current.
+    if (process.platform === "win32") expect(fsCalls.opendir).toBeLessThanOrEqual(3_010);
+    else expect(fsCalls.opendir).toBe(0);
     expect(fsCalls.read).toBeLessThan(100);
     expect(fsCalls.lstat).toBeGreaterThanOrEqual(3_000);
     expect(fsCalls.lstat).toBeLessThan(3_000 + 10 + 100);
