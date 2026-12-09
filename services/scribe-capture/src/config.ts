@@ -36,6 +36,9 @@ export interface WorkerConfig {
   /** Publish a silent 2D avatar as the bot's camera and react to transcript
    *  keywords. Meet only for now; off by default. */
   avatar: boolean;
+  /** Render the avatar with the Broski 3D persona instead of the 2D face.
+   *  Requires avatar; heavier on CPU (software WebGL). */
+  avatar3d: boolean;
   /** Minimum gap between avatar gestures. */
   avatarCooldownMs: number;
   /** Run the browser headless. Set RELAY_SCRIBE_HEADLESS=0 to run headful under
@@ -82,6 +85,7 @@ export function workerConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig
     maxStreams: num(env.RELAY_SCRIBE_MAX_STREAMS, 12),
     selfName: (env.RELAY_SCRIBE_SELF_NAME ?? "Relay Scribe").trim(),
     avatar: env.RELAY_SCRIBE_AVATAR === "1",
+    avatar3d: env.RELAY_SCRIBE_AVATAR_3D === "1",
     avatarCooldownMs: num(env.RELAY_SCRIBE_AVATAR_COOLDOWN_MS, 4000),
     headless: (env.RELAY_SCRIBE_HEADLESS ?? "1") !== "0",
     gmeetProbe: (env.RELAY_SCRIBE_GMEET_PROBE ?? "0") === "1",

@@ -82,6 +82,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_GMEET_BUNDLE = joinPath(HERE, "../dist/gmeet-capture.bundle.js");
 /** Per-track Zoom lane bundle (built by scripts/build-capture.mjs). */
 const DEFAULT_ZOOM_BUNDLE = joinPath(HERE, "../dist/zoom-capture.bundle.js");
+/** 3D avatar bundle (built by scripts/build-capture.mjs). */
+const DEFAULT_AVATAR3D_BUNDLE = joinPath(HERE, "../dist/avatar3d.bundle.js");
 
 interface ProbeFrame {
   t: number;
@@ -331,7 +333,17 @@ class MeetSession {
 
       // Avatar mode: canvas-as-camera + the in-page face API, installed before
       // any page script so the lobby preview and the in-call camera both get it.
-      if (this.avatar) await this.page.addInitScript({ content: AVATAR_INIT_SCRIPT });
+      // 3D mode swaps the renderer behind the same __relayAvatar surface.
+      if (this.avatar) {
+        if (this.config.avatar3d) {
+          if (!existsSync(DEFAULT_AVATAR3D_BUNDLE)) {
+            throw new Error(`avatar3d bundle missing at ${DEFAULT_AVATAR3D_BUNDLE} — run: pnpm --filter @relay/scribe-capture build:capture`);
+          }
+          await this.page.addInitScript({ path: DEFAULT_AVATAR3D_BUNDLE });
+        } else {
+          await this.page.addInitScript({ content: AVATAR_INIT_SCRIPT });
+        }
+      }
 
       this.status = "joining";
       const { joinMeeting } = await loadVexaJoin();

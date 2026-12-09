@@ -170,6 +170,7 @@ services:
       # Silent 2D avatar as the bot's camera, reacting to transcript keywords.
       # Meet only; off by default.
       RELAY_SCRIBE_AVATAR: ${RELAY_SCRIBE_AVATAR:-0}
+      RELAY_SCRIBE_AVATAR_3D: ${RELAY_SCRIBE_AVATAR_3D:-0}
       RELAY_SCRIBE_AVATAR_COOLDOWN_MS: ${RELAY_SCRIBE_AVATAR_COOLDOWN_MS:-4000}
       # Headful under Xvfb (the image + start-scribe.sh provide it): Zoom walls
       # a headless browser even with a signed-in profile.
