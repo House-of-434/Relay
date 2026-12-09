@@ -649,17 +649,33 @@ test("an attendee may answer for themselves but never change the guest list", as
   assert.equal(calls.length, 3, "a refused response must not reach Google");
 
   // Adding and removing guests is the organizer's job.
-  for (const attendees of [[{ email: "newcomer@example.test" }], []]) {
-    const refused = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, { eventId: "event-1", attendees }, assertion);
-    assert.equal(refused.status, 409);
-    assert.match((await refused.text()).toLowerCase(), /only the organizer can change the guest list/);
-    assert.equal(updates(), 1);
-  }
+  const added = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
+    eventId: "event-1",
+    attendees: [{ email: "newcomer@example.test" }],
+  }, assertion);
+  assert.equal(added.status, 409);
+  assert.match((await added.text()).toLowerCase(), /only the organizer can change the guest list/);
+
+  const removed = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
+    eventId: "event-1",
+    removeAttendees: ["friend@example.test"],
+  }, assertion);
+  assert.equal(removed.status, 409);
+  assert.match((await removed.text()).toLowerCase(), /only the organizer can change the guest list/);
+  assert.equal(updates(), 1);
 });
 
-test("an organizer may change the guest list but answer only for themselves", async () => {
+test("an organizer may patch the guest list but answer only for themselves", async () => {
   const { post, calls } = await createFixture({
     accounts: [{ userId: USER_ID, service: "google-calendar", googleSub: "cal-sub", email: "one@example.com" }],
+    seeded: {
+      organizer: { email: "one@example.com", self: true },
+      attendees: [
+        { email: "one@example.com", responseStatus: "accepted", self: true, organizer: true },
+        { email: "friend@example.test", responseStatus: "needsAction" },
+        { email: "newcomer@example.test", responseStatus: "needsAction" },
+      ],
+    },
   });
   const assertion = actorAssertion(USER_ID, USER_EMAIL);
   const updates = () => calls.filter((call) => call.operation === "events.update").length;
@@ -668,16 +684,12 @@ test("an organizer may change the guest list but answer only for themselves", as
     return (update.params.requestBody as { attendees: Array<Record<string, unknown>> }).attendees;
   };
 
-  // Add a guest and answer for the organizer's own entry in one list.
-  const added = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
+  // Patching one entry leaves every unmentioned guest in place.
+  const answered = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
     eventId: "event-1",
-    attendees: [
-      { email: "one@example.com", responseStatus: "declined" },
-      { email: "friend@example.test" },
-      { email: "newcomer@example.test" },
-    ],
+    attendees: [{ email: "one@example.com", responseStatus: "declined" }],
   }, assertion);
-  assert.equal(added.status, 200);
+  assert.equal(answered.status, 200);
   assert.deepEqual(latestAttendees().map((entry) => entry.email), [
     "one@example.com",
     "friend@example.test",
@@ -685,19 +697,36 @@ test("an organizer may change the guest list but answer only for themselves", as
   ]);
   assert.equal(latestAttendees()[0]!.responseStatus, "declined");
 
-  // Omitting a guest removes them.
+  // Adding a guest appends them without disturbing the others.
+  const added = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
+    eventId: "event-1",
+    attendees: [{ email: "later@example.test" }],
+  }, assertion);
+  assert.equal(added.status, 200);
+  assert.deepEqual(latestAttendees().map((entry) => entry.email), [
+    "one@example.com",
+    "friend@example.test",
+    "newcomer@example.test",
+    "later@example.test",
+  ]);
+
+  // removeAttendees drops only the named guest.
   const removed = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
     eventId: "event-1",
-    attendees: [{ email: "one@example.com" }, { email: "newcomer@example.test" }],
+    removeAttendees: ["friend@example.test"],
   }, assertion);
   assert.equal(removed.status, 200);
   assert.deepEqual(latestAttendees().map((entry) => entry.email), ["one@example.com", "newcomer@example.test"]);
 
-  // An empty list clears the guests.
-  const cleared = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, { eventId: "event-1", attendees: [] }, assertion);
-  assert.equal(cleared.status, 200);
-  assert.deepEqual(latestAttendees(), []);
-  assert.equal(updates(), 3);
+  // An empty attendees array is a no-op, not a clear.
+  const noop = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, { eventId: "event-1", attendees: [] }, assertion);
+  assert.equal(noop.status, 200);
+  assert.deepEqual(latestAttendees().map((entry) => entry.email), [
+    "one@example.com",
+    "friend@example.test",
+    "newcomer@example.test",
+  ]);
+  assert.equal(updates(), 4);
 
   // Answering for another guest is still refused, without a Google call.
   const before = calls.length;

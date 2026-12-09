@@ -441,7 +441,7 @@ export function createAgentMcpServer(
     server.registerTool(
       "calendar_update_event",
       {
-        description: "Change an existing event by id. Pass only the fields that should change; anything you leave out stays as it is. Attendees are emailed about the change unless the user asked otherwise. To answer an invitation you received, change your own attendee entry's responseStatus — you can only change your own response, not someone else's.",
+        description: "Change an existing event by id. Pass only the fields that should change; anything you leave out stays as it is. Attendees are emailed about the change unless the user asked otherwise. Use attendees to add guests or update their entries; only the organizer can change the guest list, including removing named guests with removeAttendees. To answer an invitation you received, change your own attendee entry's responseStatus — you can only change your own response, not someone else's.",
         inputSchema: {
           eventId: z.string().min(1).max(512),
           ...EVENT_CHANGES_INPUT,

@@ -114,6 +114,8 @@ const updateSchema = z.object({
   description: z.string().max(MAX_DESCRIPTION).optional(),
   location: z.string().max(MAX_LOCATION).optional(),
   attendees: z.array(attendeeChange).max(MAX_ATTENDEES).optional(),
+  /** Organizer-only: named guests to remove from the event. */
+  removeAttendees: z.array(attendeeEmail).max(20).optional(),
   timeZone: z.string().min(1).max(64).optional(),
   notify: notify.optional(),
 }).strict();
@@ -455,7 +457,7 @@ export async function handleInternalCalendar(
         json(res, 400, { error: "invalid calendar event update" });
         return;
       }
-      const { eventId: target, notify: intent, attendees: changes, ...patch } = parsed.data;
+      const { eventId: target, notify: intent, attendees: changes, removeAttendees, ...patch } = parsed.data;
       const connectedEmail = calendar.email.toLowerCase();
       // A response is personal. Even the organizer cannot answer on another
       // guest's behalf, so refuse that before reading or writing anything.
@@ -473,10 +475,10 @@ export async function handleInternalCalendar(
         calendar.id,
         [requiredScope],
         async (client) => {
-          // Google replaces the attendee array wholesale, so both the guest
-          // list and a single RSVP need the current event first.
+          // Google replaces the attendee array wholesale, so applying a guest
+          // patch or a removal needs the current event first.
           let merged: Array<Record<string, unknown>> | undefined;
-          if (changes !== undefined) {
+          if (changes !== undefined || removeAttendees !== undefined) {
             const current = await client.events.get({ calendarId: PRIMARY, eventId: target });
             const list = Array.isArray(current.data.attendees) ? current.data.attendees : [];
             const self = list.find((entry) => (entry as { self?: boolean }).self === true);
@@ -490,19 +492,18 @@ export async function handleInternalCalendar(
               if (key) byEmail.set(key, { ...record });
             }
             if (isOrganizer) {
-              // The organizer's list is the guest list they want: entries it
-              // omits are removals, new emails are additions, and an empty
-              // list clears the guests. Existing metadata is preserved.
-              const seen = new Set<string>();
-              merged = changes.flatMap((change) => {
+              // The organizer patches the guest list: new emails are added,
+              // named entries are updated, unmentioned guests stay, and
+              // removeAttendees drops named guests. An empty list is a no-op.
+              for (const change of changes ?? []) {
                 const key = change.email.toLowerCase();
-                if (seen.has(key)) return [];
-                seen.add(key);
                 const entry = byEmail.get(key) ?? { email: change.email };
                 if (change.responseStatus !== undefined) entry.responseStatus = change.responseStatus;
                 if (change.comment !== undefined) entry.comment = change.comment;
-                return [entry];
-              });
+                byEmail.set(key, entry);
+              }
+              for (const email of removeAttendees ?? []) byEmail.delete(email.toLowerCase());
+              merged = [...byEmail.values()];
             } else {
               if (!self) {
                 // Answering someone else's meeting is not a thing. Saying so is
@@ -510,14 +511,14 @@ export async function handleInternalCalendar(
                 rejection = "the connected account is not an attendee of this event";
                 return undefined;
               }
-              if (changes.length === 0 || changes.some((entry) => entry.email.toLowerCase() !== connectedEmail)) {
+              if (removeAttendees !== undefined || changes?.some((entry) => entry.email.toLowerCase() !== connectedEmail)) {
                 // A guest may answer for themselves, never add or remove seats.
                 rejection = "only the organizer can change the guest list";
                 return undefined;
               }
               // Merge into the existing list so answering an invitation keeps
               // every other guest's seat.
-              for (const change of changes) {
+              for (const change of changes ?? []) {
                 const key = change.email.toLowerCase();
                 const entry = byEmail.get(key) ?? { email: change.email };
                 if (change.responseStatus !== undefined) entry.responseStatus = change.responseStatus;
