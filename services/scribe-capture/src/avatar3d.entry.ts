@@ -95,11 +95,16 @@ function targetFps(now: number): number {
   return Math.min(12, FPS);
 }
 
-// --- Scoped rAF throttle + FPS stats ---------------------------------------
-// Only the persona's own `frame` callback is throttled; every other callback
-// (Meet's rendering) passes through untouched. A global throttle starved the
-// Meet lobby in round-1 testing. Keyed by callback identity because the
-// persona re-registers the same `frame` function every tick.
+// --- Render gate (WebGL draw-call level) -----------------------------------
+// Round-2 finding: gating via requestAnimationFrame does NOT engage inside
+// Meet — the page replaces/wraps rAF after our bundle loads, so the persona's
+// passes through untouched (rendered=0 in page stats while CPU stayed high).
+// Gating the GL draw calls themselves cannot be bypassed that way: the
+// persona issues one body drawArrays + one head drawElements per frame, and
+// dropping both drops the frame's fragment cost while the engine pose still
+// advances. Inert unless the persona is active, so Meet's own GL (if any)
+// is untouched.
+let personaActive = false;
 let statCallbacks = 0;
 let statRendered = 0;
 let statIntervalSum = 0;
@@ -107,32 +112,42 @@ let statIntervalMax = 0;
 let statIntervalN = 0;
 let lastRenderAt = 0;
 
-const origRaf = window.requestAnimationFrame.bind(window);
-const lastByCb = new WeakMap<FrameRequestCallback, number>();
-window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
-  if (cb.name !== "frame") return origRaf(cb);
-  const step = (t: number) => {
+function gateAllows(now: number): boolean {
+  const interval = 1000 / targetFps(now);
+  const since = now - lastRenderAt;
+  // Same-frame burst (body+head draws back-to-back) always passes together.
+  if (lastRenderAt > 0 && since < 5) return true;
+  if (since < interval) return false;
+  if (lastRenderAt > 0) {
+    statIntervalSum += since;
+    statIntervalMax = Math.max(statIntervalMax, since);
+    statIntervalN += 1;
+  }
+  lastRenderAt = now;
+  statRendered += 1;
+  return true;
+}
+
+const GLproto = typeof WebGL2RenderingContext !== "undefined" ? WebGL2RenderingContext.prototype : null;
+if (GLproto && !(GLproto as any).__relayGateInstalled) {
+  (GLproto as any).__relayGateInstalled = true;
+  const origDrawArrays = GLproto.drawArrays;
+  const origDrawElements = GLproto.drawElements;
+  GLproto.drawArrays = function (this: WebGL2RenderingContext, ...args: Parameters<typeof origDrawArrays>) {
+    if (!personaActive) return origDrawArrays.apply(this, args);
     statCallbacks += 1;
-    const now = performance.now();
-    const interval = 1000 / targetFps(now);
-    const last = lastByCb.get(cb) ?? 0;
-    if (t - last < interval) {
-      origRaf(step);
-      return;
-    }
-    lastByCb.set(cb, t);
-    if (lastRenderAt > 0) {
-      const dt = now - lastRenderAt;
-      statIntervalSum += dt;
-      statIntervalMax = Math.max(statIntervalMax, dt);
-      statIntervalN += 1;
-    }
-    lastRenderAt = now;
-    statRendered += 1;
-    cb(t);
+    if (!gateAllows(performance.now())) return;
+    return origDrawArrays.apply(this, args);
   };
-  return origRaf(step);
-}) as typeof window.requestAnimationFrame;
+  GLproto.drawElements = function (this: WebGL2RenderingContext, ...args: Parameters<typeof origDrawElements>) {
+    if (!personaActive) return origDrawElements.apply(this, args);
+    const now = performance.now();
+    // Head draw follows the body draw in the same synchronous frame; pass it
+    // iff the body draw just passed (rendered moments ago).
+    if (lastRenderAt > 0 && now - lastRenderAt < 50) return origDrawElements.apply(this, args);
+    return;
+  };
+}
 
 function fpsStats(): AvatarFpsStats {
   const stats: AvatarFpsStats = {
@@ -164,6 +179,7 @@ function ensurePersona(): Persona {
   if (persona) return persona;
   if (cfg.forceFail) throw new Error("forced 3D failure (RELAY_SCRIBE_AVATAR_3D_FORCE_FAIL=1)");
   persona = createPersona(canvas, { width: W, height: H, pixelRatio: 1 });
+  personaActive = true;
   persona.setState("listening");
   const g = GESTURE_MAP[current];
   if (g && current !== "listen") persona.play(g);
@@ -273,6 +289,7 @@ window.__relayAvatar = {
     } catch {
       personaFailed = true;
       persona = null;
+      personaActive = false;
     }
   },
   state: () => (personaFailed ? "failed" : current),
