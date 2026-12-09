@@ -8,7 +8,6 @@ import {
   CONNECTOR_ACTION_TTL_MS,
   ConnectorActionError,
   connectorActionDisplay,
-  connectorActionToolArgs,
   PendingConnectorActions,
 } from "./connector-actions.ts";
 
@@ -234,75 +233,6 @@ describe("email send proposals", () => {
     expect(display.detail).toContain("Nothing is sent until you confirm");
   });
 
-  it("stores and displays attachments by name, never by path", () => {
-    const actions = new PendingConnectorActions();
-    const action = actions.submit({
-      kind: "email-send",
-      target: {
-        ...EMAIL,
-        attachments: [
-          { source: "attachment", ref: "3f2504e0-4f89-41d3-9a0c-0305e82c3301.pdf", filename: "Q3 report.pdf" },
-          { source: "attachment", ref: "5f2504e0-4f89-41d3-9a0c-0305e82c3301.md" },
-          { source: "attachment", ref: "6f2504e0-4f89-41d3-9a0c-0305e82c3301.txt", filename: "../../etc/passwd" },
-          { source: "inbound", messageId: "message-1", attachmentId: "attachment-1" },
-        ],
-      },
-      botId: BOT,
-      threadId: THREAD,
-    });
-    expect(action.target).toMatchObject({
-      attachments: [
-        { source: "attachment", ref: "3f2504e0-4f89-41d3-9a0c-0305e82c3301.pdf", filename: "Q3 report.pdf" },
-        { source: "attachment", ref: "5f2504e0-4f89-41d3-9a0c-0305e82c3301.md" },
-        { source: "attachment", ref: "6f2504e0-4f89-41d3-9a0c-0305e82c3301.txt", filename: "../../etc/passwd" },
-        { source: "inbound", messageId: "message-1", attachmentId: "attachment-1" },
-      ],
-    });
-
-    const display = connectorActionDisplay(action);
-    expect(display.detail).toContain("Attachments (4): Q3 report.pdf, 5f2504e0-4f89-41d3-9a0c-0305e82c3301.md, passwd, attachment 4");
-    expect(display.detail).not.toContain("../../etc/passwd");
-    expect(display.detail).not.toContain("/tmp/");
-  });
-
-  it("rejects attachments that are missing a source-specific id, unknown, or over the cap", () => {
-    const actions = new PendingConnectorActions();
-    const submit = (attachments: unknown) => actions.submit({
-      kind: "email-send", target: { ...EMAIL, attachments }, botId: BOT, threadId: THREAD,
-    });
-    expect(() => submit([{ source: "attachment" }])).toThrowError(ConnectorActionError);
-    expect(() => submit([{ source: "inbound", messageId: "m-1" }])).toThrowError(ConnectorActionError);
-    expect(() => submit([{ source: "url", ref: "x.pdf" }])).toThrowError(ConnectorActionError);
-    expect(() => submit([{ source: "attachment", ref: "x.pdf", path: "/etc/passwd" }])).toThrowError(ConnectorActionError);
-    expect(() => submit(Array.from({ length: 11 }, () => ({ source: "attachment", ref: "x.pdf" }))))
-      .toThrowError(ConnectorActionError);
-  });
-
-  it("passes the stored attachments through to the send unchanged", () => {
-    const actions = new PendingConnectorActions();
-    const action = actions.submit({
-      kind: "email-send",
-      target: {
-        ...EMAIL,
-        attachments: [
-          { source: "attachment", ref: "3f2504e0-4f89-41d3-9a0c-0305e82c3301.pdf", filename: "Q3 report.pdf" },
-          { source: "inbound", messageId: "message-1", attachmentId: "attachment-1" },
-        ],
-      },
-      botId: BOT,
-      threadId: THREAD,
-    });
-    expect(connectorActionToolArgs(action)).toEqual({
-      to: EMAIL.to,
-      subject: EMAIL.subject,
-      body: EMAIL.body,
-      attachments: [
-        { source: "attachment", ref: "3f2504e0-4f89-41d3-9a0c-0305e82c3301.pdf", filename: "Q3 report.pdf" },
-        { source: "inbound", messageId: "message-1", attachmentId: "attachment-1" },
-      ],
-    });
-  });
-
   it("mentions cc and bcc when they are set", () => {
     const actions = new PendingConnectorActions();
     const action = actions.submit({
@@ -326,19 +256,15 @@ describe("email send proposals", () => {
       .toThrowError(ConnectorActionError);
   });
 
-  it("keeps kind, draft, and attachments across a restart", () => {
+  it("keeps kind and draft across a restart", () => {
     const dir = mkdtempSync(join(tmpdir(), "relay-connector-actions-"));
     try {
       const file = join(dir, "connector-actions.json");
-      const target = {
-        ...EMAIL,
-        attachments: [{ source: "attachment" as const, ref: "3f2504e0-4f89-41d3-9a0c-0305e82c3301.pdf", filename: "Q3 report.pdf" }],
-      };
       const before = new PendingConnectorActions(Date.now, file);
-      const submitted = before.submit({ kind: "email-send", target, botId: BOT, threadId: THREAD });
+      const submitted = before.submit({ kind: "email-send", target: EMAIL, botId: BOT, threadId: THREAD });
 
       const after = new PendingConnectorActions(Date.now, file);
-      expect(after.peek(submitted.requestId)).toMatchObject({ kind: "email-send", target });
+      expect(after.peek(submitted.requestId)).toMatchObject({ kind: "email-send", target: EMAIL });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -789,7 +789,7 @@ const toolDefinitions = (externalRuntime: boolean) => [
   {
     name: "propose_email",
     description:
-      "Ask the person to confirm sending an email from their connected Gmail. Put the complete draft in this call: recipients, subject, the full body exactly as it should be sent, and every attached file. The confirmation card shows the draft and the attachment names and sends nothing until they confirm; on Confirm the email is sent once from their own account. Use this instead of asking for a typed yes, and instead of calling gmail_send_email for a draft the person has not confirmed. Attachments use the same flat shape as gmail_send_email: a file you made is {source: \"attachment\", ref} from attach_file; a file from a message you read is {source: \"inbound\", messageId, attachmentId} from gmail_read. Up to 10 files, 20 MB each, 25 MB total. Never pass a filesystem path." + PROPOSAL_OUTCOME,
+      "Create the email confirmation card with the complete draft: recipients, subject, body, and attachments. Attachments use {source: \"attachment\", ref, filename?} for an attach_file ref or {source: \"inbound\", messageId, attachmentId} for a file from gmail_read." + PROPOSAL_OUTCOME,
     inputSchema: {
       type: "object",
       additionalProperties: false,
