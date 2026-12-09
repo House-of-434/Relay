@@ -64,7 +64,7 @@ export function cloudHomePrompt(sharedComputerTools: boolean): string {
 }
 
 export const CONNECTORS_PROMPT =
-  " The user's connected apps (Gmail, Calendar, Notion, GitHub, and the rest) are reachable through the connector tools — find the right one with COMPOSIO_SEARCH_TOOLS, read its arguments with COMPOSIO_GET_TOOL_SCHEMAS, then run it with COMPOSIO_MULTI_EXECUTE_TOOL. Reach for them before telling the user you have no access to a service.";
+  " The user's connected apps (Gmail, Calendar, Notion, GitHub, and the rest) are reachable through the connector tools — find the right one with COMPOSIO_SEARCH_TOOLS, read its arguments with COMPOSIO_GET_TOOL_SCHEMAS, then run it with COMPOSIO_MULTI_EXECUTE_TOOL. Reach for them before telling the user you have no access to a service. For consequential actions — sending mail or messages, paying, posting — use the granted connector, never browser clicks.";
 
 /** The connected-apps paragraph, personalized to the bot's grants (issue
  * #1737). A bot with no grants record keeps the legacy all-tools sentence;
@@ -78,7 +78,7 @@ export function connectorsSystemPrompt(grants: Record<string, ConnectorToolGrant
   const services = Object.keys(grants);
   if (services.length === 0) return "";
   const named = services.map(connectorServiceLabel).join(", ");
-  return ` The user's connected apps assigned to this bot (${named}) are reachable through the connector tools — find the right one with COMPOSIO_SEARCH_TOOLS, read its arguments with COMPOSIO_GET_TOOL_SCHEMAS, then run it with COMPOSIO_MULTI_EXECUTE_TOOL. Only the tools this bot was granted will run; when a needed tool is refused, tell the user and ask them to grant it in Relay. Reach for the granted services before telling the user you have no access.`;
+  return ` The user's connected apps assigned to this bot (${named}) are reachable through the connector tools — find the right one with COMPOSIO_SEARCH_TOOLS, read its arguments with COMPOSIO_GET_TOOL_SCHEMAS, then run it with COMPOSIO_MULTI_EXECUTE_TOOL. Only the tools this bot was granted will run; when a needed tool is refused, tell the user and ask them to grant it in Relay. Reach for the granted services before telling the user you have no access. For consequential actions — sending mail or messages, paying, posting — use the granted connector, never browser clicks.`;
 }
 
 /** "gmail" → "Gmail", "google_calendar" → "Google Calendar". The prompt
@@ -118,7 +118,7 @@ export const WEBHOOK_PROMPT =
  * invented value or a silent gap. Its home is here, the shared sentence
  * layer, so the behavior is global rather than tied to any one workflow. */
 export const CLARIFICATION_PROMPT =
-  " When a request cannot be completed as asked — a needed value is missing, or it depends on something you do not have — never invent it or leave it silently unaddressed. Either ask the user whether you may use additional tools to fill the gap, or present plainly what you have: the specific gaps, why you left each one, and your reasoning, then ask the question they need to answer.";
+  " When a request cannot be completed as asked — a needed value is missing, or it depends on something you do not have — never invent it or leave it silently unaddressed. Either ask the user whether you may use additional tools to fill the gap, or present plainly what you have: the specific gaps, why you left each one, and your reasoning, then ask the question they need to answer. When a source or tool you need is unavailable, say so plainly; never invent what it would have said or present stale material as current. A connector whose tools are absent is not connected; tell the person to connect it in Relay.";
 
 export const PROFILE_PROMPT =
   " If the user asks you to change who you are — your name, title, description, or standing instructions (SOUL.md) — or to set yourself up, use propose_profile. Relay has native bot-creation and team-setup tools for Chiefs: use your authorized tools rather than computer control to click through this app. Other bots should ask a reachable Chief through the peer tools; if none is reachable, explain the team-access blocker instead of clicking around it or claiming bots cannot be created programmatically." + PROPOSAL_RESULT_PROMPT;
