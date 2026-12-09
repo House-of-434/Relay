@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1592,6 +1592,72 @@ test("disconnect revokes only the selected service account and deletes local dat
   assert.doesNotMatch(encryptedFile, /calendar-refresh-only|gmail-refresh-only/);
   assert.equal(await new GoogleConnectionStore({ dataDir, encryptionKey: GOOGLE_TOKEN_KEY })
     .refreshTokenForAccount(USER_ID, "google-calendar", calendarId), undefined);
+});
+
+test("reports each Google connector from its own grant and scopes state to the actor", async () => {
+  const dataDir = await temporaryDataDir();
+  const actorSecret = "connector-state-actor-secret-values-0000000000";
+  const fixture = await startFixture({
+    dataDir,
+    config: { ...GOOGLE_CONFIG, relayToolActorSecret: actorSecret },
+  });
+  const store = new GoogleConnectionStore({ dataDir, encryptionKey: GOOGLE_TOKEN_KEY });
+  const botId = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+  const threadId = "9c858901-8a57-4791-81fe-4c455b099bc9";
+  const assertionFor = (userId: string) => {
+    const issuedAt = Math.floor(Date.now() / 1000);
+    const signature = createHmac("sha256", actorSecret)
+      .update(JSON.stringify(["relay-actor", userId, issuedAt, botId, threadId, "mercury"]))
+      .digest("base64url");
+    return JSON.stringify({ userId, issuedAt, botId, threadId, agent: "mercury", signature });
+  };
+  const readState = async (userId: string) => {
+    const response = await fetch(`${fixture.baseUrl}/api/internal/connectors/state`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${BFF_CAPABILITY}`,
+        "content-type": "application/json",
+        "x-relay-actor-user": assertionFor(userId),
+      },
+      body: "{}",
+    });
+    assert.equal(response.status, 200);
+    return await response.json() as {
+      gmail: { connected: boolean };
+      calendar: { connected: boolean };
+    };
+  };
+
+  // Each service is reported from its own grant, and only for its actor.
+  await store.save({
+    userId: USER_ID,
+    service: "gmail",
+    googleSub: "gmail-sub",
+    email: USER_EMAIL,
+    refreshToken: "gmail-refresh-token",
+  });
+  assert.deepEqual(await readState(USER_ID), {
+    github: { connected: false, reauthorizationRequired: false },
+    notion: { connected: false },
+    slack: { connected: false },
+    gmail: { connected: true },
+    calendar: { connected: false },
+  });
+
+  await store.save({
+    userId: OTHER_USER_ID,
+    service: "google-calendar",
+    googleSub: "other-calendar-sub",
+    email: "other@houseof434.com",
+    refreshToken: "other-calendar-refresh-token",
+  });
+  assert.deepEqual(await readState(OTHER_USER_ID), {
+    github: { connected: false, reauthorizationRequired: false },
+    notion: { connected: false },
+    slack: { connected: false },
+    gmail: { connected: false },
+    calendar: { connected: true },
+  });
 });
 
 test("missing Google config leaves connectors unavailable and never reports connected accounts", async () => {

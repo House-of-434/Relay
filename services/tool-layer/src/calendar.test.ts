@@ -214,7 +214,7 @@ test("Mercury's calendar surface states intent, not the provider's parameters", 
   const update = listing.calendar_update_event!.inputSchema.shape;
   // Update is patch-shaped: no required summary/start/end to reconstruct.
   assert.deepEqual(Object.keys(update).sort(), [
-    "attendees", "description", "end", "eventId", "location", "notify", "start", "summary", "timeZone",
+    "attendees", "description", "end", "eventId", "location", "notify", "removeAttendees", "start", "summary", "timeZone",
   ]);
   assert.equal(JSON.stringify(listing).includes("sendUpdates"), false);
   assert.equal(JSON.stringify(listing).includes("attendeesOmitted"), false);

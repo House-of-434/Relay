@@ -26,7 +26,7 @@ const WRONG_SECRET = "internal-actor-secret-WRONG-0000000000000000000000";
 const TOKEN_KEY = "a".repeat(64);
 const USER_ID = "1457cb2a-7543-4b48-8854-a63cd160241f";
 const OTHER_USER_ID = "f7cd9c1b-5f39-4892-b37e-baf8ae27c0c5";
-const USER_EMAIL = "one@houseof434.com";
+const USER_EMAIL = "one@example.com";
 const RANGE = { timeMin: "2026-01-01T00:00:00Z", timeMax: "2026-01-08T00:00:00Z" };
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -61,9 +61,9 @@ function calendarGateway(
   const existing = {
     id: seeded.id ?? "event-1",
     summary: seeded.summary ?? "Design review",
-    organizer: seeded.organizer ?? { email: "one@houseof434.com", self: true },
+    organizer: seeded.organizer ?? { email: "one@example.com", self: true },
     attendees: seeded.attendees ?? [
-      { email: "one@houseof434.com", responseStatus: "accepted", self: true, organizer: true },
+      { email: "one@example.com", responseStatus: "accepted", self: true, organizer: true },
       { email: "friend@example.test", responseStatus: "needsAction" },
     ],
     start: { dateTime: "2026-01-05T09:00:00Z" },
@@ -570,7 +570,7 @@ test("the BFF accepts exactly the shapes the MCP tool schema advertises", async 
     }],
     [INTERNAL_CALENDAR_EVENTS_UPDATE, {
       eventId: "event-1",
-      attendees: [{ email: "one@houseof434.com", responseStatus: "declined", comment: "Out sick" }],
+      attendees: [{ email: "one@example.com", responseStatus: "declined", comment: "Out sick" }],
     }],
     [INTERNAL_CALENDAR_EVENTS_UPDATE, { eventId: "event-1", notify: "no", summary: "Quietly renamed" }],
     [INTERNAL_CALENDAR_EVENTS_DELETE, { eventId: "event-1", notify: "no" }],
@@ -609,69 +609,134 @@ test("a read-only grant is refused with a reconnect instruction, not an opaque f
   assert.equal((await post(INTERNAL_CALENDAR_EVENTS_LIST, RANGE, assertion)).status, 200);
 });
 
-test("answering an invitation never drops the other guests", async () => {
-  // Google replaces the attendee array wholesale, so a caller that sends back
-  // only its own seat silently unsubscribes everyone else. The merge is what
-  // makes a one-line RSVP safe.
-  const { post, calls } = await createFixture({
-    accounts: [{ userId: USER_ID, service: "google-calendar", googleSub: "cal-sub", email: "one@example.com" }],
-  });
-  const assertion = actorAssertion(USER_ID, USER_EMAIL);
-
-  const response = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
-    eventId: "event-1",
-    attendees: [{ email: "one@houseof434.com", responseStatus: "declined", comment: "Out sick" }],
-  }, assertion);
-  assert.equal(response.status, 200);
-
-  const update = calls.find((call) => call.operation === "events.update")!;
-  const sent = (update.params.requestBody as { attendees: Array<Record<string, unknown>> }).attendees;
-  assert.deepEqual(sent.map((entry) => entry.email), [
-    "one@houseof434.com",
-    "friend@example.test",
-  ]);
-  assert.equal(sent[0]!.responseStatus, "declined");
-  assert.equal(sent[0]!.comment, "Out sick");
-  assert.equal(sent[1]!.responseStatus, "needsAction");
-  // The organizer learns their own response changed.
-  assert.equal(update.params.sendUpdates, "all");
-});
-
-test("an unnamed guest keeps their seat and a new guest is added", async () => {
-  const { post, calls } = await createFixture({
-    accounts: [{ userId: USER_ID, service: "google-calendar", googleSub: "cal-sub", email: "one@example.com" }],
-  });
-  const response = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
-    eventId: "event-1",
-    attendees: [{ email: "newcomer@example.test" }],
-  }, actorAssertion(USER_ID, USER_EMAIL));
-  assert.equal(response.status, 200);
-
-  const update = calls.find((call) => call.operation === "events.update")!;
-  const sent = (update.params.requestBody as { attendees: Array<Record<string, unknown>> }).attendees;
-  assert.deepEqual(sent.map((entry) => entry.email).sort(), [
-    "friend@example.test",
-    "newcomer@example.test",
-    "one@houseof434.com",
-  ]);
-});
-
-test("declining someone else's invitation is refused, not attempted", async () => {
+test("an attendee may answer for themselves but never change the guest list", async () => {
   const { post, calls } = await createFixture({
     accounts: [{ userId: USER_ID, service: "google-calendar", googleSub: "cal-sub", email: "one@example.com" }],
     seeded: {
       organizer: { email: "boss@example.test", self: false },
-      attendees: [{ email: "boss@example.test", organizer: true, self: false }],
+      attendees: [
+        { email: "boss@example.test", organizer: true, self: false, responseStatus: "accepted" },
+        { email: "one@example.com", self: true, responseStatus: "needsAction" },
+        { email: "friend@example.test", responseStatus: "needsAction" },
+      ],
     },
   });
-  const response = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
-    eventId: "event-1",
-    attendees: [{ email: "one@houseof434.com", responseStatus: "declined" }],
-  }, actorAssertion(USER_ID, USER_EMAIL));
+  const assertion = actorAssertion(USER_ID, USER_EMAIL);
+  const updates = () => calls.filter((call) => call.operation === "events.update").length;
 
-  assert.equal(response.status, 409);
-  assert.match((await response.text()).toLowerCase(), /not an attendee/);
-  assert.equal(calls.some((call) => call.operation === "events.update"), false);
+  // Answering keeps every other guest's seat and changes only this entry.
+  const answered = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
+    eventId: "event-1",
+    attendees: [{ email: "one@example.com", responseStatus: "declined", comment: "Out sick" }],
+  }, assertion);
+  assert.equal(answered.status, 200);
+  const update = calls.find((call) => call.operation === "events.update")!;
+  const sent = (update.params.requestBody as { attendees: Array<Record<string, unknown>> }).attendees;
+  assert.deepEqual(sent.map((entry) => entry.email), ["boss@example.test", "one@example.com", "friend@example.test"]);
+  assert.equal(sent[1]!.responseStatus, "declined");
+  assert.equal(sent[1]!.comment, "Out sick");
+  assert.equal(sent[2]!.responseStatus, "needsAction");
+  assert.equal(update.params.sendUpdates, "all");
+  assert.equal(updates(), 1);
+
+  // Another guest's response is personal to them.
+  const foreign = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
+    eventId: "event-1",
+    attendees: [{ email: "friend@example.test", responseStatus: "declined" }],
+  }, assertion);
+  assert.equal(foreign.status, 409);
+  assert.match((await foreign.text()).toLowerCase(), /only change your own response/);
+  assert.equal(calls.length, 3, "a refused response must not reach Google");
+
+  // Adding and removing guests is the organizer's job.
+  const added = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
+    eventId: "event-1",
+    attendees: [{ email: "newcomer@example.test" }],
+  }, assertion);
+  assert.equal(added.status, 409);
+  assert.match((await added.text()).toLowerCase(), /only the organizer can change the guest list/);
+
+  const removed = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
+    eventId: "event-1",
+    removeAttendees: ["friend@example.test"],
+  }, assertion);
+  assert.equal(removed.status, 409);
+  assert.match((await removed.text()).toLowerCase(), /only the organizer can change the guest list/);
+  assert.equal(updates(), 1);
+});
+
+test("an organizer may patch the guest list but answer only for themselves", async () => {
+  const { post, calls } = await createFixture({
+    accounts: [{ userId: USER_ID, service: "google-calendar", googleSub: "cal-sub", email: "one@example.com" }],
+    seeded: {
+      organizer: { email: "one@example.com", self: true },
+      attendees: [
+        { email: "one@example.com", responseStatus: "accepted", self: true, organizer: true },
+        { email: "friend@example.test", responseStatus: "needsAction" },
+        { email: "newcomer@example.test", responseStatus: "needsAction" },
+      ],
+    },
+  });
+  const assertion = actorAssertion(USER_ID, USER_EMAIL);
+  const updates = () => calls.filter((call) => call.operation === "events.update").length;
+  const latestAttendees = () => {
+    const update = calls.filter((call) => call.operation === "events.update").at(-1)!;
+    return (update.params.requestBody as { attendees: Array<Record<string, unknown>> }).attendees;
+  };
+
+  // Patching one entry leaves every unmentioned guest in place.
+  const answered = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
+    eventId: "event-1",
+    attendees: [{ email: "one@example.com", responseStatus: "declined" }],
+  }, assertion);
+  assert.equal(answered.status, 200);
+  assert.deepEqual(latestAttendees().map((entry) => entry.email), [
+    "one@example.com",
+    "friend@example.test",
+    "newcomer@example.test",
+  ]);
+  assert.equal(latestAttendees()[0]!.responseStatus, "declined");
+
+  // Adding a guest appends them without disturbing the others.
+  const added = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
+    eventId: "event-1",
+    attendees: [{ email: "later@example.test" }],
+  }, assertion);
+  assert.equal(added.status, 200);
+  assert.deepEqual(latestAttendees().map((entry) => entry.email), [
+    "one@example.com",
+    "friend@example.test",
+    "newcomer@example.test",
+    "later@example.test",
+  ]);
+
+  // removeAttendees drops only the named guest.
+  const removed = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
+    eventId: "event-1",
+    removeAttendees: ["friend@example.test"],
+  }, assertion);
+  assert.equal(removed.status, 200);
+  assert.deepEqual(latestAttendees().map((entry) => entry.email), ["one@example.com", "newcomer@example.test"]);
+
+  // An empty attendees array is a no-op, not a clear.
+  const noop = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, { eventId: "event-1", attendees: [] }, assertion);
+  assert.equal(noop.status, 200);
+  assert.deepEqual(latestAttendees().map((entry) => entry.email), [
+    "one@example.com",
+    "friend@example.test",
+    "newcomer@example.test",
+  ]);
+  assert.equal(updates(), 4);
+
+  // Answering for another guest is still refused, without a Google call.
+  const before = calls.length;
+  const foreign = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
+    eventId: "event-1",
+    attendees: [{ email: "friend@example.test", responseStatus: "declined" }],
+  }, assertion);
+  assert.equal(foreign.status, 409);
+  assert.match((await foreign.text()).toLowerCase(), /only change your own response/);
+  assert.equal(calls.length, before, "a refused response must not reach Google");
 });
 
 test("guests are told by default, because a silent reschedule is the bug", async () => {
@@ -765,11 +830,14 @@ test("the sanitized event says who owns it and who each guest is", async () => {
   });
   const response = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
     eventId: "event-1",
-    attendees: [{ email: "one@houseof434.com", responseStatus: "tentative" }],
+    attendees: [
+      { email: "one@example.com", responseStatus: "tentative" },
+      { email: "friend@example.test" },
+    ],
   }, actorAssertion(USER_ID, USER_EMAIL));
 
   const { event } = await response.json() as { event: Record<string, unknown> };
-  assert.deepEqual(event.organizer, { email: "one@houseof434.com", self: true });
+  assert.deepEqual(event.organizer, { email: "one@example.com", self: true });
   const attendees = event.attendees as Array<Record<string, unknown>>;
   assert.equal(attendees[0]!.self, true);
   assert.equal(attendees[0]!.organizer, true);
@@ -797,7 +865,7 @@ test("a plain edit costs one request; only an attendee change needs a read", asy
   });
   await rsvp.post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
     eventId: "event-1",
-    attendees: [{ email: "one@houseof434.com", responseStatus: "declined" }],
+    attendees: [{ email: "one@example.com", responseStatus: "declined" }],
   }, actorAssertion(USER_ID, USER_EMAIL));
   assert.equal(rsvp.calls.some((call) => call.operation === "events.get"), true);
   assert.equal(rsvp.calls.filter((call) => call.operation === "events.update").length, 1);

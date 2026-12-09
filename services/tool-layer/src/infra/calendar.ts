@@ -65,6 +65,8 @@ export interface CalendarEventChanges {
   description?: string;
   location?: string;
   attendees?: Array<{ email: string; responseStatus?: string; comment?: string }>;
+  /** Organizer-only: guest emails to remove. */
+  removeAttendees?: string[];
   timeZone?: string;
 }
 

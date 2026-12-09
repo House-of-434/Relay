@@ -1,23 +1,27 @@
-/** Per-actor GitHub connection state, resolved from the BFF.
+/** Per-actor connector state, resolved from the BFF.
  *
- * GitHub is the one research connector behind a per-user connection, so its
- * connected state can only be read server-side from a verified actor. The Tool
- * Layer asks the BFF once per MCP request and offers GitHub tools only when an
- * installation is linked; the BFF refuses the call again. If the BFF cannot be
- * reached, GitHub is treated as not connected: fail closed. arXiv and SEC are
- * public built-ins with no per-user state, so they are decided in-process and
- * are unaffected by this call. */
+ * GitHub, Notion, Slack, Gmail and Calendar are behind per-user connections,
+ * so their connected state can only be read server-side from a verified actor.
+ * The Tool Layer asks the BFF once per MCP request and offers a connector's
+ * tools only when it is connected; the BFF refuses the call again. If the BFF
+ * cannot be reached, every connector is treated as not connected: fail closed.
+ * arXiv and SEC are public built-ins with no per-user state, so they are
+ * decided in-process and are unaffected by this call. */
 
 export interface ConnectorState {
   github: { connected: boolean };
   notion: { connected: boolean };
   slack: { connected: boolean };
+  gmail: { connected: boolean };
+  calendar: { connected: boolean };
 }
 
 export const NO_CONNECTORS: ConnectorState = {
   github: { connected: false },
   notion: { connected: false },
   slack: { connected: false },
+  gmail: { connected: false },
+  calendar: { connected: false },
 };
 
 export interface ConnectorStateClientOptions {
@@ -55,7 +59,7 @@ export class ConnectorStateClient {
       if (!response.ok) return NO_CONNECTORS;
       return parseConnectorState(await response.json());
     } catch {
-      console.error("[relay-tools] GitHub connection state unavailable; offering no GitHub tools this request");
+      console.error("[relay-tools] connector state unavailable; offering no connection-gated tools this request");
       return NO_CONNECTORS;
     }
   }
@@ -71,5 +75,7 @@ export function parseConnectorState(raw: unknown): ConnectorState {
     github: { connected: bool(value.github, "connected") },
     notion: { connected: bool(value.notion, "connected") },
     slack: { connected: bool(value.slack, "connected") },
+    gmail: { connected: bool(value.gmail, "connected") },
+    calendar: { connected: bool(value.calendar, "connected") },
   };
 }

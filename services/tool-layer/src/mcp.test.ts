@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -10,6 +11,54 @@ import type { RelayDatabase } from "./infra/database.js";
 const SECRET = "actor-secret-that-is-at-least-thirty-two-bytes";
 const BOT_ID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
 const THREAD_ID = "9c858901-8a57-4791-81fe-4c455b099bc9";
+const BFF_CAPABILITY = "test-bff-capability-that-is-at-least-32-bytes";
+
+/** Stand in for the BFF's connector-state route so the gate can be exercised
+ * without a real BFF. Every MCP POST reads the state once. */
+async function withConnectorState<T>(
+  state: Record<string, { connected: boolean }>,
+  run: (requests: string[]) => Promise<T>,
+): Promise<T> {
+  const requests: string[] = [];
+  const server = createServer((request, response) => {
+    if (request.method === "POST" && request.url === "/api/internal/connectors/state") {
+      assert.equal(request.headers.authorization, `Bearer ${BFF_CAPABILITY}`);
+      requests.push(request.headers["x-relay-actor-user"] as string ?? "");
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify(state));
+      return;
+    }
+    response.statusCode = 404;
+    response.end();
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const previousUrl = process.env.RELAY_BFF_INTERNAL_URL;
+  const previousCapability = process.env.RELAY_BFF_CAPABILITY;
+  process.env.RELAY_BFF_INTERNAL_URL = `http://127.0.0.1:${address.port}`;
+  process.env.RELAY_BFF_CAPABILITY = BFF_CAPABILITY;
+  try {
+    return await run(requests);
+  } finally {
+    if (previousUrl === undefined) delete process.env.RELAY_BFF_INTERNAL_URL;
+    else process.env.RELAY_BFF_INTERNAL_URL = previousUrl;
+    if (previousCapability === undefined) delete process.env.RELAY_BFF_CAPABILITY;
+    else process.env.RELAY_BFF_CAPABILITY = previousCapability;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+const ALL_DISCONNECTED = {
+  github: { connected: false },
+  notion: { connected: false },
+  slack: { connected: false },
+  gmail: { connected: false },
+  calendar: { connected: false },
+};
 
 test("HTTP MCP exposes agent-scoped tools and keeps agent permissions server-bound", async () => {
   const userId = "1457cb2a-7543-4b48-8854-a63cd160241f";
@@ -246,15 +295,22 @@ test("only an agent with the capability is offered Gmail or calendar tools", asy
     }
   };
 
-  const mercury = await names("mercury");
-  assert.equal(mercury.includes("gmail_search"), true);
-  assert.equal(mercury.includes("calendar_delete_event"), true);
+  const googleConnected = { ...ALL_DISCONNECTED, gmail: { connected: true }, calendar: { connected: true } };
+  const connected = await withConnectorState(googleConnected, async () => ({
+    mercury: await names("mercury"),
+    scout: await names("scout"),
+    curator: await names("curator"),
+  }));
+
+  // Both Google services are connected, so Mercury sees both sets.
+  assert.equal(connected.mercury.includes("gmail_search"), true);
+  assert.equal(connected.mercury.includes("calendar_delete_event"), true);
 
   // Scout and Curator hold no Gmail or calendar capability, so those tools must
   // not be advertised at all rather than offered and refused.
   // Scout additionally holds the research capabilities, visible only to an
   // authenticated caller; Curator holds none.
-  assert.deepEqual(await names("scout"), [
+  assert.deepEqual(connected.scout, [
     "arxiv_get",
     "arxiv_search",
     "browser_act",
@@ -270,7 +326,12 @@ test("only an agent with the capability is offered Gmail or calendar tools", asy
     "web_fetch",
     "web_search",
   ]);
-  assert.deepEqual(await names("curator"), ["find_teammate", "get_meeting_transcript", "relay_read", "relay_write", "search_meetings"], "curator");
+  assert.deepEqual(connected.curator, ["find_teammate", "get_meeting_transcript", "relay_read", "relay_write", "search_meetings"], "curator");
+
+  // A disconnected account gets neither Google tool set, even for Mercury.
+  const disconnected = await withConnectorState(ALL_DISCONNECTED, () => names("mercury"));
+  assert.equal(disconnected.some((name) => name.startsWith("gmail_")), false);
+  assert.equal(disconnected.some((name) => name.startsWith("calendar_")), false);
 });
 
 test("the Gmail send schema stays flat so engines cannot flatten it away", async () => {
@@ -283,32 +344,37 @@ test("the Gmail send schema stays flat so engines cannot flatten it away", async
   } as unknown as RelayDatabase;
 
   const assertion = signActorAssertion({ userId, botId: BOT_ID, threadId: THREAD_ID, agent: "mercury" }, SECRET);
-  const server = await createRelayToolServer(database, 0);
-  const address = server.address();
-  assert.ok(address && typeof address === "object");
-  const client = new Client({ name: "schema-shape-test", version: "0.1.0" });
-  const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(address as { port: number }).port}/mcp/mercury`), {
-    requestInit: { headers: { "x-relay-actor-user": assertion } },
-  });
-  try {
-    await client.connect(transport);
-    const { tools } = await client.listTools();
-    const send = tools.find((tool) => tool.name === "gmail_send_email");
-    assert.ok(send?.inputSchema);
-    const serialized = JSON.stringify(send.inputSchema);
-    // Several engines drop or mangle composition keywords when converting MCP
-    // schemas to function calls, so the attachment branch must stay one flat
-    // object (source + optional fields).
-    assert.doesNotMatch(serialized, /"(?:anyOf|oneOf|allOf|not)"/);
-    const attachments = send.inputSchema.properties?.attachments as { items?: { properties?: Record<string, unknown> } } | undefined;
-    assert.ok(attachments?.items?.properties);
-    assert.deepEqual(Object.keys(attachments.items.properties).sort(), [
-      "attachmentId", "filename", "messageId", "ref", "source",
-    ]);
-  } finally {
-    await client.close();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
+  await withConnectorState(
+    { ...ALL_DISCONNECTED, gmail: { connected: true } },
+    async () => {
+      const server = await createRelayToolServer(database, 0);
+      const address = server.address();
+      assert.ok(address && typeof address === "object");
+      const client = new Client({ name: "schema-shape-test", version: "0.1.0" });
+      const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(address as { port: number }).port}/mcp/mercury`), {
+        requestInit: { headers: { "x-relay-actor-user": assertion } },
+      });
+      try {
+        await client.connect(transport);
+        const { tools } = await client.listTools();
+        const send = tools.find((tool) => tool.name === "gmail_send_email");
+        assert.ok(send?.inputSchema);
+        const serialized = JSON.stringify(send.inputSchema);
+        // Several engines drop or mangle composition keywords when converting MCP
+        // schemas to function calls, so the attachment branch must stay one flat
+        // object (source + optional fields).
+        assert.doesNotMatch(serialized, /"(?:anyOf|oneOf|allOf|not)"/);
+        const attachments = send.inputSchema.properties?.attachments as { items?: { properties?: Record<string, unknown> } } | undefined;
+        assert.ok(attachments?.items?.properties);
+        assert.deepEqual(Object.keys(attachments.items.properties).sort(), [
+          "attachmentId", "filename", "messageId", "ref", "source",
+        ]);
+      } finally {
+        await client.close();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    },
+  );
 });
 
 test("unauthenticated MCP callers cannot reach relay data", async () => {

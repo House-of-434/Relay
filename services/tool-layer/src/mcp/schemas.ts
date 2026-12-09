@@ -52,6 +52,7 @@ export const EVENT_CHANGES_INPUT = {
   description: z.string().max(8_000).optional(),
   location: z.string().max(500).optional(),
   attendees: z.array(ATTENDEE_INPUT).max(50).optional(),
+  removeAttendees: z.array(z.string().min(3).max(320)).max(20).optional(),
   timeZone: z.string().min(1).max(64).optional(),
 };
 

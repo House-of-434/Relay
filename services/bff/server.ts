@@ -2183,10 +2183,18 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
       const githubConnected = Boolean(githubUser) && githubUser?.reauthRequired !== true;
       const notionConnected = (await notionConnections.list(verified.actor.userId)).length > 0;
       const slackConnected = (await slackConnections.list(verified.actor.userId)).length > 0;
+      // Gmail and Calendar are separate Google services in the same store, so
+      // each connector reflects its own grant: reconnecting Calendar must not
+      // advertise Gmail, and vice versa.
+      const googleAccounts = await googleStore.list(verified.actor.userId);
+      const gmailConnected = googleAccounts.some((account) => account.service === "gmail");
+      const calendarConnected = googleAccounts.some((account) => account.service === "google-calendar");
       jsonResponse(res, 200, {
         github: { connected: githubConnected, reauthorizationRequired: githubUser?.reauthRequired === true },
         notion: { connected: notionConnected },
         slack: { connected: slackConnected },
+        gmail: { connected: gmailConnected },
+        calendar: { connected: calendarConnected },
       });
       return;
     }
