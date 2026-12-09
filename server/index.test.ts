@@ -2835,6 +2835,23 @@ describe("harness HTTP API", () => {
     });
     expect(tooBig.status).toBe(413);
 
+    // The same 25 MB+ body is fine for video: media has its own ceiling.
+    const videoBody = Buffer.concat([
+      Buffer.from([0x00, 0x00, 0x00, 0x18]),
+      Buffer.from("ftypisom"),
+      Buffer.alloc(FILE_MAX_BYTES),
+    ]);
+    const video = await fetch(`${BASE}/api/files?name=founder-demo.mp4`, {
+      method: "POST",
+      headers: { "content-type": "video/mp4" },
+      body: videoBody,
+    });
+    expect(video.status).toBe(201);
+    const savedVideo = (await video.json()) as { path: string; bytes: number };
+    expect(savedVideo.path.endsWith(".mp4")).toBe(true);
+    expect(savedVideo.bytes).toBe(videoBody.byteLength);
+    rmSync(savedVideo.path, { force: true });
+
     const uploadId = "22222222-2222-4222-8222-222222222222";
     const first = await fetch(`${BASE}/api/files?name=notes.txt&uploadId=${uploadId}`, {
       method: "POST",
@@ -7798,6 +7815,40 @@ describe("message pages", () => {
       "POST",
       `/api/threads/${threadId}/messages/user-outside-file-message/file`,
       { path: join(linkedWorkspace, "phone report.md") },
+    )).status).toBe(403);
+  });
+
+  it("streams an authorized message file through the inline GET with Range", async () => {
+    const threadId = "test-linked-file-room-thread";
+    const shared = join(home, ".relay", "attachments", "shared-notes.pdf");
+    const route = `${BASE}/api/threads/${threadId}/messages/user-attached-file-message/file?path=${encodeURIComponent(shared)}`;
+
+    const whole = await fetch(route);
+    expect(whole.status).toBe(200);
+    expect(whole.headers.get("accept-ranges")).toBe("bytes");
+    expect(whole.headers.get("content-disposition")).toBe("inline");
+    expect(whole.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(await whole.text()).toBe("%PDF shared from the phone\n");
+
+    const part = await fetch(route, { headers: { range: "bytes=0-4" } });
+    expect(part.status).toBe(206);
+    expect(part.headers.get("content-range")).toBe("bytes 0-4/27");
+    expect(part.headers.get("content-length")).toBe("5");
+    expect(await part.text()).toBe("%PDF ");
+
+    expect((await fetch(route, { headers: { range: "bytes=99-100" } })).status).toBe(416);
+
+    const download = await fetch(`${route}&download=1`);
+    expect(download.status).toBe(200);
+    expect(download.headers.get("content-disposition")).toContain("attachment;");
+
+    // The grant is still the message: a path that message does not carry, and
+    // a message that shares nothing, are refused on GET exactly as on POST.
+    expect((await fetch(
+      `${BASE}/api/threads/${threadId}/messages/user-attached-file-message/file?path=${encodeURIComponent(join(home, ".relay", "attachments", "different.pdf"))}`,
+    )).status).toBe(403);
+    expect((await fetch(
+      `${BASE}/api/threads/${threadId}/messages/prose-file-message/file?path=${encodeURIComponent(shared)}`,
     )).status).toBe(403);
   });
 

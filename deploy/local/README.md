@@ -172,6 +172,32 @@ The server clears stale legacy task-folder paths on boot, so existing test
 threads start in their new user-scoped folder. Leave `attachments/` and
 `bots/` in place. Delete `_legacy-*` after the test data is no longer useful.
 
+### Video and audio attachments
+
+The application image installs `ffmpeg`/`ffprobe` and
+`tesseract-ocr`; the `video` bundled skill uses them, in the thread's own
+working folder. No extra service, port, or credential is involved: the skill
+runs inside the bot's engine, reads the attachment from Relay's store, and
+posts extracted audio to the shared STT server above.
+
+Operations to know:
+
+- **Limits.** `RELAY_MEDIA_MAX_BYTES` (default 1 GiB) caps one audio/video
+  file; documents stay at 25 MB. `RELAY_ATTACHMENTS_MAX_BYTES` defaults to
+  one maximum-size video plus the 512 MB document allowance.
+- **Retention.** `RELAY_MEDIA_TTL_DAYS` (default 30, `0` disables) deletes
+  original audio/video by upload time. Transcripts, frames, and OCR text are
+  ordinary thread files and are not touched.
+- **Backups.** Original audio/video is omitted from workspace backups and
+  cloud moves; derived thread files are included.
+- **Uploads** arrive through Slack as a server-side streamed download, or
+  through the composer (up to the media cap; a Cloudflare-tunnelled deployment
+  still has the edge's own body limit). The first `bash …/scripts/video.sh`
+  in a conversation raises one approval card, because the command allowlist
+  is exact; approve once and the rest of that thread is unattended.
+- **Rooms** keep their 5-minute default turn timeout; long transcription
+  belongs in a direct conversation.
+
 ### Disk maintenance
 
 Check what Docker is using before removing anything:
@@ -247,7 +273,11 @@ Two more services, both compose-network only (no published ports):
 | Service | Runs | Reachable as | Data |
 |---|---|---|---|
 | `scribe` | Capture worker (`:8791`): joins relay@'s meetings, taps meeting audio, writes rows via the Tool Layer | `http://scribe:8791` from `app`/`tools` only | `scribe_data` volume at `/data` (signed-in profile, spool, failures, probes) — mounted ONLY here |
-| `stt` | Shared Parakeet int8 STT server (`:8090`), 16 kHz WAV → text | `http://stt:8090` from `scribe` only | model baked into the image |
+| `stt` | Shared Parakeet int8 STT server (`:8090`), 16 kHz WAV → text | `http://stt:8090` from `scribe` and `app` only | model baked into the image |
+
+The `app` service uses the same STT server for the video skill's
+transcription (`RELAY_STT_URL`, set in `compose.yaml`); nothing else about
+Scribe is enabled by that.
 
 Capabilities live in their own gitignored files (see
 `.env.ingest.example` / `.env.scribe.example`):

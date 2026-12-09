@@ -3,13 +3,16 @@ import { posix } from "node:path";
 
 import {
   deleteAttachment,
-  extensionForMime,
-  FILE_MAX_BYTES,
+  extensionForFileMime,
+  imageExtensionForMime,
+  IMAGE_MAX_BYTES,
   MAX_ATTACHMENT_FILES,
+  maxBytesForMime,
   saveFile,
   saveImage,
 } from "./attachments.ts";
-import { AttachmentContentError, validateAttachmentContent } from "./attachment-content.ts";
+import { AttachmentContentError, validateAttachmentContent, validateAttachmentStream } from "./attachment-content.ts";
+import { safeAttachmentName } from "./attachment-name.ts";
 import type { SlackApi } from "./slack-client.ts";
 import type { SlackFileRef } from "./slack-events.ts";
 
@@ -28,20 +31,6 @@ export class SlackAttachmentError extends Error {
   }
 }
 
-function displayName(name: string | undefined, fallback: string): string {
-  const base = (name ?? "").replace(/\\/g, "/").split("/").pop() ?? "";
-  const safe = Array.from(base, (character) => {
-    const code = character.charCodeAt(0);
-    return code <= 31 || code === 127 || "<>:\"|?*".includes(character) ? "_" : character;
-  }).join("");
-  const cleaned = safe
-    .replace(/^\.+/, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  const bounded = Array.from(cleaned).slice(0, 180).join("");
-  return bounded || fallback;
-}
-
 /** Stable upload id so a retry after a crash reuses the same committed file
  * instead of leaking a second copy. Shaped like a UUIDv5 for saveFile. */
 function attachmentUploadId(fileId: string): string {
@@ -52,14 +41,13 @@ function attachmentUploadId(fileId: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
-async function* oneChunk(bytes: Buffer): AsyncGenerator<Buffer> {
-  yield bytes;
-}
-
 /** Download, validate, and persist every file in one Slack message. The
- * policy is shared with the composer; this file is only Slack's transport. */
+ * policy is shared with the composer; this file is only Slack's transport.
+ * Documents and media both stream to disk — a 1 GB video must never be
+ * buffered in the harness — while images stay buffered because the image
+ * store takes bytes, and an image is at most 10 MB by policy. */
 export async function downloadSlackAttachments(input: {
-  api: Pick<SlackApi, "filesInfo" | "downloadFile">;
+  api: Pick<SlackApi, "filesInfo" | "downloadFile" | "downloadFileStream">;
   files: SlackFileRef[];
 }): Promise<SlackInputAttachment[]> {
   if (input.files.length === 0) return [];
@@ -72,34 +60,46 @@ export async function downloadSlackAttachments(input: {
     for (const ref of input.files) {
       if (!ref.id) throw new SlackAttachmentError("Slack attachment has no file id");
       const info = await input.api.filesInfo(ref.id);
-      if (info.file.size !== undefined && info.file.size > FILE_MAX_BYTES) {
-        throw new SlackAttachmentError(`attachment exceeds ${FILE_MAX_BYTES} bytes`);
+      const mime = (info.file.mimetype ?? ref.mimetype ?? "").split(";")[0]!.trim().toLowerCase();
+      if (!mime) throw new SlackAttachmentError("attachment has no content type");
+      const isImage = imageExtensionForMime(mime) !== null;
+      const supported = isImage || extensionForFileMime(mime) !== null;
+      if (!supported) throw new SlackAttachmentError(`${mime} files are not supported`);
+      const cap = isImage ? IMAGE_MAX_BYTES : maxBytesForMime(mime);
+      if (info.file.size !== undefined && info.file.size > cap) {
+        throw new SlackAttachmentError(`attachment exceeds ${cap} bytes`);
       }
       const url = info.file.url_private_download ?? info.file.url_private;
       if (!url) throw new SlackAttachmentError("Slack did not provide a downloadable file");
-      const bytes = await input.api.downloadFile(url, FILE_MAX_BYTES);
-      let mime: string;
-      try {
-        mime = validateAttachmentContent({
-          mime: info.file.mimetype ?? ref.mimetype,
-          bytes,
-        }).mime;
-      } catch (error) {
-        if (error instanceof AttachmentContentError) throw new SlackAttachmentError(error.message);
-        throw error;
-      }
-      const name = displayName(info.file.name ?? info.file.title ?? ref.name, "attachment");
+      const name = safeAttachmentName(info.file.name ?? info.file.title ?? ref.name, "attachment");
       const uploadId = attachmentUploadId(ref.id);
 
-      if (extensionForMime(mime)) {
+      if (isImage) {
+        const bytes = await input.api.downloadFile(url, cap);
+        try {
+          validateAttachmentContent({ mime, bytes });
+        } catch (error) {
+          if (error instanceof AttachmentContentError) throw new SlackAttachmentError(error.message);
+          throw error;
+        }
         const stored = saveImage(bytes, mime, uploadId);
         saved.push({ kind: "image", path: stored.path, name, mime: stored.mime, bytes: stored.bytes });
         continue;
       }
-      const stored = await saveFile(oneChunk(bytes), name, mime, {
-        uploadId,
-        expectedBytes: bytes.byteLength,
-      });
+      // saveFile enforces the same per-type cap and cleans its own partial on
+      // failure; the stream validator checks the first bytes match the claim.
+      let stored;
+      try {
+        stored = await saveFile(
+          validateAttachmentStream(input.api.downloadFileStream(url, cap), mime),
+          name,
+          mime,
+          { uploadId, expectedBytes: info.file.size },
+        );
+      } catch (error) {
+        if (error instanceof AttachmentContentError) throw new SlackAttachmentError(error.message);
+        throw error;
+      }
       saved.push({ kind: "file", path: stored.path, name: stored.name, mime: stored.mime, bytes: stored.bytes });
     }
   } catch (error) {

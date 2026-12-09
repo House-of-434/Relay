@@ -4,7 +4,7 @@ import { basename, resolve, sep } from "node:path";
 
 import {
   extensionForFileMime,
-  extensionForMime,
+  imageExtensionForMime,
   FILE_MAX_BYTES,
   MAX_ATTACHMENT_FILES,
 } from "./attachments.ts";
@@ -214,7 +214,7 @@ export function settleSlackOutboundAttachments(
         continue;
       }
       const mime = candidate.mime.split(";")[0]!.trim().toLowerCase();
-      if (!extensionForMime(mime) && !extensionForFileMime(mime)) {
+      if (!imageExtensionForMime(mime) && !extensionForFileMime(mime)) {
         omitted.push(name);
         continue;
       }

@@ -980,5 +980,6 @@
   "botAccess.grants.verb.modify": "बदलें",
   "botAccess.grants.verb.delete": "मिटाएँ",
   "connectors.grants.limited": "सीमित टूल वाले बॉट: {count}",
-  "connectors.grants.more": " +{count} और"
+  "connectors.grants.more": " +{count} और",
+  "attach.mediaExpired": "मूल रिकॉर्डिंग की अवधि समाप्त हो सकती है। उसका ट्रांसक्रिप्ट और फ़्रेम अभी भी इस बातचीत की फ़ाइलों में हैं।"
 }

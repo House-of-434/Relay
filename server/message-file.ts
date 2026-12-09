@@ -10,7 +10,9 @@ import { fileURLToPath } from "node:url";
 import { fromMarkdown } from "mdast-util-from-markdown";
 
 import { windowsPathDestinations } from "../shared/markdown-windows-paths.ts";
+import { maxBytesForMime } from "./attachments.ts";
 
+/** Documents stay at 25 MB for serving; audio/video take the media cap. */
 export const MESSAGE_FILE_MAX_BYTES = 25 * 1024 * 1024;
 
 export interface OpenedMessageFile {
@@ -421,8 +423,11 @@ export async function openMessageFile(href: string, roots: readonly string[]): P
       handle = await open(canonicalBefore, constants.O_RDONLY | noFollow);
       const opened = await handle.stat();
       if (!opened.isFile()) throw statusError(400, "the link does not point to a regular file");
-      if (opened.size > MESSAGE_FILE_MAX_BYTES) {
-        throw statusError(413, `file exceeds ${MESSAGE_FILE_MAX_BYTES} bytes`);
+      // Documents keep their 25 MB serve cap; audio and video may be much
+      // larger, and the player streams them with Range instead of buffering.
+      const maxBytes = maxBytesForMime(mimeFor(canonicalBefore));
+      if (opened.size > maxBytes) {
+        throw statusError(413, `file exceeds ${maxBytes} bytes`);
       }
 
       const canonicalAfter = await realpath(candidate);

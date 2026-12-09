@@ -980,5 +980,6 @@
   "botAccess.grants.verb.modify": "Modifier",
   "botAccess.grants.verb.delete": "Supprimer",
   "connectors.grants.limited": "Bots avec des outils limités : {count}",
-  "connectors.grants.more": " +{count} de plus"
+  "connectors.grants.more": " +{count} de plus",
+  "attach.mediaExpired": "L'enregistrement d'origine a peut-être expiré. Sa transcription et ses images restent dans les fichiers de cette conversation."
 }

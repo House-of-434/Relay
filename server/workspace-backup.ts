@@ -14,7 +14,7 @@ import { Worker } from "node:worker_threads";
 import * as tar from "tar";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { writeFileAtomic } from "./atomic.ts";
-import { escapeAttribute, splitTranscriptAttachments } from "../src/lib/composer-attachments.ts";
+import { escapeAttribute, isAudioAttachment, isVideoAttachment, splitTranscriptAttachments } from "../src/lib/composer-attachments.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
 import { ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig } from "./workspace-backup-policy.ts";
 import type { WorkspaceBackupClientState, WorkspaceBackupPrivateMetadata, WorkspaceBackupSummary } from "../shared/workspace-backup.ts";
@@ -308,6 +308,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
   const warnings = ["Stop external editors and managed desktops before exporting; files written outside this server cannot be frozen by the backup gate.", "Conversation text and user files are not redacted and may contain secrets you pasted. Keep the encrypted backup private.", RESTORE_WARNING];
   let bytes = 0;
   let skippedLinks = 0;
+  let omittedMedia = 0;
   try {
     const root = realpathSync(dataDir);
     const sourceDb = join(root, "messages.db");
@@ -330,6 +331,12 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
         if (!prefix && excluded(name)) continue;
         const path = prefix ? `${prefix}/${name}` : name;
         if (excludedWorkspaceAuthPath(path) || ephemeralWorkspaceTokenPath(path) || redownloadedOrgLibraryPath(path)) continue;
+        // Original audio/video is large and replaceable by its derived thread
+        // files; backups carry the transcript, frames, and OCR text instead.
+        if (omittedMediaAttachment(path)) {
+          omittedMedia += 1;
+          continue;
+        }
         // Do not silently skip noncanonical source spellings: reject them so
         // a case-sensitive host cannot export auth paths active on Windows/Mac.
         if (forbiddenArchivePath(path)) throw new Error("A workspace filename conflicts with a protected authentication or runtime path.");
@@ -378,6 +385,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
     };
     walk(root);
     if (skippedLinks) warnings.push(`${skippedLinks} managed skill discovery link(s) were omitted and are recreated by the app.`);
+    if (omittedMedia) warnings.push(`${omittedMedia} original audio/video attachment(s) were omitted; transcripts, frames, and other thread files are included.`);
     const summary: WorkspaceBackupSummary = {
       format: "relay.workspace-backup", version: 1, id: job.id, createdAt: new Date().toISOString(),
       appVersion: options.appVersion ?? "unknown", files: entries.filter((entry) => entry.type === "file").length,
@@ -932,7 +940,17 @@ export function removeWorkspaceBackupJob(dataDir: string, id: string): void {
 
 /** Whether a snapshot leaves out this workspace-relative path, by the same
  * rules as the export walk (cloud-move.ts sizes a move with it). Symbolic
- * links are the caller's to skip. */
+ * links are the caller's to skip. Original audio/video attachments are
+ * omitted: they are the largest, most replaceable thing in the data dir, and
+ * the derived thread files (transcripts, frames, OCR text) are ordinary
+ * workspace files that still travel. */
 export function omittedFromWorkspaceBackup(path: string): boolean {
-  return excluded(path.split("/")[0]) || excludedWorkspaceAuthPath(path) || ephemeralWorkspaceTokenPath(path) || redownloadedOrgLibraryPath(path);
+  return excluded(path.split("/")[0]) || excludedWorkspaceAuthPath(path) || ephemeralWorkspaceTokenPath(path) || redownloadedOrgLibraryPath(path) ||
+    omittedMediaAttachment(path);
+}
+
+/** `attachments/<uuid>.mp4` and friends, at the data-dir root only. */
+function omittedMediaAttachment(path: string): boolean {
+  if (!path.startsWith("attachments/")) return false;
+  return isAudioAttachment(path) || isVideoAttachment(path);
 }

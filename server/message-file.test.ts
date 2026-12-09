@@ -15,6 +15,7 @@ import {
   messageReferencesFile,
   openMessageFile,
 } from "./message-file.ts";
+import { MEDIA_MAX_BYTES, maxBytesForMime } from "./attachments.ts";
 
 const suite = mkdtempSync(join(tmpdir(), "relay-message-file-"));
 const workspace = join(suite, "workspace");
@@ -304,7 +305,7 @@ describe("message-linked files", () => {
     }
   });
 
-  it("serves message-authorized video formats without changing the file ceiling", async () => {
+  it("serves message-authorized video formats and keeps a media-specific ceiling", async () => {
     for (const [extension, mime] of [
       ["mp4", "video/mp4"], ["m4v", "video/x-m4v"],
       ["webm", "video/webm"], ["mov", "video/quicktime"],
@@ -314,10 +315,13 @@ describe("message-linked files", () => {
       expect(file.mime).toBe(mime);
       await file.handle.close();
     }
-    const large = join(workspace, "large.mp4");
-    writeFileSync(large, "x");
-    truncateSync(large, MESSAGE_FILE_MAX_BYTES + 1);
-    await expect(openMessageFile(large, [workspace])).rejects.toMatchObject({ status: 413 });
+    // A document keeps the 25 MB ceiling; media gets its own, larger one.
+    expect(maxBytesForMime("video/mp4")).toBe(MEDIA_MAX_BYTES);
+    expect(MEDIA_MAX_BYTES).toBeGreaterThan(MESSAGE_FILE_MAX_BYTES);
+    const document = join(workspace, "large.pdf");
+    writeFileSync(document, "x");
+    truncateSync(document, MESSAGE_FILE_MAX_BYTES + 1);
+    await expect(openMessageFile(document, [workspace])).rejects.toMatchObject({ status: 413 });
   });
 
   it("refuses traversal and a symlink that resolves outside the allowed root", async () => {

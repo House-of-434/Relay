@@ -3,8 +3,9 @@
 // through the server's exact-message file authorization.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { ChevronDown, ChevronUp, Download, Film, LoaderCircle, Music, Play, X } from "lucide-react";
-import { attachmentBasename, FILE_MAX_BYTES, type TranscriptFileAttachment, type TranscriptImageAttachment } from "@/lib/composer-attachments";
+import { ChevronDown, ChevronUp, Download, Film, Music, Play, X } from "lucide-react";
+import { attachmentBasename, type TranscriptFileAttachment, type TranscriptImageAttachment } from "@/lib/composer-attachments";
+import { isAudioAttachment, isVideoAttachment } from "@/lib/composer-attachments";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { windowsPathDestinations } from "../../shared/markdown-windows-paths";
@@ -13,12 +14,15 @@ import {
   AttachedFileChip,
   AttachmentPreviewDialog,
   AttachmentThumbnail,
+  messageFileDownloadUrl,
+  messageFileStreamUrl,
   previewImage,
-  requestMessageFile,
   safeDownloadFilename,
   type MessageAttachmentContext,
   type PreviewImage,
 } from "./AttachmentPreview";
+
+export { isAudioAttachment, isVideoAttachment };
 
 export interface GalleryFile extends TranscriptFileAttachment {
   /** The file came from a rendered Markdown link rather than a user upload. */
@@ -70,14 +74,6 @@ export function collectMessageFiles(text: string, existingPaths: readonly string
     // owns the one decode at its authorization/file-opening boundary.
     return [{ path: href, name: safeDownloadFilename(attachmentBasename(identity)), linked: true }];
   });
-}
-
-export function isVideoAttachment(path: string): boolean {
-  return /\.(?:mp4|m4v|webm|mov)$/i.test(fileIdentity(path));
-}
-
-export function isAudioAttachment(path: string): boolean {
-  return /\.(?:mp3|m4a|aac|wav|ogg|oga|opus|flac)$/i.test(fileIdentity(path));
 }
 
 type MessageAttachmentEntry = { path: string; kind?: string; name?: string };
@@ -148,80 +144,24 @@ export function MessageAttachments(props: (
   );
 }
 
-/** A server-provided MIME is required as well as the filename hint. Old
- * servers can still download a video but never turn arbitrary bytes into UI. */
-export async function loadMessageVideo(
-  file: GalleryFile,
-  message: MessageAttachmentContext,
-  signal: AbortSignal,
-): Promise<Blob> {
-  const response = await requestMessageFile(file.path, message, signal);
-  const mime = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
-  if (!mime || !["video/mp4", "video/webm", "video/quicktime", "video/x-m4v"].includes(mime)) {
-    await response.body?.cancel();
-    throw new Error(t("attach.videoUnavailable"));
-  }
-  const declared = Number(response.headers.get("content-length"));
-  if (declared > FILE_MAX_BYTES) {
-    await response.body?.cancel();
-    throw new Error(t("attach.fileTooLarge"));
-  }
-  // Keep this bounded even if a reverse proxy omits Content-Length.
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error(t("attach.videoUnavailable"));
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > FILE_MAX_BYTES) throw new Error(t("attach.fileTooLarge"));
-      chunks.push(new Uint8Array(value));
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
-  return new Blob(chunks, { type: mime });
-}
-
+/** Video and audio stream straight from the message grant. The server serves
+ * GET with Range, so a large source video seeks without the page ever holding
+ * it in memory. */
 function VideoAttachment({ file, message }: { file: GalleryFile; message: MessageAttachmentContext }) {
-  const [preview, setPreview] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [src, setSrc] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const request = useRef<AbortController | null>(null);
   const playButton = useRef<HTMLButtonElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
-    if (preview) videoRef.current?.focus();
-    return () => { if (preview) URL.revokeObjectURL(preview); };
-  }, [preview]);
+    if (src) videoRef.current?.focus();
+  }, [src]);
 
-  const load = async () => {
-    if (request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setLoading(true);
+  const play = () => {
     setError("");
-    setPreview(null);
-    try {
-      const blob = await loadMessageVideo(file, message, controller.signal);
-      if (!controller.signal.aborted) setPreview(URL.createObjectURL(blob));
-    } catch (reason) {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : t("attach.videoUnavailable"));
-    } finally {
-      if (!controller.signal.aborted) setLoading(false);
-      if (request.current === controller) request.current = null;
-    }
+    setSrc(messageFileStreamUrl(file.path, message));
   };
   const close = () => {
-    request.current?.abort();
-    request.current = null;
-    setLoading(false);
-    setPreview(null);
+    setSrc(null);
     setError("");
     // The button is hidden while the preview is mounted.
     requestAnimationFrame(() => playButton.current?.focus());
@@ -230,10 +170,10 @@ function VideoAttachment({ file, message }: { file: GalleryFile; message: Messag
   return (
     <div className="min-w-0 overflow-hidden rounded-xl border border-hairline/40 bg-inset/40">
       <div className="relative flex aspect-[4/3] items-center justify-center bg-inset">
-        {preview && !error ? (
+        {src && !error ? (
           <video
             ref={videoRef}
-            src={preview}
+            src={src}
             tabIndex={0}
             controls
             playsInline
@@ -246,93 +186,40 @@ function VideoAttachment({ file, message }: { file: GalleryFile; message: Messag
           <button
             ref={playButton}
             type="button"
-            disabled={loading}
-            onClick={() => void load()}
+            onClick={play}
             aria-label={t("attach.previewVideo", { name: file.name })}
-            className="flex size-full flex-col items-center justify-center gap-2 p-3 text-center text-ink-secondary transition-colors hover:bg-raised/60 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:cursor-wait disabled:hover:bg-transparent"
+            className="flex size-full flex-col items-center justify-center gap-2 p-3 text-center text-ink-secondary transition-colors hover:bg-raised/60 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60"
           >
-            {loading ? <LoaderCircle size={24} className="animate-spin" /> : <Play size={24} />}
-            <span className="text-[12px]">{loading ? t("attach.videoLoading") : error ? t("chat.retry") : t("attach.loadVideo")}</span>
-            {!error && !loading && <span className="text-[10.5px]">{t("attach.videoHint")}</span>}
+            <Play size={24} />
+            <span className="text-[12px]">{error ? t("chat.retry") : t("attach.loadVideo")}</span>
+            {!error && <span className="text-[10.5px]">{t("attach.videoHint")}</span>}
           </button>
         )}
-        {(preview || loading || error) && (
+        {(src || error) && (
           <button type="button" aria-label={t("attach.closeVideo")} onClick={close} className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-panel/90 text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
             <X size={14} />
           </button>
         )}
-        {!preview && !loading && <Film size={13} className="pointer-events-none absolute left-2 top-2 text-ink-secondary/50" />}
+        {!src && <Film size={13} className="pointer-events-none absolute left-2 top-2 text-ink-secondary/50" />}
       </div>
-      {error && <p role="alert" className="px-3 py-2 text-[11px] text-danger">{error}</p>}
+      {error && (
+        <div className="space-y-1 px-3 py-2">
+          <p role="alert" className="text-[11px] text-danger">{error}</p>
+          <p className="text-[10.5px] text-ink-secondary">{t("attach.mediaExpired")}</p>
+        </div>
+      )}
       <AttachedFileChip bare file={file} linked={file.linked} message={message} className="border-t border-hairline/30" />
     </div>
   );
 }
 
-const AUDIO_MIMES = ["audio/mpeg", "audio/mp4", "audio/x-m4a", "audio/aac", "audio/wav", "audio/x-wav", "audio/wave", "audio/ogg", "audio/opus", "audio/flac", "audio/x-flac"];
-
-/** Same rule as video: the server must say it is audio, and the read is bounded
- * even when a proxy drops Content-Length. */
-export async function loadMessageAudio(
-  file: GalleryFile,
-  message: MessageAttachmentContext,
-  signal: AbortSignal,
-): Promise<Blob> {
-  const response = await requestMessageFile(file.path, message, signal);
-  const mime = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
-  if (!mime || !AUDIO_MIMES.includes(mime)) {
-    await response.body?.cancel();
-    throw new Error(t("attach.audioUnavailable"));
-  }
-  const declared = Number(response.headers.get("content-length"));
-  if (declared > FILE_MAX_BYTES) {
-    await response.body?.cancel();
-    throw new Error(t("attach.fileTooLarge"));
-  }
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error(t("attach.audioUnavailable"));
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > FILE_MAX_BYTES) throw new Error(t("attach.fileTooLarge"));
-      chunks.push(new Uint8Array(value));
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
-  return new Blob(chunks, { type: mime });
-}
-
-/** A clip is a name and a play button; the bytes load, and play, on that click. */
+/** A clip is a name and a play button; the stream mounts on that click. */
 function AudioAttachment({ file, message }: { file: GalleryFile; message: MessageAttachmentContext }) {
   const [src, setSrc] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
-  useEffect(() => () => { if (src) URL.revokeObjectURL(src); }, [src]);
-
-  const load = async () => {
-    if (request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setLoading(true);
+  const play = () => {
     setError("");
-    try {
-      const blob = await loadMessageAudio(file, message, controller.signal);
-      if (!controller.signal.aborted) setSrc(URL.createObjectURL(blob));
-    } catch (reason) {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : t("attach.audioUnavailable"));
-    } finally {
-      if (!controller.signal.aborted) setLoading(false);
-      if (request.current === controller) request.current = null;
-    }
+    setSrc(messageFileStreamUrl(file.path, message));
   };
 
   return (
@@ -340,13 +227,13 @@ function AudioAttachment({ file, message }: { file: GalleryFile; message: Messag
       <div className="flex items-center gap-2">
         {src ? <Music size={14} className="shrink-0 text-accent" aria-hidden="true" />
           : (
-            <button type="button" disabled={loading} onClick={() => void load()} aria-label={t("attach.previewAudio", { name: file.name })}
-              className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent/15 text-accent transition-colors hover:bg-accent/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-wait">
-              {loading ? <LoaderCircle size={14} className="animate-spin" /> : <Play size={13} fill="currentColor" />}
+            <button type="button" onClick={play} aria-label={t("attach.previewAudio", { name: file.name })}
+              className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent/15 text-accent transition-colors hover:bg-accent/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
+              <Play size={13} fill="currentColor" />
             </button>
           )}
         <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink" title={file.name}>{file.name}</span>
-        {src && <a href={src} download={file.name} aria-label={t("attach.saveAria", { name: file.name })} title={t("attach.saveAria", { name: file.name })}
+        {src && <a href={messageFileDownloadUrl(file.path, message)} download={file.name} aria-label={t("attach.saveAria", { name: file.name })} title={t("attach.saveAria", { name: file.name })}
           className="shrink-0 rounded-lg p-1 text-ink-secondary hover:bg-raised hover:text-ink"><Download size={14} /></a>}
       </div>
       {src && !error && <audio src={src} controls autoPlay preload="metadata" aria-label={t("attach.previewAudio", { name: file.name })} onError={() => { setSrc(null); setError(t("attach.audioUnavailable")); }} className="h-9 w-full" />}

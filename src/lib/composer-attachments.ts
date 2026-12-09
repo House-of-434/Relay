@@ -112,6 +112,9 @@ export function fileAttachment(name: string, path: string, size: number): FileAt
  * oversized paste is refused before the upload starts, not mid-stream. */
 export const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const FILE_MAX_BYTES = 25 * 1024 * 1024;
+/** Audio and video take their own, much larger cap. The server is
+ * authoritative (RELAY_MEDIA_MAX_BYTES); this is the early client check. */
+export const MEDIA_MAX_BYTES = 1024 * 1024 * 1024;
 
 const DOCUMENT_MIMES: Readonly<Record<string, string>> = {
   png: "image/png",
@@ -154,6 +157,31 @@ const ACCEPTED_AUDIO_MIMES = new Set([
   ...Object.values(AUDIO_MIMES_BY_EXTENSION),
   "audio/x-m4a", "audio/x-wav", "audio/wave", "audio/x-flac",
 ]);
+
+/** Video the composer accepts. Same three types the server stores; the
+ * filename extension is the fallback when the picker sends no MIME. */
+const VIDEO_MIMES_BY_EXTENSION: Readonly<Record<string, string>> = {
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+};
+const ACCEPTED_VIDEO_MIMES = new Set(Object.values(VIDEO_MIMES_BY_EXTENSION));
+
+/** Audio and video, and only those, take the media cap. */
+export function attachmentMaxBytes(mime: string): number {
+  const declared = mime.split(";", 1)[0]!.trim().toLowerCase();
+  return ACCEPTED_AUDIO_MIMES.has(declared) || ACCEPTED_VIDEO_MIMES.has(declared)
+    ? MEDIA_MAX_BYTES
+    : FILE_MAX_BYTES;
+}
+
+export function isVideoAttachment(path: string): boolean {
+  return /\.(?:mp4|m4v|webm|mov)$/i.test(path.split(/[?#]/, 1)[0]!);
+}
+
+export function isAudioAttachment(path: string): boolean {
+  return /\.(?:mp3|m4a|aac|wav|ogg|oga|opus|flac)$/i.test(path.split(/[?#]/, 1)[0]!);
+}
 
 export function documentMime(file: Pick<File, "name" | "type">): string | null {
   const declared = file.type.split(";", 1)[0]!.trim().toLowerCase();
@@ -359,17 +387,20 @@ export async function imageAttachmentFromFile(
   };
 }
 
-/** Copy a supported document or audio file into the private attachment store. The prompt
- * then carries the same durable path for the local agent and paired phones,
- * instead of exposing an arbitrary Finder path to the companion route. */
+/** Copy a supported document, audio, or video file into the private
+ * attachment store. The prompt then carries the same durable path for the
+ * local agent and paired phones, instead of exposing an arbitrary Finder path
+ * to the companion route. */
 export async function fileAttachmentFromFile(file: File): Promise<FileAttachment | null> {
   const declared = file.type.split(";", 1)[0]!.trim().toLowerCase();
   const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
   const mime = documentMime(file) ??
-    (ACCEPTED_AUDIO_MIMES.has(declared) ? declared : AUDIO_MIMES_BY_EXTENSION[extension]);
+    (ACCEPTED_AUDIO_MIMES.has(declared) ? declared : AUDIO_MIMES_BY_EXTENSION[extension]) ??
+    (ACCEPTED_VIDEO_MIMES.has(declared) ? declared : VIDEO_MIMES_BY_EXTENSION[extension]);
   if (!mime) return null;
-  if (file.size > FILE_MAX_BYTES) {
-    throw Object.assign(new Error(`${file.name} exceeds 25 MB`), { status: 413 });
+  const maxBytes = attachmentMaxBytes(mime);
+  if (file.size > maxBytes) {
+    throw Object.assign(new Error(`${file.name} exceeds ${Math.round(maxBytes / (1024 * 1024))} MB`), { status: 413 });
   }
   const uploadId = newUploadId();
   const saved = await uploadWithRetry<{ path: string; name: string; bytes: number }>(

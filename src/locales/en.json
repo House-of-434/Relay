@@ -2517,5 +2517,6 @@
   "takeover.openHint": "Open live browser",
   "takeover.hint": "Complete the step or make your changes, then hand it back to let the bot continue.",
   "takeover.handBack": "Hand back to bot",
-  "takeover.handBackShort": "Hand back"
+  "takeover.handBackShort": "Hand back",
+  "attach.mediaExpired": "The original recording may have expired. Its transcript and frames are still in this conversation's files."
 }

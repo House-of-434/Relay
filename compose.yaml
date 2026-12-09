@@ -60,6 +60,13 @@ services:
       # (.env.secrets and .env); do not re-declare them here, because an
       # empty root-.env substitution would override the mounted secret file.
       RELAY_SCRIBE_ENABLED: ${RELAY_SCRIBE_ENABLED:-0}
+      # Shared Parakeet server on the compose network: the video skill posts
+      # extracted audio here. Not a secret; the port is never published.
+      RELAY_STT_URL: http://stt:8090
+      # Media intake limits. Empty means the code defaults (1 GB per file,
+      # 30-day retention); see .env.example.
+      RELAY_MEDIA_MAX_BYTES: ${RELAY_MEDIA_MAX_BYTES:-}
+      RELAY_MEDIA_TTL_DAYS: ${RELAY_MEDIA_TTL_DAYS:-}
       # The harness monitor arms captures by calling the worker over the compose
       # network (capability from .env.scribe, in-memory only).
       RELAY_SCRIBE_WORKER_URL: http://scribe:8791

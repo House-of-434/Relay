@@ -28,6 +28,8 @@ import {
   attachmentBasename,
   attachmentImageUrl,
   FILE_MAX_BYTES,
+  isAudioAttachment,
+  isVideoAttachment,
   type TranscriptFileAttachment,
   type TranscriptImageAttachment,
 } from "@/lib/composer-attachments";
@@ -63,6 +65,18 @@ export interface PreviewImage {
 }
 
 export interface MessageAttachmentContext { threadId: string; messageId: string }
+
+/** Stream URL for one file the message authorizes. A media element can point
+ * at this directly: the server serves GET with Range, so a large video seeks
+ * without the browser buffering it in memory. */
+export function messageFileStreamUrl(filePath: string, message: MessageAttachmentContext): string {
+  return `/api/threads/${encodeURIComponent(message.threadId)}/messages/${encodeURIComponent(message.messageId)}/file?path=${encodeURIComponent(filePath)}`;
+}
+
+/** Same grant, asking the server for an attachment disposition. */
+export function messageFileDownloadUrl(filePath: string, message: MessageAttachmentContext): string {
+  return `${messageFileStreamUrl(filePath, message)}&download=1`;
+}
 
 export function previewImage(path: string, name = attachmentBasename(path)): PreviewImage | null {
   const src = attachmentImageUrl(path);
@@ -291,6 +305,27 @@ export function useLocalFileSave(filePath: string, name?: string, message?: Mess
     const controller = new AbortController();
     request.current = controller;
     try {
+      // Media is saved by the browser straight from the authorized stream:
+      // downloading a gigabyte through a Blob would defeat the point.
+      if (isVideoAttachment(filePath) || isAudioAttachment(filePath)) {
+        const link = document.createElement("a");
+        link.href = messageFileDownloadUrl(filePath, message);
+        link.download = name || attachmentBasename(filePath);
+        link.style.display = "none";
+        document.body.append(link);
+        try {
+          link.click();
+        } finally {
+          link.remove();
+        }
+        setSavedTo(link.download);
+        setState("saved");
+        if (resetTimer.current) clearTimeout(resetTimer.current);
+        resetTimer.current = setTimeout(() => {
+          if (mounted.current) setState("idle");
+        }, 4000);
+        return;
+      }
       const response = await requestMessageFile(filePath, message, controller.signal);
       const blob = await response.blob();
       if (!mounted.current || controller.signal.aborted) return;
@@ -563,6 +598,7 @@ export function MessageFilePreviewPanel({
   const [text, setText] = useState<string | null>(null);
   const [mime, setMime] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [mediaFailed, setMediaFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useLayoutEffect(() => {
@@ -591,6 +627,7 @@ export function MessageFilePreviewPanel({
     setText(null);
     setMime("");
     setError(null);
+    setMediaFailed(false);
     const load = async () => {
       if (botId) {
         try {
@@ -610,6 +647,13 @@ export function MessageFilePreviewPanel({
         } catch {
           if (controller.signal.aborted) return;
         }
+      }
+      // Video and audio stream straight from the message grant; only
+      // documents are read into memory here.
+      if (isVideoAttachment(file.path) || isAudioAttachment(file.path)) {
+        setMime(isVideoAttachment(file.path) ? "video/mp4" : "audio/mpeg");
+        setUrl(messageFileStreamUrl(file.path, message));
+        return;
       }
       const response = await requestMessageFile(file.path, message, controller.signal);
       const length = Number(response.headers.get("content-length"));
@@ -638,7 +682,7 @@ export function MessageFilePreviewPanel({
   }, [botId, file.path, file.name, message.threadId, message.messageId, attempt]);
 
   useEffect(() => {
-    if (!url) return;
+    if (!url?.startsWith("blob:")) return;
     return () => URL.revokeObjectURL(url);
   }, [url]);
 
@@ -705,12 +749,14 @@ export function MessageFilePreviewPanel({
             <iframe src={url} title={file.name} className="size-full rounded-xl border border-hairline/40 bg-app" />
           </div>
         ) : mime.startsWith("video/") ? (
-          <div className="flex h-full items-center justify-center p-3">
-            <video src={url} controls className="max-h-full w-full rounded-xl" />
+          <div className="flex h-full flex-col items-center justify-center gap-2 p-3">
+            <video src={url} controls className="max-h-full w-full rounded-xl" onError={() => setMediaFailed(true)} />
+            {mediaFailed && <p className="text-[11px] text-ink-secondary">{t("attach.mediaExpired")}</p>}
           </div>
         ) : mime.startsWith("audio/") ? (
-          <div className="p-4">
-            <audio src={url} controls className="w-full" />
+          <div className="flex flex-col gap-2 p-4">
+            <audio src={url} controls className="w-full" onError={() => setMediaFailed(true)} />
+            {mediaFailed && <p className="text-[11px] text-ink-secondary">{t("attach.mediaExpired")}</p>}
           </div>
         ) : (
           <div className="flex flex-col items-center gap-3 px-4 py-10 text-center text-[13px] text-ink-secondary">

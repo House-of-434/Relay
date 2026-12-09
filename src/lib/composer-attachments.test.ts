@@ -515,12 +515,20 @@ describe("private document intake", () => {
     }
   });
 
-  it("rejects oversized audio before uploading", async () => {
+  it("rejects oversized documents before uploading and lets media take the larger cap", async () => {
     const fetch = vi.spyOn(globalThis, "fetch");
     try {
-      const file = new File([new Uint8Array(25 * 1024 * 1024 + 1)], "large.opus", { type: "audio/opus" });
-      await expect(fileAttachmentFromFile(file)).rejects.toMatchObject({ status: 413 });
+      const document = new File([new Uint8Array(25 * 1024 * 1024 + 1)], "large.pdf", { type: "application/pdf" });
+      await expect(fileAttachmentFromFile(document)).rejects.toMatchObject({ status: 413 });
       expect(fetch).not.toHaveBeenCalled();
+
+      // A 25 MB+ recording is within the media cap, so it reaches the upload.
+      fetch.mockResolvedValue(new Response(JSON.stringify({
+        path: "/private/attachments/take.mp3", name: "take.mp3", bytes: 25 * 1024 * 1024 + 1,
+      }), { status: 201, headers: { "content-type": "application/json" } }));
+      const audio = new File([new Uint8Array(25 * 1024 * 1024 + 1)], "take.mp3", { type: "audio/mpeg" });
+      await expect(fileAttachmentFromFile(audio)).resolves.toMatchObject({ kind: "file", name: "take.mp3" });
+      expect(fetch).toHaveBeenCalledTimes(1);
     } finally {
       fetch.mockRestore();
     }

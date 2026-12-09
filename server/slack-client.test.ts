@@ -189,6 +189,53 @@ describe("Slack API client", () => {
     expect(calls[0]?.init?.redirect).toBe("error");
   });
 
+  it("streams large downloads in chunks and cancels the body when the consumer stops", async () => {
+    const fetcher = vi.fn(async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2]));
+        controller.enqueue(new Uint8Array([3, 4]));
+        controller.enqueue(new Uint8Array([5, 6]));
+        controller.close();
+      },
+    }))) as unknown as typeof fetch;
+    const api = createSlackApi({ botToken: "xoxb-test", fetcher });
+
+    const received: Buffer[] = [];
+    for await (const chunk of api.downloadFileStream("https://files.slack.com/files-pri/T1-F1/a.mp4")) {
+      received.push(chunk);
+    }
+    expect(received.map((chunk) => [...chunk])).toEqual([[1, 2], [3, 4], [5, 6]]);
+
+    const cancel = vi.fn();
+    const cancelling = vi.fn(async () => new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array([7]));
+      },
+      cancel,
+    }))) as unknown as typeof fetch;
+    const second = createSlackApi({ botToken: "xoxb-test", fetcher: cancelling });
+    for await (const chunk of second.downloadFileStream("https://files.slack.com/files-pri/T1-F1/b.mp4")) {
+      expect(chunk.byteLength).toBe(1);
+      break;
+    }
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it("caps a streamed download at its own limit", async () => {
+    const fetcher = vi.fn(async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2, 3, 4, 5]));
+        controller.close();
+      },
+    }))) as unknown as typeof fetch;
+    const api = createSlackApi({ botToken: "xoxb-test", fetcher });
+    await expect((async () => {
+      for await (const _chunk of api.downloadFileStream("https://files.slack.com/files-pri/T1-F1/c.mp4", 4)) {
+        // consume
+      }
+    })()).rejects.toMatchObject({ status: 413 });
+  });
+
   it("refuses a non-Slack file host before sending the token", async () => {
     const fetcher = vi.fn(async () => new Response("nope")) as unknown as typeof fetch;
     const api = createSlackApi({ botToken: "xoxb-test", fetcher });

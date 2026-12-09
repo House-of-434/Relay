@@ -30,10 +30,67 @@ export const MAX_ATTACHMENT_FILES = 10;
  * ceiling. This is a local inbox, not unbounded remote storage. */
 export const FILE_MAX_BYTES = 25 * 1024 * 1024;
 
+/** Audio and video get their own cap. A screen recording of a real demo is
+ * routinely hundreds of megabytes, and 25 MB is a document policy, not a
+ * media one. Configurable: RELAY_MEDIA_MAX_BYTES. */
+export const MEDIA_MAX_BYTES = positiveEnvBytes("RELAY_MEDIA_MAX_BYTES") ?? 1024 * 1024 * 1024;
+
+/** Days a committed audio/video attachment survives (RELAY_MEDIA_TTL_DAYS).
+ * Derived thread artifacts are ordinary workspace files and are not touched. */
+export const MEDIA_RETENTION_DAYS = nonNegativeEnvNumber("RELAY_MEDIA_TTL_DAYS") ?? 30;
+
 /** Attachments are durable because prompts refer to their paths. Never
  * silently evict them: once this ceiling is reached, a new upload gets an
- * explicit 507 and the person can decide what to remove. */
-export const ATTACHMENTS_MAX_BYTES = 512 * 1024 * 1024;
+ * explicit 507 and the person can decide what to remove. The default leaves
+ * room for one maximum-size video beside the document allowance, and the
+ * media TTL is what keeps that from being a slow leak. */
+export const ATTACHMENTS_MAX_BYTES = positiveEnvBytes("RELAY_ATTACHMENTS_MAX_BYTES")
+  ?? Math.max(512 * 1024 * 1024, MEDIA_MAX_BYTES + 512 * 1024 * 1024);
+
+/** Mimes that take the media cap. FILE_MIMES decides the stored extension;
+ * this set only decides which limit applies. */
+export const MEDIA_MIMES: ReadonlySet<string> = new Set([
+  "video/mp4", "video/webm", "video/quicktime",
+  "audio/opus", "audio/ogg", "audio/mpeg", "audio/mp4", "audio/x-m4a", "audio/aac",
+  "audio/wav", "audio/x-wav", "audio/wave", "audio/flac", "audio/x-flac", "audio/webm",
+]);
+
+/** Media extensions, for retention: the extension a save wrote is the mime it
+ * claimed, and nothing ever rewrites a committed attachment in place. */
+export const MEDIA_EXTENSIONS: ReadonlySet<string> = new Set([
+  ".mp4", ".webm", ".mov", ".m4v",
+  ".opus", ".ogg", ".mp3", ".m4a", ".aac", ".wav", ".flac",
+]);
+
+function normalizedMimeValue(mime: string | undefined): string {
+  return (mime ?? "").split(";")[0]!.trim().toLowerCase();
+}
+
+/** The per-file ceiling for one claimed type: media is large, everything else
+ * keeps the document policy. */
+export function maxBytesForMime(mime: string | undefined): number {
+  return MEDIA_MIMES.has(normalizedMimeValue(mime)) ? MEDIA_MAX_BYTES : FILE_MAX_BYTES;
+}
+
+/** Whether a stored attachment name is audio or video, by the extension the
+ * save path chose. Used only by retention. */
+export function isMediaFileName(name: string): boolean {
+  return MEDIA_EXTENSIONS.has(extname(name).toLowerCase());
+}
+
+function positiveEnvBytes(name: string): number | undefined {
+  const raw = process.env[name]?.trim();
+  if (!raw) return undefined;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+function nonNegativeEnvNumber(name: string): number | undefined {
+  const raw = process.env[name]?.trim();
+  if (!raw) return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : undefined;
+}
 
 /** Interrupted streamed uploads use private partial files. A crash can leave
  * one behind, so future uploads remove only our stale partials — never a
@@ -78,7 +135,7 @@ export const IMAGE_MIMES: Readonly<Record<string, string>> = {
   "image/webp": ".webp",
 };
 
-/** Useful document and audio formats accepted by the upload endpoint.
+/** Useful document, audio, and video formats accepted by the upload endpoint.
  * Generic archives, binaries, HTML, SVG, and executable/script mimes stay
  * out. Office/OpenDocument packages are allowed because they are documents,
  * despite using ZIP internally. The claimed mime determines the extension;
@@ -122,7 +179,7 @@ export const FILE_MIMES: Readonly<Record<string, string>> = {
   "application/vnd.oasis.opendocument.presentation": ".odp",
 };
 
-export function extensionForMime(mime: string | undefined): string | null {
+export function imageExtensionForMime(mime: string | undefined): string | null {
   if (!mime) return null;
   return IMAGE_MIMES[mime.split(";")[0]!.trim().toLowerCase()] ?? null;
 }
@@ -222,6 +279,41 @@ export function deleteAttachment(path: string): void {
   }
 }
 
+/** Remove committed audio/video past the retention window. Documents and
+ * images are never eligible. The age comes from the file's own mtime: a
+ * committed attachment is written once by an atomic link and never rewritten
+ * in place, so mtime is its upload time — no database row is needed.
+ *
+ * Processing is safe against this: the window is measured in days while a
+ * skill run lasts minutes, and on POSIX an unlink does not disturb a process
+ * that already has the file open. */
+export function sweepExpiredMedia(options: { now?: number; retentionDays?: number } = {}): { removed: number; bytes: number } {
+  const days = options.retentionDays ?? MEDIA_RETENTION_DAYS;
+  if (!(days > 0)) return { removed: 0, bytes: 0 };
+  const now = options.now ?? Date.now();
+  const cutoff = now - days * 24 * 60 * 60 * 1000;
+  ensureAttachmentsDir();
+  let removed = 0;
+  let bytes = 0;
+  for (const entry of readdirSync(ATTACHMENTS_DIR, { withFileTypes: true })) {
+    if (!entry.isFile() || !isMediaFileName(entry.name) || PARTIAL_NAME.test(entry.name)) continue;
+    const path = join(ATTACHMENTS_DIR, entry.name);
+    // A file still being written by this process is accounted as a partial
+    // reservation; committed files are never opened for writing again.
+    if (activePartials.has(path)) continue;
+    try {
+      const stat = statSync(path);
+      if (stat.mtimeMs > cutoff) continue;
+      deleteAttachment(path);
+      removed += 1;
+      bytes += stat.size;
+    } catch {
+      // Vanished between listing and stat: already gone.
+    }
+  }
+  return { removed, bytes };
+}
+
 /** Test-only: force the next quota check to rescan the directory instead of
  * trusting the cache. Needed because tests mutate ATTACHMENTS_DIR directly
  * (truncateSync, rmSync, writeFileSync) to simulate quota states, which the
@@ -282,10 +374,10 @@ class AttachmentReservation {
     this.held += granted;
   }
 
-  ensure(bytes: number): void {
+  ensure(bytes: number, perFileMax = FILE_MAX_BYTES): void {
     if (bytes <= this.held) return;
     const required = bytes - this.held;
-    const remainingPerFileCapacity = FILE_MAX_BYTES - this.held;
+    const remainingPerFileCapacity = perFileMax - this.held;
     const preferred = Math.min(
       Math.max(required, STREAM_RESERVATION_INCREMENT_BYTES),
       remainingPerFileCapacity,
@@ -391,7 +483,7 @@ export function extensionForFileMime(mime: string | undefined): string | null {
  * remain visible as bad requests. */
 export function sanitizeSharedFileName(name: string, mime: string): string {
   const extension = extensionForFileMime(mime);
-  if (!extension) throw statusError(400, "content-type must be a supported document or audio type");
+  if (!extension) throw statusError(400, "content-type must be a supported document, audio, or video type");
 
   const normalized = name.normalize("NFKC").trim();
   if (!normalized) throw statusError(400, "name is required");
@@ -427,8 +519,9 @@ export async function saveFile(
 ): Promise<SavedFile> {
   const normalized = normalizedMime(mime);
   if (!normalized || !extensionForFileMime(normalized)) {
-    throw statusError(400, "content-type must be a supported document or audio type");
+    throw statusError(400, "content-type must be a supported document, audio, or video type");
   }
+  const maxBytes = maxBytesForMime(normalized);
   const name = sanitizeSharedFileName(originalName, normalized);
   const extension = extensionForFileMime(normalized)!;
   const uploadId = validateAttachmentUploadId(options.uploadId);
@@ -436,8 +529,8 @@ export async function saveFile(
   if (expectedBytes !== undefined && (!Number.isSafeInteger(expectedBytes) || expectedBytes < 0)) {
     throw statusError(400, "content-length must be a non-negative integer");
   }
-  if (expectedBytes !== undefined && expectedBytes > FILE_MAX_BYTES) {
-    throw statusError(413, `file exceeds ${FILE_MAX_BYTES} bytes`);
+  if (expectedBytes !== undefined && expectedBytes > maxBytes) {
+    throw statusError(413, `file exceeds ${maxBytes} bytes`);
   }
 
   return withUploadLock(uploadId, async () => {
@@ -452,8 +545,8 @@ export async function saveFile(
           ? value
           : Buffer.from(value.buffer, value.byteOffset, value.byteLength);
         if (chunk.byteLength === 0) continue;
-        if (bytes + chunk.byteLength > FILE_MAX_BYTES) {
-          throw statusError(413, `file exceeds ${FILE_MAX_BYTES} bytes`);
+        if (bytes + chunk.byteLength > maxBytes) {
+          throw statusError(413, `file exceeds ${maxBytes} bytes`);
         }
         incomingHash.update(chunk);
         bytes += chunk.byteLength;
@@ -483,10 +576,10 @@ export async function saveFile(
           ? value
           : Buffer.from(value.buffer, value.byteOffset, value.byteLength);
         if (chunk.byteLength === 0) continue;
-        if (bytes + chunk.byteLength > FILE_MAX_BYTES) {
-          throw statusError(413, `file exceeds ${FILE_MAX_BYTES} bytes`);
+        if (bytes + chunk.byteLength > maxBytes) {
+          throw statusError(413, `file exceeds ${maxBytes} bytes`);
         }
-        reservation.ensure(bytes + chunk.byteLength);
+        reservation.ensure(bytes + chunk.byteLength, maxBytes);
         let offset = 0;
         while (offset < chunk.byteLength) {
           const result = await file.write(chunk, offset, chunk.byteLength - offset, null);
@@ -529,7 +622,7 @@ export async function saveFile(
  * is never attacker-controlled and never collides; the extension preserves
  * the format the sender claimed. */
 export function saveImage(bytes: Buffer, mime: string, requestedUploadId?: string): SavedAttachment {
-  const ext = extensionForMime(mime);
+  const ext = imageExtensionForMime(mime);
   if (!ext) throw Object.assign(new Error("unsupported image type"), { status: 400 });
   if (bytes.byteLength === 0) throw Object.assign(new Error("empty image"), { status: 400 });
   if (bytes.byteLength > IMAGE_MAX_BYTES) {

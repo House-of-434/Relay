@@ -9,7 +9,7 @@ import { SessionRegistry } from "./sessions.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   applyPendingWorkspaceRestore, commitPendingWorkspaceRestore, createWorkspaceBackup,
-  readLastWorkspaceRestore, readPendingWorkspaceRestoreMetadata, readStagedWorkspaceBackup,
+  omittedFromWorkspaceBackup, readLastWorkspaceRestore, readPendingWorkspaceRestoreMetadata, readStagedWorkspaceBackup,
   removeWorkspaceBackupJob, stageWorkspaceBackup,
 } from "./workspace-backup.ts";
 
@@ -519,5 +519,32 @@ describe("encrypted full workspace backups", () => {
     expect(() => removeWorkspaceBackupJob(root, staged.id)).toThrow(/needed/);
     applyPendingWorkspaceRestore(root);
     expect(() => removeWorkspaceBackupJob(root, staged.id)).toThrow(/needed/);
+  });
+});
+
+describe("media backup policy", () => {
+  it("omits original audio and video attachments but keeps documents and derived thread files", async () => {
+    const source = directory();
+    mkdirSync(join(source, "attachments"), { recursive: true, mode: 0o700 });
+    writeFileSync(join(source, "attachments", "demo.mp4"), "VIDEO_BYTES", { mode: 0o600 });
+    writeFileSync(join(source, "attachments", "voice.mp3"), "AUDIO_BYTES", { mode: 0o600 });
+    writeFileSync(join(source, "attachments", "notes.pdf"), "DOCUMENT_BYTES", { mode: 0o600 });
+    const derived = join(source, "users", "11111111-1111-4111-8111-111111111111", "threads", "bot", "thread", "video-demo-a1");
+    mkdirSync(derived, { recursive: true, mode: 0o700 });
+    writeFileSync(join(derived, "transcript.txt"), "[00:00] hello", { mode: 0o600 });
+
+    expect(omittedFromWorkspaceBackup("attachments/demo.mp4")).toBe(true);
+    expect(omittedFromWorkspaceBackup("attachments/notes.pdf")).toBe(false);
+    expect(omittedFromWorkspaceBackup("users/x/threads/y/z/video-a/transcript.txt")).toBe(false);
+
+    const exported = await createWorkspaceBackup(source, { password: PASSWORD });
+    const staged = await stageWorkspaceBackup(source, exported.path, { password: PASSWORD });
+    const staging = join(source, ".backups", staged.id, "staged");
+    const paths: string[] = readJson(join(staging, "manifest.json")).entries.map((entry: { path: string }) => entry.path);
+    expect(paths).toContain("attachments/notes.pdf");
+    expect(paths).toContain("users/11111111-1111-4111-8111-111111111111/threads/bot/thread/video-demo-a1/transcript.txt");
+    expect(paths).not.toContain("attachments/demo.mp4");
+    expect(paths).not.toContain("attachments/voice.mp3");
+    expect(exported.summary.warnings.some((warning) => warning.includes("2 original audio/video"))).toBe(true);
   });
 });
