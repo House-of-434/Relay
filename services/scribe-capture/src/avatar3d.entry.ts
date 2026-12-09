@@ -143,8 +143,10 @@ if (GLproto && !(GLproto as any).__relayGateInstalled) {
     if (!personaActive) return origDrawElements.apply(this, args);
     const now = performance.now();
     // Head draw follows the body draw in the same synchronous frame; pass it
-    // iff the body draw just passed (rendered moments ago).
-    if (lastRenderAt > 0 && now - lastRenderAt < 50) return origDrawElements.apply(this, args);
+    // iff the body draw just passed (rendered moments ago). The window must
+    // stay well under the frame interval, or a dropped frame would still
+    // draw the head without its body (visible glitch).
+    if (lastRenderAt > 0 && now - lastRenderAt < 5) return origDrawElements.apply(this, args);
     return;
   };
 }
