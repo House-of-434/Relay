@@ -25,6 +25,8 @@ test("connector state carries notion alongside github and fails closed", () => {
     github: { connected: true },
     notion: { connected: true },
     slack: { connected: false },
+    gmail: { connected: false },
+    calendar: { connected: false },
   });
   assert.deepEqual(parseConnectorState({}), NO_CONNECTORS);
 });

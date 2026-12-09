@@ -456,7 +456,20 @@ export async function handleInternalCalendar(
         return;
       }
       const { eventId: target, notify: intent, attendees: changes, ...patch } = parsed.data;
-      const guestTouched = changes?.some((entry) => entry.responseStatus !== undefined) ?? false;
+      // An update may answer for the connected account only. Google replaces
+      // the attendee array wholesale, so a change naming another guest could
+      // rewrite their response; and because the merge below preserves every
+      // existing seat, an unknown email would silently invite someone new.
+      // Refuse both before touching Google.
+      const connectedEmail = calendar.email.toLowerCase();
+      const invalidAttendees = changes !== undefined &&
+        (changes.length === 0 || changes.some((entry) => entry.email.toLowerCase() !== connectedEmail));
+      if (invalidAttendees) {
+        json(res, 409, {
+          error: "only the connected account's own response may be changed; adding or removing attendees is not supported",
+        });
+        return;
+      }
       let rejection: string | undefined;
       const updated = await options.googleApi.withClient(
         actor.userId,
@@ -471,7 +484,7 @@ export async function handleInternalCalendar(
             const current = await client.events.get({ calendarId: PRIMARY, eventId: target });
             const list = Array.isArray(current.data.attendees) ? current.data.attendees : [];
             const self = list.find((entry) => (entry as { self?: boolean }).self === true);
-            if (guestTouched && !self) {
+            if (!self) {
               // Answering someone else's meeting is not a thing. Saying so is
               // clearer than letting Google reject a shared-property edit.
               rejection = "the connected account is not an attendee of this event";

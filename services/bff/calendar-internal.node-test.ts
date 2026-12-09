@@ -26,7 +26,7 @@ const WRONG_SECRET = "internal-actor-secret-WRONG-0000000000000000000000";
 const TOKEN_KEY = "a".repeat(64);
 const USER_ID = "1457cb2a-7543-4b48-8854-a63cd160241f";
 const OTHER_USER_ID = "f7cd9c1b-5f39-4892-b37e-baf8ae27c0c5";
-const USER_EMAIL = "one@houseof434.com";
+const USER_EMAIL = "one@example.com";
 const RANGE = { timeMin: "2026-01-01T00:00:00Z", timeMax: "2026-01-08T00:00:00Z" };
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -61,9 +61,9 @@ function calendarGateway(
   const existing = {
     id: seeded.id ?? "event-1",
     summary: seeded.summary ?? "Design review",
-    organizer: seeded.organizer ?? { email: "one@houseof434.com", self: true },
+    organizer: seeded.organizer ?? { email: "one@example.com", self: true },
     attendees: seeded.attendees ?? [
-      { email: "one@houseof434.com", responseStatus: "accepted", self: true, organizer: true },
+      { email: "one@example.com", responseStatus: "accepted", self: true, organizer: true },
       { email: "friend@example.test", responseStatus: "needsAction" },
     ],
     start: { dateTime: "2026-01-05T09:00:00Z" },
@@ -570,7 +570,7 @@ test("the BFF accepts exactly the shapes the MCP tool schema advertises", async 
     }],
     [INTERNAL_CALENDAR_EVENTS_UPDATE, {
       eventId: "event-1",
-      attendees: [{ email: "one@houseof434.com", responseStatus: "declined", comment: "Out sick" }],
+      attendees: [{ email: "one@example.com", responseStatus: "declined", comment: "Out sick" }],
     }],
     [INTERNAL_CALENDAR_EVENTS_UPDATE, { eventId: "event-1", notify: "no", summary: "Quietly renamed" }],
     [INTERNAL_CALENDAR_EVENTS_DELETE, { eventId: "event-1", notify: "no" }],
@@ -620,14 +620,14 @@ test("answering an invitation never drops the other guests", async () => {
 
   const response = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
     eventId: "event-1",
-    attendees: [{ email: "one@houseof434.com", responseStatus: "declined", comment: "Out sick" }],
+    attendees: [{ email: "one@example.com", responseStatus: "declined", comment: "Out sick" }],
   }, assertion);
   assert.equal(response.status, 200);
 
   const update = calls.find((call) => call.operation === "events.update")!;
   const sent = (update.params.requestBody as { attendees: Array<Record<string, unknown>> }).attendees;
   assert.deepEqual(sent.map((entry) => entry.email), [
-    "one@houseof434.com",
+    "one@example.com",
     "friend@example.test",
   ]);
   assert.equal(sent[0]!.responseStatus, "declined");
@@ -637,23 +637,42 @@ test("answering an invitation never drops the other guests", async () => {
   assert.equal(update.params.sendUpdates, "all");
 });
 
-test("an unnamed guest keeps their seat and a new guest is added", async () => {
+test("changing another guest's response is refused before touching Google", async () => {
   const { post, calls } = await createFixture({
     accounts: [{ userId: USER_ID, service: "google-calendar", googleSub: "cal-sub", email: "one@example.com" }],
   });
   const response = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
     eventId: "event-1",
-    attendees: [{ email: "newcomer@example.test" }],
+    attendees: [{ email: "friend@example.test", responseStatus: "declined" }],
   }, actorAssertion(USER_ID, USER_EMAIL));
-  assert.equal(response.status, 200);
 
-  const update = calls.find((call) => call.operation === "events.update")!;
-  const sent = (update.params.requestBody as { attendees: Array<Record<string, unknown>> }).attendees;
-  assert.deepEqual(sent.map((entry) => entry.email).sort(), [
-    "friend@example.test",
-    "newcomer@example.test",
-    "one@houseof434.com",
-  ]);
+  assert.equal(response.status, 409);
+  assert.match((await response.text()).toLowerCase(), /only the connected account/);
+  assert.equal(calls.length, 0, "a refused edit must not reach Google at all");
+});
+
+test("adding or removing a guest is refused before touching Google", async () => {
+  const { post, calls } = await createFixture({
+    accounts: [{ userId: USER_ID, service: "google-calendar", googleSub: "cal-sub", email: "one@example.com" }],
+  });
+  const assertion = actorAssertion(USER_ID, USER_EMAIL);
+
+  const added = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
+    eventId: "event-1",
+    attendees: [{ email: "newcomer@example.test" }],
+  }, assertion);
+  assert.equal(added.status, 409);
+  assert.match((await added.text()).toLowerCase(), /adding or removing attendees is not supported/);
+
+  // The request shape has no removal operation either: a patch cannot drop a
+  // seat, and an empty list must not be read as "remove everyone".
+  const emptied = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
+    eventId: "event-1",
+    attendees: [],
+  }, assertion);
+  assert.equal(emptied.status, 409);
+  assert.match((await emptied.text()).toLowerCase(), /adding or removing attendees is not supported/);
+  assert.equal(calls.length, 0, "a refused edit must not reach Google at all");
 });
 
 test("declining someone else's invitation is refused, not attempted", async () => {
@@ -666,7 +685,7 @@ test("declining someone else's invitation is refused, not attempted", async () =
   });
   const response = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
     eventId: "event-1",
-    attendees: [{ email: "one@houseof434.com", responseStatus: "declined" }],
+    attendees: [{ email: "one@example.com", responseStatus: "declined" }],
   }, actorAssertion(USER_ID, USER_EMAIL));
 
   assert.equal(response.status, 409);
@@ -765,11 +784,11 @@ test("the sanitized event says who owns it and who each guest is", async () => {
   });
   const response = await post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
     eventId: "event-1",
-    attendees: [{ email: "one@houseof434.com", responseStatus: "tentative" }],
+    attendees: [{ email: "one@example.com", responseStatus: "tentative" }],
   }, actorAssertion(USER_ID, USER_EMAIL));
 
   const { event } = await response.json() as { event: Record<string, unknown> };
-  assert.deepEqual(event.organizer, { email: "one@houseof434.com", self: true });
+  assert.deepEqual(event.organizer, { email: "one@example.com", self: true });
   const attendees = event.attendees as Array<Record<string, unknown>>;
   assert.equal(attendees[0]!.self, true);
   assert.equal(attendees[0]!.organizer, true);
@@ -797,7 +816,7 @@ test("a plain edit costs one request; only an attendee change needs a read", asy
   });
   await rsvp.post(INTERNAL_CALENDAR_EVENTS_UPDATE, {
     eventId: "event-1",
-    attendees: [{ email: "one@houseof434.com", responseStatus: "declined" }],
+    attendees: [{ email: "one@example.com", responseStatus: "declined" }],
   }, actorAssertion(USER_ID, USER_EMAIL));
   assert.equal(rsvp.calls.some((call) => call.operation === "events.get"), true);
   assert.equal(rsvp.calls.filter((call) => call.operation === "events.update").length, 1);

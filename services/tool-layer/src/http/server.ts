@@ -21,7 +21,7 @@ import { SecProvider } from "../infra/sec.js";
 import { RelayGitHubClient } from "../infra/github.js";
 import { RelayNotionClient } from "../infra/notion.js";
 import { RelaySlackClient } from "../infra/slack.js";
-import { ConnectorStateClient } from "../infra/connector-state.js";
+import { ConnectorStateClient, type ConnectorState } from "../infra/connector-state.js";
 import { createAgentMcpServer, type ConnectorToolContext } from "../mcp/agent-server.js";
 import { databaseToolCallLogger } from "../mcp/tool-log.js";
 import { arxivConfig, assertValidPort, bffConfig, bladeConfig, ingestCapability, searchConfig, secConfig, toolHost, toolPort } from "../config.js";
@@ -526,11 +526,12 @@ let sharedSec: { userAgent: string; provider: SecProvider } | null = null;
 
 /** Build the research-connector tool contexts. arXiv and SEC are public
  * built-ins, always offered to an authenticated Scout (SEC still fails closed
- * when its required fair-access User-Agent is unconfigured). GitHub is a
- * user-managed connection, so it is offered only when the BFF reports a linked
- * installation for this actor. */
+ * when its required fair-access User-Agent is unconfigured). GitHub, Notion and
+ * Slack are user-managed connections, so they are offered only when the BFF
+ * reports a link for this actor in the state read once for this request. */
 async function buildConnectors(
   actorAssertion: string,
+  state: ConnectorState,
   bffInternalUrl: string,
   capability: string | undefined,
 ): Promise<ConnectorToolContext> {
@@ -552,7 +553,6 @@ async function buildConnectors(
     console.error("[relay-tools] RELAY_SEC_USER_AGENT is unset; not offering SEC tools");
   }
 
-  const state = await new ConnectorStateClient({ bffInternalUrl, capability }).state(actorAssertion);
   if (state.github.connected) {
     connectors.github = {
       client: new RelayGitHubClient({ bffInternalUrl, capability }),
@@ -753,13 +753,19 @@ setInterval(() => { if (!connected) return; fetch("/_viewer/${tokenValue}/heartb
       }
 
       // Gmail and Calendar are exposed only to a caller that proved a signed
-      // actor identity; without one there is no mailbox or calendar the BFF
-      // could safely derive.
+      // actor identity and whose BFF state reports the matching Google
+      // connection. The state is read once per request and shared with the
+      // research connectors below: a disconnected mailbox must not advertise
+      // tools that would fail at call time, and the BFF must not be asked
+      // twice for the same answer.
       const { bffInternalUrl, capability } = bffConfig();
-      const gmail = actor.actorAssertion
+      const connectorState = actor.actorAssertion
+        ? await new ConnectorStateClient({ bffInternalUrl, capability }).state(actor.actorAssertion)
+        : undefined;
+      const gmail = actor.actorAssertion && connectorState?.gmail.connected
         ? { client: new RelayGmailClient({ bffInternalUrl, capability, actorSecret: process.env.RELAY_TOOL_ACTOR_SECRET }), actorAssertion: actor.actorAssertion }
         : undefined;
-      const calendar = actor.actorAssertion
+      const calendar = actor.actorAssertion && connectorState?.calendar.connected
         ? { client: new RelayCalendarClient({ bffInternalUrl, capability }), actorAssertion: actor.actorAssertion }
         : undefined;
 
@@ -819,10 +825,10 @@ setInterval(() => { if (!connected) return; fetch("/_viewer/${tokenValue}/heartb
         }),
       };
 
-      // Per-user connector enablement comes from the BFF; a disabled connector
-      // is never registered. GitHub additionally requires a connected install.
-      const connectors = actor.actorAssertion
-        ? await buildConnectors(actor.actorAssertion, bffInternalUrl, capability)
+      // Per-user connector enablement comes from the same state read above; a
+      // disabled connector is never registered.
+      const connectors = actor.actorAssertion && connectorState
+        ? await buildConnectors(actor.actorAssertion, connectorState, bffInternalUrl, capability)
         : undefined;
 
       const mcp = createAgentMcpServer(
