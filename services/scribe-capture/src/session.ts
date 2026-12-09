@@ -5,6 +5,8 @@ import { type BrowserContext, type Page } from "playwright";
 
 import type { WorkerConfig } from "./config.js";
 import { CAPTURE_INIT_SCRIPT } from "./capture-init.js";
+import { AVATAR_INIT_SCRIPT } from "./avatar-init.js";
+import { AvatarReactor } from "./avatar.js";
 import { TEAMS_HINTS_SCRIPT } from "./teams-hints.js";
 import { attributeSegment, splitAtTransitions, type HintInterval } from "./teams-attribution.js";
 import { REMOTE_AUDIO_HOOK } from "./vexa-remote-audio-hook.js";
@@ -162,6 +164,8 @@ class MeetSession {
   private readonly stt: HttpSttClient;
   private readonly ingest: IngestClient;
   private gmeet: GmeetPipeline | null = null;
+  /** Silent avatar reactions; null unless avatar mode is on for Meet. */
+  private readonly avatar: AvatarReactor | null;
   private captureStartMs = 0;
   /** First and last time a remote frame carried above-silence energy. Drives
    * voice-idle end: the clock starts at first voice; 3 quiet minutes after
@@ -181,6 +185,9 @@ class MeetSession {
     this.spool = new SegmentSpool(config.flushSegments, config.flushMs, Date.now());
     this.stt = new HttpSttClient({ baseUrl: config.sttUrl });
     this.ingest = new IngestClient({ url: config.ingestUrl, capability: config.ingestCapability });
+    this.avatar = config.avatar && descriptor.platform === "google_meet"
+      ? new AvatarReactor({ cooldownMs: config.avatarCooldownMs })
+      : null;
   }
 
   private meetingRow(status: CaptureStatus, extra: Partial<MeetingRow> = {}): MeetingRow {
@@ -317,6 +324,10 @@ class MeetSession {
         }
       }
 
+      // Avatar mode: canvas-as-camera + the in-page face API, installed before
+      // any page script so the lobby preview and the in-call camera both get it.
+      if (this.avatar) await this.page.addInitScript({ content: AVATAR_INIT_SCRIPT });
+
       this.status = "joining";
       const { joinMeeting } = await loadVexaJoin();
       const result = await joinMeeting(this.page, {
@@ -356,6 +367,9 @@ class MeetSession {
         await this.channelStart(laneApi(lane));
         if (lane === "gmeet" && this.config.gmeetProbe) await this.probeStart();
       }
+      // After the capture lane is running: show the avatar if the in-call
+      // camera control is available. Cosmetic, so a failure is logged only.
+      if (this.avatar) await this.enableAvatarCamera();
 
       const deadline = Date.now() + this.config.maxMeetingMs;
       let endedIdle = false;
@@ -485,6 +499,7 @@ class MeetSession {
         const seg = toSegment(s, captureStartSec);
         this.spool.add(seg);
         if (this.config.gmeetProbe) this.probeSegments.push(seg);
+        this.reactToSegment(seg.text);
       },
       draft: (): void => {
         /* MVP persists confirmed segments only */
@@ -530,6 +545,34 @@ class MeetSession {
         });
       }
     }
+  }
+
+  // ── Silent avatar (Meet) ──
+
+  /** Turn the in-call camera on so Meet publishes the injected canvas. The
+   *  join flow leaves mic and camera off; only the camera is toggled here and
+   *  the mic stays muted (the avatar is silent). */
+  private async enableAvatarCamera(): Promise<void> {
+    if (!this.page) return;
+    try {
+      const button = this.page.locator('button[aria-label*="Turn on camera"]').first();
+      await button.waitFor({ state: "visible", timeout: 8000 });
+      await button.click({ timeout: 3000 });
+      console.log(`scribe: ${this.descriptor.instance_id} avatar camera on`);
+    } catch {
+      // Not fatal: capture continues with the camera off.
+      console.log(`scribe: ${this.descriptor.instance_id} avatar camera unavailable`);
+    }
+  }
+
+  /** Fire-and-forget a gesture for a confirmed segment. Never awaited from the
+   *  pipeline sink and never allowed to break capture. */
+  private reactToSegment(text: string): void {
+    const gesture = this.avatar?.react(text);
+    if (!gesture || !this.page) return;
+    void this.page
+      .evaluate((g) => (window as any).__relayAvatar?.play?.(g), gesture)
+      .catch(() => { /* page gone or avatar not installed */ });
   }
 
   // ── GATE probe artifact (debug; VPS-local, never committed) ──

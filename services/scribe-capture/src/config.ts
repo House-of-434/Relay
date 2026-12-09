@@ -33,6 +33,11 @@ export interface WorkerConfig {
   maxStreams: number;
   /** The bot's own display name, excluded from glow binding. */
   selfName: string;
+  /** Publish a silent 2D avatar as the bot's camera and react to transcript
+   *  keywords. Meet only for now; off by default. */
+  avatar: boolean;
+  /** Minimum gap between avatar gestures. */
+  avatarCooldownMs: number;
   /** Run the browser headless. Set RELAY_SCRIBE_HEADLESS=0 to run headful under
    *  Xvfb — some providers (Zoom) detect headless and serve an anti-bot wall. */
   headless: boolean;
@@ -76,6 +81,8 @@ export function workerConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig
     maxMeetingMs: num(env.RELAY_SCRIBE_MAX_MEETING_MS, 4 * 60 * 60 * 1000),
     maxStreams: num(env.RELAY_SCRIBE_MAX_STREAMS, 12),
     selfName: (env.RELAY_SCRIBE_SELF_NAME ?? "Relay Scribe").trim(),
+    avatar: env.RELAY_SCRIBE_AVATAR === "1",
+    avatarCooldownMs: num(env.RELAY_SCRIBE_AVATAR_COOLDOWN_MS, 4000),
     headless: (env.RELAY_SCRIBE_HEADLESS ?? "1") !== "0",
     gmeetProbe: (env.RELAY_SCRIBE_GMEET_PROBE ?? "0") === "1",
     probeDir: (env.RELAY_SCRIBE_PROBE_DIR ?? "/data/scribe/probes").trim(),

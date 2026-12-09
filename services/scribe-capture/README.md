@@ -36,6 +36,15 @@ The Teams mixed lane attributes the speaker from the stage-tile observer
 `speaker: null`. The per-channel Meet lane and the per-track Zoom lane bind
 the resolved speaker name per channel.
 
+## Avatar (experimental)
+
+With `RELAY_SCRIBE_AVATAR=1` the worker publishes a silent 2D avatar as its
+camera on Google Meet. The injected face answers `getUserMedia` with a canvas
+video track, and each confirmed transcript segment can trigger one gesture
+(`nod`, `happy`, `surprised`, `thinking`, `listen`), at most once per
+`RELAY_SCRIBE_AVATAR_COOLDOWN_MS` (default 4000). The mic stays muted, and the
+avatar never gates capture, naming or ingest.
+
 ## Run
 
 ```bash
