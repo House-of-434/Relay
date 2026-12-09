@@ -570,6 +570,7 @@ class MeetSession {
   private reactToSegment(text: string): void {
     const gesture = this.avatar?.react(text);
     if (!gesture || !this.page) return;
+    console.log(`scribe: ${this.descriptor.instance_id} avatar ${gesture} <- "${text.trim().slice(0, 80)}"`);
     void this.page
       .evaluate((g) => (window as any).__relayAvatar?.play?.(g), gesture)
       .catch(() => { /* page gone or avatar not installed */ });
