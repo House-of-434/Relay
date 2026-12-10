@@ -34,19 +34,39 @@ export function createPersona(
   const renderer = new PersonaRenderer(canvas, parseHeadGlb(HEAD_GLB_BASE64), width, height);
   renderer.resize(width, height, pixelRatio);
 
+  // RELAY PATCH (avatar3d.entry): timer-driven loop. Chromium throttles
+  // requestAnimationFrame in hidden tabs to ~1 fps (measured 1.3–1.5 fps in the
+  // background of two concurrent captures), while setInterval keeps firing
+  // because Playwright launches with --disable-background-timer-throttling.
+  // Driving from a timer makes the avatar render identically in both tabs.
+  // Upstream behaviour is unchanged when `driver` is omitted.
+  const driver = options.driver ?? "raf";
+  const fps = Math.max(1, Math.min(60, options.fps ?? 30));
+  let timer: ReturnType<typeof setInterval> | 0 = 0;
   let raf = 0;
   let last = 0;
   let destroyed = false;
 
+  const tick = (): void => {
+    if (destroyed) return;
+    const now = performance.now();
+    const dt = last === 0 ? 1 / fps : Math.min(0.25, (now - last) / 1000);
+    last = now;
+    engine.step(dt);
+    renderer.render(engine.pose);
+  };
+
   const frame = (now: number): void => {
     if (destroyed) return;
-    const dt = last === 0 ? 1 / 60 : (now - last) / 1000;
+    const dt = last === 0 ? 1 / fps : Math.min(0.25, (now - last) / 1000);
     last = now;
     engine.step(dt);
     renderer.render(engine.pose);
     raf = requestAnimationFrame(frame);
   };
-  raf = requestAnimationFrame(frame);
+
+  if (driver === "interval") timer = setInterval(tick, Math.round(1000 / fps));
+  else raf = requestAnimationFrame(frame);
 
   return {
     play(gesture: PersonaGesture): void {
@@ -67,6 +87,7 @@ export function createPersona(
     destroy(): void {
       if (destroyed) return;
       destroyed = true;
+      if (timer) clearInterval(timer);
       cancelAnimationFrame(raf);
       renderer.destroy();
     },

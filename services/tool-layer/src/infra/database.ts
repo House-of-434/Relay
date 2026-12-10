@@ -69,6 +69,9 @@ function supabaseError(error: { code?: string; message?: string } | null): never
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Capture states that can never transition again (transcripts.enforce_meeting_status). */
+const TERMINAL_STATUSES = new Set(["completed", "partial", "failed", "skipped"]);
+
 /** Model-facing read projection for transcripts.meetings, used by relay_read.
  * Emails, invitee lists, audio_path and internal timestamps stay out of agent
  * reads: they are plumbing, not notes. `error` (the end reason) stays here so
@@ -150,13 +153,17 @@ function applyFilters(query: any, filters: Filter[]): any {
 export class RelayDatabase {
   private readonly clients = new Map<Project, Client>();
 
-  constructor(private readonly env: Env = process.env) {
-    const relayUrl = assertProjectUrl(
+  constructor(private readonly env: Env = process.env, injected?: Map<Project, Client>) {
+    const relayUrl = injected ? "https://test.supabase.co" : assertProjectUrl(
       required(env, "RELAY_DB_URL"),
       required(env, "RELAY_DB_PROJECT_REF"),
       env,
     );
-    const relayKey = required(env, "RELAY_DB_SERVICE_ROLE_KEY");
+    const relayKey = injected ? "test-key" : required(env, "RELAY_DB_SERVICE_ROLE_KEY");
+    if (injected) {
+      for (const [project, client] of injected) this.clients.set(project, client);
+      return;
+    }
     this.clients.set("relay", makeClient(relayUrl, relayKey));
   }
 
@@ -330,10 +337,49 @@ export class RelayDatabase {
       .upsert({ ...row, updated_at: new Date().toISOString() }, { onConflict: "instance_id" })
       .select("*");
     if (error?.code === "23505") throw new IngestConflictError(values.instance_id);
+    if (error?.code === "23514" && !TERMINAL_STATUSES.has(String(values.status))) {
+      // Re-arm of a finished capture. The status trigger makes terminal rows
+      // immutable (`check_violation` = 23514), so the session cannot be
+      // resurrected in place — by design. Retire the old row under a derived
+      // instance_id (its transcript and history stay intact) and start a clean
+      // row for this capture.
+      await this.retireFinishedCapture(values.instance_id);
+      const retry = await client.schema("transcripts").from("meetings")
+        .upsert({ ...row, updated_at: new Date().toISOString() }, { onConflict: "instance_id" })
+        .select("*");
+      if (retry.error?.code === "23505") throw new IngestConflictError(values.instance_id);
+      supabaseError(retry.error);
+      const again = Array.isArray(retry.data) ? retry.data[0] : null;
+      if (!again || typeof again.id !== "string") throw new Error("ingest meeting did not return the meeting row");
+      return again as Record<string, unknown>;
+    }
     supabaseError(error);
     const saved = Array.isArray(data) ? data[0] : null;
     if (!saved || typeof saved.id !== "string") throw new Error("ingest meeting did not return the meeting row");
     return saved as Record<string, unknown>;
+  }
+
+  /** Move a finished capture off its instance_id so the same id can be armed
+   *  again. Only a terminal row is ever touched, and only its identity: status,
+   *  transcript and timings are preserved under the derived id. */
+  private async retireFinishedCapture(instanceId: string): Promise<void> {
+    const client = this.client("relay");
+    const { data, error } = await client.schema("transcripts").from("meetings")
+      .select("id, instance_id, status, updated_at")
+      .eq("instance_id", instanceId)
+      .maybeSingle();
+    supabaseError(error);
+    const existing = data as { instance_id?: string; status?: string; updated_at?: string } | null;
+    if (!existing || !TERMINAL_STATUSES.has(String(existing.status))) {
+      // Nothing terminal to retire: the retry will surface the real error.
+      return;
+    }
+    const stamp = String(existing.updated_at ?? "").replace(/[^0-9]/g, "").slice(0, 14) || String(Date.now());
+    const retiredId = `${instanceId}#retired-${stamp}`;
+    const { error: renameError } = await client.schema("transcripts").from("meetings")
+      .update({ instance_id: retiredId })
+      .eq("instance_id", instanceId);
+    supabaseError(renameError);
   }
 
   /**

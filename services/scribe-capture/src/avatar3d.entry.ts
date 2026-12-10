@@ -177,7 +177,14 @@ let current = "listen";
 function ensurePersona(): Persona {
   if (persona) return persona;
   if (cfg.forceFail) throw new Error("forced 3D failure (RELAY_SCRIBE_AVATAR_3D_FORCE_FAIL=1)");
-  persona = createPersona(canvas, { width: W, height: H, pixelRatio: 1 });
+  persona = createPersona(canvas, {
+    width: W,
+    height: H,
+    pixelRatio: 1,
+    // Timer driver: renders in a hidden tab too (see RELAY PATCH in persona.ts).
+    driver: "interval",
+    fps: FPS,
+  });
   personaActive = true;
   persona.setState("listening");
   const g = GESTURE_MAP[current];

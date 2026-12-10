@@ -22,6 +22,11 @@ export interface PersonaOptions {
   width?: number;
   height?: number;
   pixelRatio?: number;
+  /** RELAY PATCH: render driver. "raf" (upstream default) or "interval",
+   *  which keeps rendering in a background tab (Chromium throttles rAF). */
+  driver?: "raf" | "interval";
+  /** Frames per second for the interval driver (and dt on the first tick). */
+  fps?: number;
 }
 
 export interface PersonaHandle {
