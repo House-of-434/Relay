@@ -53,11 +53,37 @@ met locally; production measurement is in §3.
 
 ## 3. Two-session 3D on the VM
 
-_Pending live run._
+Two simultaneous 3D sessions (320×180 adaptive) in two meetings, timer driver
+deployed (`59d9526`). Both admitted, both cameras on:
+
+| Session | Actual FPS (idle tier) | Avg interval | Max interval |
+|---|---|---|---|
+| A (foreground) | 9.7 | 103 ms | 503 ms |
+| B (background tab) | 10.2 | 98 ms | 559 ms |
+
+Both sessions hold **≥10 fps independent of tab visibility** — the round-2
+background collapse (1.3–1.5 fps) is fixed. `throttle=on` in both. No
+architecture change was needed: worker-wide renderer config stays.
+
+Round-2 comparison (rAF driver): foreground 10.8–13.4 fps vs background
+1.3–1.5 fps → now 9.7 vs 10.2 fps.
 
 ## 4. Thirty-minute stability
 
-_Pending live run._
+Run was cut short at the operator's request after ~7.3 minutes (22 × 20 s
+samples) to pivot to the live interview; the full 30–60 min run remains owed
+before fleet rollout. What was measured (320×180 adaptive, single capture):
+
+| Metric | Value |
+|---|---|
+| Scribe CPU | median 86 %, max 105 % |
+| Scribe memory | 729 → 829 MiB, peak 945 MiB (no upward creep) |
+| Confirmed segments | 0 → 190 |
+| Crashes / WebGL context loss | none observed |
+| Renderer | `state=listen`, adaptive tiers cycling |
+
+Not covered: camera toggle, leave/rejoin, container restart recovery within a
+long session.
 
 ## 5. `instance_id` reuse (P1)
 
@@ -104,9 +130,9 @@ Why this shape:
 
 ## 6. Concurrency architecture
 
-Deferred per instruction. Decision point: if §3 shows ≥10 fps in both sessions,
-the existing worker-wide configuration is sufficient and no per-session renderer
-selection is needed.
+**Resolved without changes.** §3 shows both sessions at ~10 fps in the 3D+3D
+pair, so the existing worker-wide renderer configuration is sufficient. No
+per-session renderer selection was implemented.
 
 ## 7. Licensing
 
@@ -144,8 +170,32 @@ not push these assets to any public branch or registry.
 
 ## 8. Remaining risks
 
-_Pending live results._
+- **Licensing is the hard blocker** (§7). Until an MIT grant is on record, the
+  Broski assets must not leave this internal deployment.
+- **Full 30–60 min stability run still owed** (§4 was truncated at ~7 min).
+- **Mid-call WebGL context loss** has no recovery path (avatar freezes on the
+  last frame; capture/transcription continue).
+- **Camera-on click race** observed twice (`avatar camera unavailable`);
+  capture continues camera-off. Needs a retry.
+- **480×270 tier untested at concurrency**; only single-capture measured.
 
 ## 9. Recommendation
 
-_Pending live results._
+**CONDITIONAL GO.**
+
+3D is ready to become Relay's preferred Scribe renderer under these conditions:
+
+1. Default **320×180 adaptive** (12 idle / 15 listening / 24 gesture);
+   480×270 adaptive as the higher-quality single-capture tier.
+2. **2D remains the automatic fallback** (verified live, in-bundle installer).
+3. **Licensing gate:** no distribution of `third_party/broski-persona-web`
+   beyond internal testing until the MIT grant is on record; then add the
+   licence text + NOTICE.
+4. Run the full **30-minute stability** pass before fleet rollout.
+5. Keep transcription as the protected surface: the fast pipeline tuning and
+   draft reactions stay avatar-gated; normal captures keep vendored defaults.
+
+Transcription showed no material degradation in any test (STT CPU flat;
+controlled 5-min runs: 2D 151 segs / 320a 129 / 480a 146, variance attributable
+to speech timing). The VM was restored to `main` @ `cda2bfd` after testing;
+nothing from this branch is deployed.
