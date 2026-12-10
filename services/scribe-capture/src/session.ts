@@ -367,8 +367,9 @@ class MeetSession {
             content: `
               (function () {
                 const a = window.__relayAvatar;
-                const ok = a && typeof a.play === "function" && a.state?.() !== "failed";
-                if (ok) return;
+                const failed = !a || typeof a.play !== "function" || a.state?.() === "failed";
+                if (!failed) return;
+                // Remove the failed 3D surface so the 2D script's guard passes.
                 delete window.__relayAvatar;
                 ${AVATAR_INIT_SCRIPT}
               })();
