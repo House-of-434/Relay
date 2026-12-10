@@ -130,7 +130,8 @@ describe("bot setup in the real renderer", () => {
     await expect.poll(async () => (await bots()).find((bot) => bot.name === coder.name)?.spirit, { timeout: 10_000 }).toBe(coder.soul);
     const created = (await bots()).filter((bot) => !original.some((old) => old.id === bot.id));
     expect(created).toHaveLength(1);
-    expect(created[0]).toMatchObject(roleProfilePatch(coder));
+    const coderPatch = roleProfilePatch(coder);
+    expect(created[0]).toMatchObject({ ...coderPatch, soul: "", spirit: coderPatch.soul });
     expect(created[0].computer).toBe(original[0].computer);
     await expect.poll(() => evaluate("document.querySelector('[role=dialog]')?.getAttribute('aria-busy')"), { timeout: 10_000 }).toBe("false");
     // The old dialog's callback must not close this newer dialog instance.
