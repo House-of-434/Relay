@@ -53,7 +53,7 @@ function fakeClient(state: { rows: Row[] }) {
           return { data: [{ ...(existing ?? state.rows[state.rows.length - 1]) }], error: null };
         },
       }),
-      then: (ok: any) => resolve().then(ok),
+      then: (ok: any) => resolve().then(ok), // oxlint-disable-line unicorn/no-thenable -- PostgREST query builders are awaitable
     };
     return api;
   };
