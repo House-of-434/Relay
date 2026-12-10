@@ -311,7 +311,11 @@ export class PersonaRenderer {
       antialias: false,
       depth: true,
       premultipliedAlpha: true,
-      preserveDrawingBuffer: false,
+      // RELAY PATCH (avatar3d.entry): the canvas is consumed via
+      // captureStream() for Meet. With preserveDrawingBuffer:false the
+      // sampler reads the cleared buffer between presents (~91% white
+      // frames measured). True keeps presented frames readable.
+      preserveDrawingBuffer: true,
       powerPreference: "low-power",
     });
     if (!gl) throw new Error("WebGL2 is not available");

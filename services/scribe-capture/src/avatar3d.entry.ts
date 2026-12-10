@@ -271,6 +271,8 @@ if (media?.enumerateDevices) {
 }
 
 window.__relayAvatar = {
+  // Exposed for diagnostics/probes; not part of the worker contract.
+  _canvas: canvas,
   play(name: string) {
     const gesture = GESTURE_MAP[name];
     if (!gesture) return;
