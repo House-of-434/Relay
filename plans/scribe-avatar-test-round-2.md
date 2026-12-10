@@ -143,23 +143,59 @@ Interpretation:
 
 ## 7. Test 5 — Concurrent capture capacity
 
-**Not run.** It requires a second meeting with a second account/host; none was
-available in this window. What the data does support:
+Both pairs run concurrently against two meetings (`vvt-fzhe-ipa` as the
+speech-dense room, `iaz-mdgx-pqn` as the second). 2 vCPU = 200 % ceiling.
 
-- One 3D capture (320 adaptive) leaves ~120 % of the 2 vCPU idle on average.
-- One 3D capture (480 adaptive) leaves ~115 %.
-- 2D leaves ~135 %.
-- A second capture of any kind adds roughly one more Chrome + one STT stream;
-  based on the 2D baseline (62 % + 64 % STT = 126 % of 200 %) two concurrent 3D
-  adaptive captures are **plausible but unproven**; two 480 fixed-24 captures
-  are **unlikely** to fit without losing frames.
-- Recommendation pending measurement: gate 3D to `maxConcurrent = 1`, allow
-  2D for the second slot.
+| Pair | Scribe CPU median | Scribe memory | Sessions | Notes |
+|---|---|---|---|---|
+| 2D + 2D | **94 %** (73–119) | 1.64–1.80 GiB | both `active`, segments flowing in both | no visible instability |
+| 3D 320a + 3D 320a | **98 %** (72–114) | 1.19–1.28 GiB | both `active`, segments flowing in both | **one avatar renders at 1.3–1.5 fps** |
+
+Frame rates in the 3D pair (same worker, two tabs):
+
+- Foreground tab: 10.8 → 12.6 → 13.4 fps (normal adaptive behaviour)
+- Background tab: **1.3 – 1.5 fps**, `avgMs ≈ 684–764`, `maxMs` over 1 s
+
+**Root cause: Chromium throttles `requestAnimationFrame` in hidden tabs.** Both
+captures share one browser context (one page per meeting), so only the active
+tab renders normally. This is not CPU starvation — the pair used 98 % of 200 %
+with headroom left — it is per-tab scheduling. The same throttling applies to
+the 2D avatar (also rAF-driven), it just has no instrumentation to show it.
+
+Consequences for capacity:
+
+- **CPU/memory: two concurrent 3D 320-adaptive captures fit** (~98 % of 200 %,
+  1.3 GiB). Two 2D captures fit comfortably (~94 %). Two 480 fixed-24 captures
+  were **not** tested and are unlikely to fit.
+- **Visual: the background meeting's avatar stutters or freezes** regardless of
+  renderer. Transcripts are unaffected (STT segments kept flowing in both).
+- **Mixed 3D+2D pairs are not representable today**: avatar config
+  (renderer/resolution/FPS) is worker-wide env, not per-session. Testing that
+  needs per-join descriptor config — an architectural change not made here.
+
+**Fix to evaluate (not implemented):** drive the persona from `setInterval`
+instead of `requestAnimationFrame`. Playwright already launches with
+`--disable-background-timer-throttling` / `--disable-renderer-backgrounding`, so
+timers keep firing in hidden tabs while rAF does not. That would restore
+background-tab rendering without changing CPU cost materially.
 
 ## 8. Test 6 — Long-running stability
 
-30-minute continuous run, 320×180 adaptive, 90 × 20 s samples. Results:
-_see §8.1 (filled from `/tmp/avatar-stability.txt`)_.
+Run: 320×180 adaptive, single capture, 22 samples × 20 s (**~7.3 min**) before
+the operator asked to move on to concurrency early. This is **not** the
+requested 30–60 min run and should be re-run before shipping.
+
+| | |
+|---|---|
+| Scribe CPU | median 86 %, max 105 % |
+| Scribe memory | 729 → 829 MiB, peak 945 MiB (no upward creep) |
+| Segments | 0 → 190 |
+| Crashes / context loss | none observed |
+| Renderer | `state=listen`, adaptive modes cycling (idle/listening/gesture) |
+| STT | healthy throughout |
+
+Not covered in this window: camera off/on toggle, leave/rejoin, stop mid-call,
+container restart recovery, 60-minute memory trend.
 
 ## 9. Test 7 — Operational reliability fixes (implemented)
 
@@ -252,11 +288,14 @@ Verification each round: `pnpm --filter @relay/scribe-capture typecheck`,
    sweep should run per join rather than once per generation.
 7. **Camera-on click is racy**: `avatar camera unavailable` occurred twice when
    the toolbar had not rendered; capture continued camera-off. Needs a retry.
+8. **Hidden-tab rAF throttling** makes the second concurrent capture's avatar
+   run at 1.3–1.5 fps (see §7). Transcripts unaffected.
 
 ## 13. Remaining risks
 
-- **Concurrency unproven** (Test 5 not run). Recommend gating 3D to one
-  capture until measured.
+- **Concurrency is CPU-feasible but visually degraded**: the background tab's
+  avatar drops to ~1.4 fps. Fix candidate in §7 (setInterval-driven render).
+- **Long-run stability only sampled ~7 min**, not the requested 30–60. Re-run.
 - **Mid-call WebGL context loss** has no recovery path: the avatar would freeze
   on its last frame; capture and transcription continue.
 - **Licensing**: `third_party/broski-persona-web` is a derived work of
@@ -282,8 +321,10 @@ Verification each round: `pnpm --filter @relay/scribe-capture typecheck`,
    single-capture, non-critical meetings.
 3. **Do not ship 640×360 or fixed-24 at 480+** as defaults: 112 %/91 % CPU
    leaves no headroom for a second capture.
-4. **Gate 3D to `maxConcurrent = 1`** until Test 5 is run with a second
-   meeting. 2D covers the second slot.
+4. **Two concurrent captures fit on CPU** (2D+2D 94 %, 3D+3D 98 % of the
+   200 % budget) **but the background tab's avatar drops to ~1.4 fps.** Gate 3D
+   to `maxConcurrent = 1` until the rAF→`setInterval` fix is evaluated, or
+   accept that the second meeting's avatar is effectively still.
 5. **Keep 2D as the fallback** (already automatic) and as the renderer for
    constrained environments.
 6. **Fix the `instance_id` reuse 500 before production re-arms**; it is a
