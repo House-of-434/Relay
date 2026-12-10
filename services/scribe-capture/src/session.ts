@@ -358,6 +358,13 @@ class MeetSession {
             })};`,
           });
           await this.page.addInitScript({ path: DEFAULT_AVATAR3D_BUNDLE });
+          // Pre-register the 2D fallback script text for ensureAvatarRenderer.
+          // It is NOT executed on load (the 3D surface exists); the worker
+          // re-runs it only when the 3D probe fails. addScriptTag at runtime
+          // is rejected by Meet's CSP, hence the stored string.
+          await this.page.addInitScript({
+            content: `window.__relayAvatar2dScript = ${JSON.stringify(AVATAR_INIT_SCRIPT)};`,
+          });
         } else {
           await this.page.addInitScript({ content: AVATAR_INIT_SCRIPT });
         }
@@ -615,8 +622,10 @@ class MeetSession {
 
   /** Probe the 3D renderer before turning the camera on: if the injected
    *  bundle failed (WebGL unavailable, GLB/init throw), install the 2D face
-   *  instead. Runs before any in-call getUserMedia, so Meet's camera track
-   *  comes from the working renderer. */
+   *  instead. Both scripts are pre-registered as init scripts BEFORE
+   *  navigation — page CSP rejects later inline injection (addScriptTag) in
+   *  Meet — and the 2D entry stays inert unless the 3D surface is missing
+   *  (it checks for an existing __relayAvatar). */
   private async ensureAvatarRenderer(): Promise<void> {
     if (!this.page) return;
     try {
@@ -627,13 +636,17 @@ class MeetSession {
       if (ok) return;
       console.log(`scribe: ${this.descriptor.instance_id} avatar3d unavailable; falling back to 2D`);
       await this.page.evaluate(() => {
-        // The 2D script guards on an existing __relayAvatar; clear the failed
-        // 3D surface first so the fallback installs cleanly.
         delete (window as any).__relayAvatar;
+        // Re-run the pre-registered 2D fallback script (installed before
+        // navigation as __relayAvatar2dScript).
+        const s = document.createElement("script");
+        s.textContent = (window as any).__relayAvatar2dScript ?? "";
+        document.documentElement.appendChild(s);
+        s.remove();
       });
-      await this.page.addScriptTag({ content: AVATAR_INIT_SCRIPT });
     } catch {
-      // Page may be gone; camera-on below will simply fail cosmetically.
+      // CSP may reject the inline fallback script in Meet; log and continue
+      // camera-off rather than crash capture.
       console.log(`scribe: ${this.descriptor.instance_id} avatar renderer probe failed`);
     }
   }
