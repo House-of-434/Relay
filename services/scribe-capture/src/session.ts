@@ -5,7 +5,6 @@ import { type BrowserContext, type Page } from "playwright";
 
 import type { WorkerConfig } from "./config.js";
 import { CAPTURE_INIT_SCRIPT } from "./capture-init.js";
-import { AVATAR_INIT_SCRIPT } from "./avatar-init.js";
 import { AvatarReactor, gestureForText } from "./avatar.js";
 import { TEAMS_HINTS_SCRIPT } from "./teams-hints.js";
 import { attributeSegment, splitAtTransitions, type HintInterval } from "./teams-attribution.js";
@@ -84,6 +83,8 @@ const DEFAULT_GMEET_BUNDLE = joinPath(HERE, "../dist/gmeet-capture.bundle.js");
 const DEFAULT_ZOOM_BUNDLE = joinPath(HERE, "../dist/zoom-capture.bundle.js");
 /** 3D avatar bundle (built by scripts/build-capture.mjs). */
 const DEFAULT_AVATAR3D_BUNDLE = joinPath(HERE, "../dist/avatar3d.bundle.js");
+/** 2D avatar bundle (built by scripts/build-capture.mjs). */
+const DEFAULT_AVATAR2D_BUNDLE = joinPath(HERE, "../dist/avatar2d.bundle.js");
 
 interface ProbeFrame {
   t: number;
@@ -358,25 +359,11 @@ class MeetSession {
             })};`,
           });
           await this.page.addInitScript({ path: DEFAULT_AVATAR3D_BUNDLE });
-          // 2D fallback prep, SAME document as the in-call page: Meet CSP
-          // rejects runtime script injection/eval, so both scripts are
-          // pre-registered init scripts. The fallback script itself probes
-          // the 3D surface and only installs the 2D face when it is missing
-          // or failed — order: 3D bundle first, then this gate, then canvas.
-          await this.page.addInitScript({
-            content: `
-              (function () {
-                const a = window.__relayAvatar;
-                const failed = !a || typeof a.play !== "function" || a.state?.() === "failed";
-                if (!failed) return;
-                // Remove the failed 3D surface so the 2D script's guard passes.
-                delete window.__relayAvatar;
-                ${AVATAR_INIT_SCRIPT}
-              })();
-            `,
-          });
         } else {
-          await this.page.addInitScript({ content: AVATAR_INIT_SCRIPT });
+          if (!existsSync(DEFAULT_AVATAR2D_BUNDLE)) {
+            throw new Error(`avatar2d bundle missing at ${DEFAULT_AVATAR2D_BUNDLE} — run: pnpm --filter @relay/scribe-capture build:capture`);
+          }
+          await this.page.addInitScript({ path: DEFAULT_AVATAR2D_BUNDLE });
         }
       }
 
@@ -435,8 +422,8 @@ class MeetSession {
       // 3D failure (WebGL/GLB/init) falls back to the 2D face BEFORE the
       // camera click, so Meet's first getUserMedia hits the working renderer.
       if (this.avatar) {
-        if (this.config.avatar3d) await this.ensureAvatarRenderer();
         await this.enableAvatarCamera();
+        await this.logAvatarRenderer();
       }
 
       const deadline = Date.now() + this.config.maxMeetingMs;
@@ -630,20 +617,14 @@ class MeetSession {
 
   // ── Silent avatar (Meet) ──
 
-  /** Probe the 3D renderer before turning the camera on. The fallback itself
-   *  is in-page (pre-registered init scripts, same document); this only
-   *  verifies a working surface exists and logs which renderer is live. */
-  private async ensureAvatarRenderer(): Promise<void> {
+  /** Which renderer is live after camera-on (3D may have fallen back to 2D). */
+  private async logAvatarRenderer(): Promise<void> {
     if (!this.page) return;
     try {
       const state = await this.page.evaluate(() => (window as any).__relayAvatar?.state?.() ?? null);
-      if (state === null) {
-        console.log(`scribe: ${this.descriptor.instance_id} avatar surface missing (no fallback installed)`);
-      } else {
-        console.log(`scribe: ${this.descriptor.instance_id} avatar renderer ok (state=${state})`);
-      }
+      console.log(`scribe: ${this.descriptor.instance_id} avatar renderer state=${state ?? "missing"}`);
     } catch {
-      console.log(`scribe: ${this.descriptor.instance_id} avatar renderer probe failed`);
+      /* page gone; nothing to report */
     }
   }
 

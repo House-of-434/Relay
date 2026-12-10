@@ -15,6 +15,7 @@
  * beyond this deployment.
  */
 import { createPersona } from "../../../third_party/broski-persona-web/src/persona.js";
+import { installAvatar2d, type Avatar2dHandle } from "./avatar2d.js";
 
 export interface AvatarFpsStats {
   /** Persona frame callbacks presented to the throttle since last read. */
@@ -186,11 +187,26 @@ function ensurePersona(): Persona {
 
 // --- Media: the avatar is the camera; audio is silence (bot stays muted) ---
 let avatarStream: MediaStream | null = null;
+let fallback: Avatar2dHandle | null = null;
+
+/** 3D is unusable (WebGL/GLB/init throw): swap in the shared 2D installer.
+ *  Real code in this bundle, so Meet's CSP (no eval, no injected scripts) does
+ *  not apply. Idempotent; returns the handle driving the camera stream. */
+function useFallback(): Avatar2dHandle | null {
+  if (!fallback) {
+    fallback = installAvatar2d({ force: true });
+    if (fallback) console.log("[avatar3d] persona unavailable; 2D fallback installed");
+  }
+  return fallback;
+}
+
 function videoTrack(): MediaStreamTrack | null {
   try {
     ensurePersona();
   } catch {
     personaFailed = true;
+    personaActive = false;
+    return useFallback()?.stream() ?? null;
   }
   if (!avatarStream) avatarStream = canvas.captureStream(FPS);
   let track = avatarStream.getVideoTracks()[0];
@@ -290,9 +306,10 @@ window.__relayAvatar = {
       personaFailed = true;
       persona = null;
       personaActive = false;
+      useFallback()?.play(name);
     }
   },
-  state: () => (personaFailed ? "failed" : current),
-  stream: videoTrack,
+  state: () => (personaFailed ? (fallback ? "2d" : "failed") : current),
+  stream: () => (personaFailed ? useFallback()?.stream() ?? null : videoTrack()),
   fpsStats,
 };

@@ -27,6 +27,7 @@ const ENTRIES = [
   ["../src/capture-gmeet.entry.ts", "../dist/gmeet-capture.bundle.js"],
   ["../src/capture-zoom.entry.ts", "../dist/zoom-capture.bundle.js"],
   ["../src/avatar3d.entry.ts", "../dist/avatar3d.bundle.js"],
+  ["../src/avatar2d.entry.ts", "../dist/avatar2d.bundle.js"],
 ];
 
 for (const [entry, out] of ENTRIES) {
