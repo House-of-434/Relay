@@ -44,6 +44,7 @@ declare global {
       state: () => string;
       stream: () => MediaStreamTrack | null;
       fpsStats: () => AvatarFpsStats;
+      _canvas?: HTMLCanvasElement;
     };
   }
 }
