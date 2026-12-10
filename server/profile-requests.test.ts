@@ -64,7 +64,14 @@ class MemoryStore implements ProfileRequestStore {
   }
 
   patchBotProfile(id: string, patch: Parameters<ProfileRequestStore["patchBotProfile"]>[1]): BotRecord | null {
-    return this.patchBot(id, patch);
+    const bot = this.bots.get(id);
+    if (!bot) return null;
+    const { soul, ...rest } = patch;
+    Object.assign(bot, rest);
+    // Mirror the real store: a profile patch writes the spirit, never the
+    // shipped soul base.
+    if (soul !== undefined || patch.spirit !== undefined) bot.spirit = patch.spirit ?? soul;
+    return bot;
   }
 
   setSoul(id: string, soul: string): BotRecord | null {
@@ -283,7 +290,7 @@ describe("ProfileRequestService", () => {
     expect(denied).toEqual({ claimed: false, state: "not_found" });
     const applied = service.resolve({ botId: bot.id, threadId: bot.threadId, requestId, behavior: "allow" });
     expect(applied).toEqual({ claimed: true, state: "applied", targetBotId: bot.id, fields: ["name", "soul"] });
-    expect(store.bot(bot.id)).toMatchObject({ name: "Kiwi", soul: "Be brief." });
+    expect(store.bot(bot.id)).toMatchObject({ name: "Kiwi", spirit: "Be brief." });
     expect(store.setSoulCalls).toEqual([]);
     const card = store.messagesFor(bot.threadId).at(-1)!.card!;
     expect(card.answered).toBe("allow");
@@ -366,7 +373,7 @@ describe("ProfileRequestService", () => {
     const settle = vi.spyOn(store, "patchMessage").mockImplementationOnce(() => { throw new Error("card write failed"); });
     const args = { botId: bot.id, threadId: bot.threadId, requestId: proposed.requestId, behavior: "allow" };
     expect(service.resolve(args)).toMatchObject({ state: "applied", settlementPending: true, message: expect.stringContaining("Profile saved") });
-    expect(bot).toMatchObject({ name: "Kiwi", soul: "Be brief.", lastProfileRequestId: proposed.requestId });
+    expect(bot).toMatchObject({ name: "Kiwi", spirit: "Be brief.", lastProfileRequestId: proposed.requestId });
     expect(patch).toHaveBeenCalledTimes(1);
     expect(store.messagesFor(bot.threadId).at(-1)?.card?.held).toContain("Confirm again");
     expect(service.resolve(args)).toMatchObject({ state: "already_settled", behavior: "allow" });

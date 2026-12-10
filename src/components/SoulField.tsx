@@ -89,7 +89,7 @@ export function SoulField({
 
   return (
     <div className="block">
-      <div role="tablist" aria-label="Instructions" className="mb-2 flex gap-4 border-b border-line">
+      <div role="tablist" aria-label="Instructions" className="mb-2 flex gap-4 border-b border-hairline">
         {hasSoul && (
           <button
             type="button"
@@ -127,7 +127,7 @@ export function SoulField({
           <p className="mb-1.5 text-[12px] text-ink-secondary">
             Relay's instructions for this bot. Read-only.
           </p>
-          <pre className="max-h-[320px] overflow-auto whitespace-pre-wrap rounded-lg border border-line bg-control p-3 font-mono text-[12px] leading-relaxed text-ink">
+          <pre className="max-h-[320px] overflow-auto whitespace-pre-wrap rounded-lg border border-hairline bg-control p-3 font-mono text-[12px] leading-relaxed text-ink">
             {info?.soul ?? bot.soul}
           </pre>
         </div>

@@ -14,7 +14,7 @@ import {
   recordProfileChange,
 } from "./profile-versions.ts";
 
-const base = { name: "Scout", title: "", description: "", soul: "", notifications: true };
+const base = { name: "Scout", title: "", description: "", spirit: "", notifications: true };
 
 /** A real bot's folder exists before any profile change can fire (it is
  * created at bot creation, via writeSoulMirror). Mirror that invariant here
@@ -28,13 +28,13 @@ describe("profileRevision", () => {
   it("is stable for equal profiles and moves when any field moves", () => {
     expect(profileRevision(base)).toBe(profileRevision({ ...base }));
     expect(profileRevision(base)).toMatch(/^[0-9a-f]{64}$/);
-    for (const field of ["name", "title", "description", "soul", "cwd"] as const) {
+    for (const field of ["name", "title", "description", "spirit", "cwd"] as const) {
       expect(profileRevision({ ...base, [field]: "x" })).not.toBe(profileRevision(base));
     }
     for (const field of ["notifications"] as const) {
       expect(profileRevision({ ...base, [field]: !base[field] })).not.toBe(profileRevision(base));
     }
-    expect(profileSnapshot({ name: "A", title: "B", description: "C", soul: undefined })).toEqual({
+    expect(profileSnapshot({ name: "A", title: "B", description: "C", spirit: undefined })).toEqual({
       name: "A", title: "B", description: "C", soul: "", cwd: "", notifications: true,
     });
   });
