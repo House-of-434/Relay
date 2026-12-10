@@ -47,13 +47,15 @@ describe("configuration boundaries", () => {
       expect(() => parseConfigPatch({ automaticRecovery: invalid })).toThrow("automaticRecovery");
     }
   });
-  it("accepts shared user context, including clearing, without reloading providers", () => {
-    const profile = { aboutMe: "I prefer short answers.\nMy time zone is Europe/Berlin." };
+  it("keeps display identity in config and drops the retired shared About me", () => {
+    const profile = { name: "Ada Lovelace", email: "ada@example.invalid" };
     expect(parseConfigPatch({ profile })).toEqual({ profile });
     expect(parseStoredConfig({ profile })).toEqual({ profile });
-    expect(parseConfigPatch({ profile: { aboutMe: "" } })).toEqual({ profile: { aboutMe: "" } });
     expect(providerReloadKeys({ profile })).toEqual([]);
-    expect(() => parseConfigPatch({ profile: { aboutMe: "x".repeat(24_001) } })).toThrow();
+    // The old shared text is no longer part of the config shape; a stale
+    // client sending it must not bring it back into any prompt.
+    expect(() => parseConfigPatch({ profile: { aboutMe: "old shared text" } })).toThrow();
+    expect(parseStoredConfig({ profile: { aboutMe: "old shared text" } })).toEqual({ profile: {} });
   });
   it("validates context budgets and keeps changes independent of provider reload", () => {
     const context = { autoCompact: false, compactAt: 0.7, rebuildBytes: 32_000 };

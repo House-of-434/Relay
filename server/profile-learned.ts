@@ -1,16 +1,16 @@
-// What bots with Memory upkeep added to the shared About me on their own.
-// A durable fact about the person, taken from the person's own words, is
-// appended to About me as a dated, attributed line — every bot then knows
-// it — and recorded here so Settings can list it with a Remove button.
+// What a person's bots added to that person's About me on their own.
+// A durable fact about the person, taken from their own words, is appended
+// to their profile as a dated, attributed line — every bot they own then
+// knows it — and recorded beside it so Settings can list it with Remove.
 // A removed fact is remembered (by identity only) and never added again.
 import { mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 
 import { writeFileAtomic } from "./atomic.ts";
-import { DATA_DIR } from "./config.ts";
 import { factIdentity } from "./memory-entries.ts";
 import { redactSecretsInText } from "./redact.ts";
+import { learnedFilePath, type ResolvedProfileOwner } from "./user-profile.ts";
 
 const MAX_KEPT = 200;
 const MAX_REMOVED = 500;
@@ -31,13 +31,13 @@ interface LearnedFile {
   removed: string[];
 }
 
-function filePath(): string {
-  return join(DATA_DIR, "profile-learned.json");
+function filePath(owner: ResolvedProfileOwner): string {
+  return learnedFilePath(owner);
 }
 
-function load(): LearnedFile {
+function load(owner: ResolvedProfileOwner): LearnedFile {
   try {
-    const parsed = JSON.parse(readFileSync(filePath(), "utf8")) as Partial<LearnedFile>;
+    const parsed = JSON.parse(readFileSync(filePath(owner), "utf8")) as Partial<LearnedFile>;
     const learned = Array.isArray(parsed.learned)
       ? parsed.learned.filter((f): f is LearnedFact =>
         Boolean(f) && typeof f.id === "string" && typeof f.text === "string" && typeof f.line === "string" && typeof f.botId === "string" && typeof f.botName === "string" && typeof f.at === "number")
@@ -49,14 +49,15 @@ function load(): LearnedFile {
   }
 }
 
-function save(file: LearnedFile): void {
-  mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-  writeFileAtomic(filePath(), `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
+function save(owner: ResolvedProfileOwner, file: LearnedFile): void {
+  const path = filePath(owner);
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  writeFileAtomic(path, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
 }
 
 /** Newest first, as Settings lists them. */
-export function listLearnedFacts(): LearnedFact[] {
-  return [...load().learned].reverse();
+export function listLearnedFacts(owner: ResolvedProfileOwner): LearnedFact[] {
+  return [...load(owner).learned].reverse();
 }
 
 /** A fact as the line About me gains: dated and attributed, like a memory entry. */
@@ -71,8 +72,8 @@ function lineIdentity(line: string): string {
 
 /** Facts not yet in About me and never removed by the person, as the lines
  * to append. Nothing is recorded until commitLearned. */
-export function planLearned(from: { botId: string; botName: string }, texts: readonly string[], aboutMe: string, today: string, now = Date.now()): LearnedFact[] {
-  const file = load();
+export function planLearned(owner: ResolvedProfileOwner, from: { botId: string; botName: string }, texts: readonly string[], aboutMe: string, today: string, now = Date.now()): LearnedFact[] {
+  const file = load(owner);
   const known = new Set([...file.removed, ...aboutMe.split("\n").map(lineIdentity)]);
   const out: LearnedFact[] = [];
   for (const raw of texts) {
@@ -85,11 +86,11 @@ export function planLearned(from: { botId: string; botName: string }, texts: rea
   return out;
 }
 
-export function commitLearned(facts: readonly LearnedFact[]): void {
+export function commitLearned(owner: ResolvedProfileOwner, facts: readonly LearnedFact[]): void {
   if (!facts.length) return;
-  const file = load();
+  const file = load(owner);
   file.learned = [...file.learned, ...facts].slice(-MAX_KEPT);
-  save(file);
+  save(owner, file);
 }
 
 /** About me with the lines appended, or null when it would pass the limit. */
@@ -103,8 +104,8 @@ export function appendAboutMe(aboutMe: string, lines: readonly string[], maxChar
 /** Forget one learned fact: its line leaves About me (when it is still
  * there, unedited) and it is never added again. Save About me before
  * committing removal so a failed profile save leaves the fact retryable. */
-export function removeLearned(id: string, aboutMe: string, saveAboutMe?: (text: string) => void): { fact: LearnedFact; aboutMe: string } | null {
-  const file = load();
+export function removeLearned(owner: ResolvedProfileOwner, id: string, aboutMe: string, saveAboutMe?: (text: string) => void): { fact: LearnedFact; aboutMe: string } | null {
+  const file = load(owner);
   const fact = file.learned.find((f) => f.id === id);
   if (!fact) return null;
   const lines = aboutMe.split("\n");
@@ -114,6 +115,6 @@ export function removeLearned(id: string, aboutMe: string, saveAboutMe?: (text: 
   if (next !== aboutMe) saveAboutMe?.(next);
   file.learned = file.learned.filter((f) => f.id !== id);
   file.removed = [...file.removed, factIdentity(fact.text)].slice(-MAX_REMOVED);
-  save(file);
+  save(owner, file);
   return { fact, aboutMe: next };
 }

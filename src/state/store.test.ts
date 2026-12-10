@@ -44,19 +44,6 @@ describe("api refusals", () => {
   });
 });
 
-describe("partial profile save responses", () => {
-  it.each([true, false])("preserves independently saved fields with about-me response first: %s", aboutFirst => {
-    const config = { ...initialState.config, profile: { name: "Old", email: "old@example.invalid", aboutMe: "Old biography" } } as NonNullable<AppState["config"]>;
-    const about: Action = { type: "profileSaved", profile: { aboutMe: "New biography" } };
-    const identity: Action = { type: "profileSaved", profile: { name: "New", email: "new@example.invalid" } };
-    const first = reducer({ ...initialState, config }, aboutFirst ? about : identity);
-    const last = reducer(first, aboutFirst ? identity : about);
-    expect(last.config?.profile).toEqual({ name: "New", email: "new@example.invalid", aboutMe: "New biography" });
-    expect(reducer(last, { type: "profileSaved", profile: { aboutMe: "" } }).config?.profile)
-      .toEqual({ name: "New", email: "new@example.invalid", aboutMe: "" });
-  });
-});
-
 describe("composer thread approval persistence", () => {
   it.each(["ask", "edits", "auto", "full", "custom"] as const)("saves %s through the scoped bridge and returns its committed state", async mode => {
     const bot = { id: "bot", approvalMode: "ask", tasks: [{ threadId: "thread", approvalMode: mode }] } as BotAnnouncement;
