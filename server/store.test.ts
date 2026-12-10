@@ -15,7 +15,7 @@ import type { ModelSelection } from "./contracts.ts";
 import * as mdb from "./message-db.ts";
 import { peerAllowKey } from "./peer-approval-key.ts";
 import { canAccessTeam } from "./peer-roster.ts";
-import { Store, toWireTask, type BotRecord } from "./store.ts";
+import { composeSoul, Store, toWireTask, type BotRecord } from "./store.ts";
 import type { TeamSetupRequest } from "../shared/team-setup.ts";
 import { SECTION_CONTEXTS_FILE, readSectionContext, writeSectionContext } from "./section-context.ts";
 import { RELAY_AGENT_SEEDS } from "./relay-agents.ts";
@@ -1236,70 +1236,68 @@ describe("Store", () => {
       .toEqual(["curator", "mercury", "scout"]);
   });
 
-  it("adopts a published default from any earlier release, not just the last one", () => {
-    const store = new Store(selection);
-    const seed = RELAY_AGENT_SEEDS.find((candidate) => candidate.role === "scout")!;
-    const oldest = "Scout default from two releases ago.";
-    const previous = "Scout default from the last release.";
-    const seeds = RELAY_AGENT_SEEDS.map((candidate) =>
-      candidate.role === "scout"
-        ? { ...candidate, replacesSoulHashes: [soulHash(oldest), soulHash(previous)] }
-        : candidate);
-
-    // A record written before soulOrigin existed: hash in the ledger, no flag.
-    const oldBot = store.createBot({ name: "Scout", soul: oldest }, { relayAgent: "scout" });
-    const recentBot = store.createBot({ name: "Scout", soul: previous }, { relayAgent: "scout" });
-    store.patchBotProfile(oldBot.id, { soulOrigin: undefined });
-    store.patchBotProfile(recentBot.id, { soulOrigin: undefined });
-
-    expect(store.migrateRelayAgentSouls(seeds).migrated).toBe(2);
-    expect(store.bot(oldBot.id)?.soul).toBe(seed.profile.soul);
-    expect(store.bot(recentBot.id)?.soul).toBe(seed.profile.soul);
-    expect(store.bot(oldBot.id)?.soulOrigin).toBe("seed");
+  it("composes the spirit after the shipped soul", () => {
+    expect(composeSoul("Base.", "Mine.")).toBe("Base.\n\nMine.");
+    expect(composeSoul("Base.", "")).toBe("Base.");
+    expect(composeSoul("", "Mine.")).toBe("Mine.");
+    expect(composeSoul(undefined, undefined)).toBe("");
   });
 
-  it("keeps a person's soul and never adopts a later default over it", () => {
+  it("treats a legacy soul patch as the spirit", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Helper" });
+    store.patchBotProfile(bot.id, { soul: "Legacy text." });
+    expect(store.bot(bot.id)?.soul).toBe("");
+    expect(store.bot(bot.id)?.spirit).toBe("Legacy text.");
+    expect(store.bot(bot.id)?.soulHash).toBe(soulHash("Legacy text."));
+  });
+
+  it("gives a legacy Relay agent the shipped soul and clears the old text", () => {
+    const store = new Store(selection);
+    const seed = RELAY_AGENT_SEEDS.find((candidate) => candidate.role === "scout")!;
+    const bot = store.createBot({ name: "Scout", soul: "Old Scout default." }, { relayAgent: "scout" });
+    // A record from the single-soul model has no spirit field.
+    (bot as { spirit?: string }).spirit = undefined;
+
+    store.migrateSoulModel(RELAY_AGENT_SEEDS);
+    expect(store.bot(bot.id)?.soul).toBe(seed.profile.soul);
+    expect(store.bot(bot.id)?.spirit).toBe("");
+    expect(readFileSync(soulFile(bot.id), "utf8")).toBe("");
+  });
+
+  it("keeps a person's spirit when the shipped soul moves to a new release", () => {
     const store = new Store(selection);
     const scout = store.seedRelayAgentsForOwner(undefined, RELAY_AGENT_SEEDS).find((bot) => bot.relayAgent === "scout")!;
-    store.setSoul(scout.id, "My own Scout instructions.");
-    expect(store.bot(scout.id)?.soulOrigin).toBe("person");
+    store.setSpirit(scout.id, "My own Scout instructions.");
 
-    expect(store.migrateRelayAgentSouls(RELAY_AGENT_SEEDS)).toEqual({ migrated: 0, customized: 0 });
-    expect(store.bot(scout.id)?.soul).toBe("My own Scout instructions.");
+    const seeds = RELAY_AGENT_SEEDS.map((seed) =>
+      seed.role === "scout" ? { ...seed, profile: { ...seed.profile, soul: "A newer Scout default." } } : seed);
+    store.migrateSoulModel(seeds);
+    expect(store.bot(scout.id)?.soul).toBe("A newer Scout default.");
+    expect(store.bot(scout.id)?.spirit).toBe("My own Scout instructions.");
   });
 
-  it("classifies an unknown soul as edited once, then leaves it alone", () => {
+  it("moves a custom bot's old text into its spirit and leaves it with no base", () => {
     const store = new Store(selection);
-    const scout = store.createBot({ name: "Scout", soul: "Hand-written Scout." }, { relayAgent: "scout" });
-    store.patchBotProfile(scout.id, { soulOrigin: undefined });
+    const bot = store.createBot({ name: "Helper", soul: "Hand-written Helper." });
+    (bot as { spirit?: string }).spirit = undefined;
+    bot.soul = "Hand-written Helper.";
 
-    expect(store.migrateRelayAgentSouls(RELAY_AGENT_SEEDS)).toEqual({ migrated: 0, customized: 1 });
-    expect(store.bot(scout.id)?.soulOrigin).toBe("person");
-    expect(store.bot(scout.id)?.soul).toBe("Hand-written Scout.");
-
-    // The classification is durable: a later boot does not re-count it.
-    expect(store.migrateRelayAgentSouls(RELAY_AGENT_SEEDS)).toEqual({ migrated: 0, customized: 0 });
+    store.migrateSoulModel(RELAY_AGENT_SEEDS);
+    expect(store.bot(bot.id)?.soul).toBe("");
+    expect(store.bot(bot.id)?.spirit).toBe("Hand-written Helper.");
   });
 
-  it("hard-refreshes a stale Relay-agent soul that names retired repository tools", () => {
+  it("keeps the base current when the roster seeds an existing Relay agent", () => {
     const store = new Store(selection);
+    const seed = RELAY_AGENT_SEEDS.find((candidate) => candidate.role === "scout")!;
     const scout = store.seedRelayAgentsForOwner(undefined, RELAY_AGENT_SEEDS).find((bot) => bot.relayAgent === "scout")!;
-    const seed = RELAY_AGENT_SEEDS.find((candidate) => candidate.role === "scout")!;
-    store.setSoul(scout.id, "You are Scout. For website work, use the repo-changes skill and its relay_git tool.");
-    store.migrateRelayAgentSouls(RELAY_AGENT_SEEDS);
-    expect(store.bot(scout.id)?.soul).toBe(seed.profile.soul);
-  });
+    store.setSpirit(scout.id, "Mine.");
+    scout.soul = "Old base.";
 
-  it("migrates an old default when the roster seeds on first sight", () => {
-    const store = new Store(selection);
-    const seed = RELAY_AGENT_SEEDS.find((candidate) => candidate.role === "scout")!;
-    const oldSoul = "Scout default from an earlier release.";
-    const scout = store.createBot({ name: "Scout", soul: oldSoul }, { relayAgent: "scout" });
-    store.patchBotProfile(scout.id, { soulOrigin: undefined });
-    const seeds = RELAY_AGENT_SEEDS.map((candidate) =>
-      candidate.role === "scout" ? { ...candidate, replacesSoulHashes: [soulHash(oldSoul)] } : candidate);
-    store.seedRelayAgentsForOwner(undefined, seeds);
+    store.seedRelayAgentsForOwner(undefined, RELAY_AGENT_SEEDS);
     expect(store.bot(scout.id)?.soul).toBe(seed.profile.soul);
+    expect(store.bot(scout.id)?.spirit).toBe("Mine.");
   });
 
   it("seeds per owner, idempotently, and a retry creates only the missing role", () => {
@@ -2290,16 +2288,16 @@ describe("soul", () => {
     expect(readFileSync(soulFile(bot.id), "utf8")).toBe("");
   });
 
-  it("setSoul rewrites the record, the hash, the mirror, and clears drift", () => {
+  it("setSpirit rewrites the record, the hash, the mirror, and clears drift", () => {
     const store = new Store(selection);
     const bot = store.createBot();
     store.patchBot(bot.id, { soulDrift: true });
-    const updated = store.setSoul(bot.id, "Be brief.");
-    expect(updated?.soul).toBe("Be brief.");
+    const updated = store.setSpirit(bot.id, "Be brief.");
+    expect(updated?.spirit).toBe("Be brief.");
     expect(updated?.soulHash).toBe(soulHash("Be brief."));
     expect(updated?.soulDrift).toBe(false);
     expect(readFileSync(soulFile(bot.id), "utf8")).toBe("Be brief.");
-    expect(store.setSoul("nope", "x")).toBeNull();
+    expect(store.setSpirit("nope", "x")).toBeNull();
   });
 
   it("backfills old bots' mirrors before the first non-soul history change", async () => {
@@ -2325,10 +2323,10 @@ describe("soul", () => {
   it("preserves externally edited mirrors on reload", () => {
     const store = new Store(selection);
     const bot = store.createBot();
-    store.setSoul(bot.id, "canonical");
+    store.setSpirit(bot.id, "canonical");
     writeFileSync(soulFile(bot.id), "user edit");
     const reloaded = new Store(selection);
-    expect(reloaded.bot(bot.id)?.soul).toBe("canonical");
+    expect(reloaded.bot(bot.id)?.spirit).toBe("canonical");
     expect(readFileSync(soulFile(bot.id), "utf8")).toBe("user edit");
   });
 
@@ -2338,16 +2336,16 @@ describe("soul", () => {
     const before = JSON.parse(JSON.stringify(bot));
     const save = vi.spyOn(store as unknown as { saveBots(bots: BotRecord[]): void }, "saveBots")
       .mockImplementationOnce(() => { throw new Error("disk full"); });
-    expect(() => store.patchBotProfile(bot.id, { name: "Kiwi", soul: "new", lastProfileRequestId: "card" })).toThrow("disk full");
+    expect(() => store.patchBotProfile(bot.id, { name: "Kiwi", spirit: "new", lastProfileRequestId: "card" })).toThrow("disk full");
     expect(bot).toEqual(before);
     expect(readFileSync(soulFile(bot.id), "utf8")).toBe("");
     expect(JSON.parse(readFileSync(join(DATA_DIR, "bots.json"), "utf8"))[0].name).toBe(before.name);
     save.mockRestore();
     const emit = vi.fn();
     store.onChange(emit);
-    store.patchBotProfile(bot.id, { name: "Kiwi", soul: "new", lastProfileRequestId: "card" });
+    store.patchBotProfile(bot.id, { name: "Kiwi", spirit: "new", lastProfileRequestId: "card" });
     expect(emit).toHaveBeenCalledTimes(1);
-    expect(new Store(selection).bot(bot.id)).toMatchObject({ name: "Kiwi", soul: "new", lastProfileRequestId: "card" });
+    expect(new Store(selection).bot(bot.id)).toMatchObject({ name: "Kiwi", spirit: "new", lastProfileRequestId: "card" });
   });
 
   it("keeps runtime revocations effective in memory even when persistence fails", () => {
@@ -2470,10 +2468,10 @@ describe("soul", () => {
     rmSync(folder, { recursive: true, force: true });
     writeFileSync(folder, "not a directory");
     try {
-      const call = () => store.setSoul(bot.id, "Be brief.");
+      const call = () => store.setSpirit(bot.id, "Be brief.");
       expect(call).not.toThrow();
       const updated = call();
-      expect(updated?.soul).toBe("Be brief.");
+      expect(updated?.spirit).toBe("Be brief.");
       expect(updated?.soulHash).toBe(soulHash("Be brief."));
     } finally {
       rmSync(folder, { force: true });

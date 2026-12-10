@@ -7,13 +7,15 @@ import { createHash } from "node:crypto";
 import type { ProfileRequestChanges } from "../shared/profile-request.ts";
 
 export function profileSnapshot(
-  bot: { name: string; title: string; description: string; soul?: string; cwd?: string; notifications?: boolean },
+  bot: { name: string; title: string; description: string; soul?: string; spirit?: string; cwd?: string; notifications?: boolean },
 ): Required<ProfileRequestChanges> {
   return {
     name: bot.name,
     title: bot.title,
     description: bot.description,
-    soul: bot.soul ?? "",
+    // The profile card edits the person's additions; the shipped soul is
+    // read-only, so the history row carries the spirit under the old key.
+    soul: bot.spirit ?? "",
     cwd: bot.cwd ?? "",
     notifications: bot.notifications ?? true,
   };

@@ -4,6 +4,7 @@ import { takeImportName } from "../shared/import-name.ts";
 import { MAX_TEAM_BACKUP_BYTES, parseTeamBackup, type BackupTask, type TeamBackup } from "../shared/team-backup.ts";
 import type { BotVisibility } from "../shared/wire.ts";
 import type { BotRecord, GroupRecord, Message, Store, TaskRecord } from "./store.ts";
+import { soulForExport } from "./store.ts";
 import type { Routine, RoutineManager } from "./routines.ts";
 import { redactSecretsInText } from "./redact.ts";
 import {
@@ -108,7 +109,7 @@ export function createTeamBackup(store: Store, routines: Routine[], name: string
     format: "relay.backup", version: 1, name, exportedAt: Date.now(),
     warnings,
     bots: store.bots.map((bot) => ({
-      key: bot.id, name: bot.name, title: bot.title, description: bot.description, soul: bot.soul,
+      key: bot.id, name: bot.name, title: bot.title, description: bot.description, soul: soulForExport(bot.soul, bot.spirit),
       section: bot.section, color: bot.color,
       mascotExpression: bot.mascotExpression ?? undefined, mascotBody: bot.mascotBody ?? undefined,
       chiefOfStaff: Boolean(bot.chiefOfStaff), hidden: Boolean(bot.hidden), playbooks: bot.playbooks ?? [],

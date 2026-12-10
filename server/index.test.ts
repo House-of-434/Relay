@@ -5687,7 +5687,7 @@ describe("harness HTTP API", () => {
       const ok = await api("POST", `/api/threads/${bot.threadId}/respond`, { requestId: again.requestId, behavior: "allow" });
       expect(ok.body).toMatchObject({ ok: true, outcome: "allowed-once", profileFields: ["name", "soul"] });
       const after = (await api("GET", `/api/bots/${bot.id}/soul`)).body;
-      expect(after.soul).toBe("Be brief.");
+      expect(after.spirit).toBe("Be brief.");
       expect(readFileSync(soulFileOf(bot.id), "utf8")).toBe("Be brief.");
 
       const history = await api("GET", `/api/bots/${bot.id}/history`);
@@ -7215,12 +7215,12 @@ describe("bot memory API", () => {
 
       const broad = await api("PATCH", `/api/bots/${bot.id}`, { soul: "Be brief." });
       expect(broad.status).toBe(200);
-      expect(broad.body.bot.soul).toBe("Be brief.");
+      expect(broad.body.bot.spirit).toBe("Be brief.");
       expect(readFileSync(soulFileOf(bot.id), "utf8")).toBe("Be brief.");
 
       const paired = await api("PATCH", `/api/bots/${bot.id}/profile`, { soul: "Be kind." });
       expect(paired.status).toBe(200);
-      expect(paired.body.bot.soul).toBe("Be kind.");
+      expect(paired.body.bot.spirit).toBe("Be kind.");
       expect(readFileSync(soulFileOf(bot.id), "utf8")).toBe("Be kind.");
 
       const over = await api("PATCH", `/api/bots/${bot.id}`, { soul: "x".repeat(24_001) });
@@ -7246,7 +7246,7 @@ describe("bot memory API", () => {
       expect(failed.status).toBe(500);
       const current = (await api("GET", "/api/bots?messages=0")).body.bots.find((candidate: any) => candidate.id === bot.id);
       expect(current.description).toBe("old desc");
-      expect(current.soul).toBe("old");
+      expect(current.spirit).toBe("old");
       expect(current.soulHash).toBe(createHash("sha256").update("old").digest("hex"));
       expect(readFileSync(soulFileOf(bot.id), "utf8")).toBe("old");
     } finally {
@@ -7265,7 +7265,8 @@ describe("bot memory API", () => {
       const clean = await api("GET", `/api/bots/${bot.id}/soul`);
       expect(clean.status).toBe(200);
       expect(clean.body).toEqual({
-        soul: "Be brief.",
+        soul: "",
+        spirit: "Be brief.",
         revision: expect.any(String),
         bytes: 9,
         limit: 24_000,
@@ -7278,18 +7279,18 @@ describe("bot memory API", () => {
       const drifted = await api("GET", `/api/bots/${bot.id}/soul`);
       expect(drifted.body.drift).toBe(true);
       expect(drifted.body.fileText).toBe("Be verbose.");
-      expect(drifted.body.soul).toBe("Be brief.");
+      expect(drifted.body.spirit).toBe("Be brief.");
 
       const discarded = await api("POST", `/api/bots/${bot.id}/soul/discard-file`, { fileText: drifted.body.fileText, expectedRevision: drifted.body.revision });
       expect(discarded.status).toBe(200);
-      expect(discarded.body.bot.soul).toBe("Be brief.");
+      expect(discarded.body.bot.spirit).toBe("Be brief.");
       expect(readFileSync(soulFileOf(bot.id), "utf8")).toBe("Be brief.");
 
       writeFileSync(soulFileOf(bot.id), "Be thorough.");
       const reviewed = (await api("GET", `/api/bots/${bot.id}/soul`)).body;
       const applied = await api("POST", `/api/bots/${bot.id}/soul/apply-file`, { fileText: reviewed.fileText, expectedRevision: reviewed.revision });
       expect(applied.status).toBe(200);
-      expect(applied.body.bot.soul).toBe("Be thorough.");
+      expect(applied.body.bot.spirit).toBe("Be thorough.");
       expect(applied.body.bot.soulDrift).toBe(false);
       expect((await api("GET", `/api/bots/${bot.id}/soul`)).body.drift).toBe(false);
       const historyAfterApply = await api("GET", `/api/bots/${bot.id}/history`);
@@ -7321,12 +7322,12 @@ describe("bot memory API", () => {
       const stale = await api("POST", `/api/bots/${bot.id}/soul/apply-file`, { fileText: "A", expectedRevision: seen.revision });
       expect(stale.status).toBe(409);
       expect(stale.body.error).toBe("SOUL.md changed since you read it; reload and look again");
-      expect((await api("GET", `/api/bots/${bot.id}/soul`)).body.soul).toBe("Be brief.");
+      expect((await api("GET", `/api/bots/${bot.id}/soul`)).body.spirit).toBe("Be brief.");
 
       // Sending the text that actually matches the file now applies it.
       const fresh = await api("POST", `/api/bots/${bot.id}/soul/apply-file`, { fileText: "B", expectedRevision: seen.revision });
       expect(fresh.status).toBe(200);
-      expect(fresh.body.bot.soul).toBe("B");
+      expect(fresh.body.bot.spirit).toBe("B");
     } finally {
       await api("DELETE", `/api/bots/${bot.id}`);
     }
@@ -7346,7 +7347,7 @@ describe("bot memory API", () => {
       const current = (await api("GET", `/api/bots/${bot.id}/history`)).body;
       const restored = await api("POST", `/api/bots/${bot.id}/history/rollback`, { id: first.id, expectedRevision: current.revision });
       expect(restored.status).toBe(200);
-      expect(restored.body.bot.soul).toBe("one");
+      expect(restored.body.bot.spirit).toBe("one");
     } finally { await api("DELETE", `/api/bots/${bot.id}`); }
   });
 
@@ -7380,13 +7381,13 @@ describe("bot memory API", () => {
         expect(rejected.status).toBe(400);
         expect(rejected.body.error).toMatch(/redacted.*cannot be restored/);
         const unchanged = (await api("GET", `/api/bots/${bot.id}/soul`)).body;
-        expect(unchanged.soul).toBe(current);
+        expect(unchanged.spirit).toBe(current);
         expect(unchanged.revision).toBe(history.revision);
         expect(readFileSync(soulFileOf(bot.id), "utf8")).toBe(current);
       }
       const restored = await api("POST", `/api/bots/${bot.id}/history/rollback`, { id: safe.id, expectedRevision: history.revision });
       expect(restored.status).toBe(200);
-      expect(restored.body.bot.soul).toBe(exact);
+      expect(restored.body.bot.spirit).toBe(exact);
       expect(readFileSync(soulFileOf(bot.id), "utf8")).toBe(exact);
     } finally { await api("DELETE", `/api/bots/${bot.id}`); }
   });

@@ -7,6 +7,7 @@ export const BOT_PROFILE_LIMITS = {
   title: 200,
   description: 4000,
   soul: 24_000,
+  spirit: 24_000,
 } as const;
 
 /** A name or title is quoted inside prompts and cards as one line — a

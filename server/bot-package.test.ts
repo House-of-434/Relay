@@ -87,8 +87,8 @@ describe("bot packages", () => {
     input.package.agents[0].soul = soul;
     const parsed = parseBotPackage(renderBotPackageMarkdown(parseBotPackage(input)));
     expect(packageAgentAsMember(parsed.package.agents[0]).soul).toBe(soul);
-    input.package.agents[0].soul = "🐭".repeat(6_001);
-    expect(() => parseBotPackage(input)).toThrow("24000 bytes");
+    input.package.agents[0].soul = "🐭".repeat(12_001);
+    expect(() => parseBotPackage(input)).toThrow("48000 bytes");
   });
   it.each([
     { name: "../escape" },

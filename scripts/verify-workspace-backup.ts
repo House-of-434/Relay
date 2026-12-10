@@ -203,7 +203,7 @@ export async function verifyWorkspaceBackup(report: (event: unknown) => void = (
     assert.equal(after.bots.some((candidate: { id: string }) => candidate.id === oldBot.id), false);
     const restored = after.bots.find((candidate: { id: string }) => candidate.id === bot.id);
     record({ command: "read restored transcript", botId: bot.id, threadId: restored.threadId, messages: restored.messages });
-    assert.equal(restored.soul, soul);
+    assert.equal(restored.spirit, soul);
     assert.equal(restored.threadId, original.threadId);
     const destinationAttachment = join(destination.info.dataDir, relative(source.info.dataDir, attached.path));
     assert.deepEqual(restored.messages, JSON.parse(JSON.stringify(original.messages)

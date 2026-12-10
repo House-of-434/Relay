@@ -73,7 +73,7 @@ describe("importing a whole team", () => {
     const scout = byKey.get("scout")!;
     expect(result.section).toBe("Sales desk");
     expect(lead).toMatchObject({
-      name: "Morgan", title: "Sales lead", soul: "You coordinate the desk. Keep answers short and cite the price list.\n",
+      name: "Morgan", title: "Sales lead", soul: "", spirit: "You coordinate the desk. Keep answers short and cite the price list.\n",
       color: "purple", mascotExpression: "focused", section: "Sales desk", chiefOfStaff: true,
       composio: false, connectorTools: {}, avatarCrop: "circle", modelSelection: { instanceId: "claude", model: "default-model" },
       playbooks: [expect.objectContaining({ key: "qualify" })],

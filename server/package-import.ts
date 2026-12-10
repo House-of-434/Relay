@@ -28,6 +28,7 @@ import type { PresetRegistry } from "./presets.ts";
 import type { Routine, RoutineInput, RoutineManager } from "./routines.ts";
 import type { SkillListing, SkillPackageStamp } from "./skills.ts";
 import type { BotRecord, GroupRecord, InstalledPackageMetadata, Store } from "./store.ts";
+import { soulForExport } from "./store.ts";
 import { importedMemberProfile, type ParsedTeamManifest, type TeamManifestMember } from "./team-manifest.ts";
 import { takeImportName } from "../shared/import-name.ts";
 import { decodeBase64, type PackageAgent, type PackageDocument, type PackageTrust } from "../shared/package-format.ts";
@@ -369,7 +370,7 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
           name: written.name,
           title: written.title ?? "",
           description: written.description ?? "",
-          soul: written.soul ?? "",
+          soul: soulForExport(written.soul, written.spirit),
           look: {
             color: written.color,
             mascotExpression: written.mascotExpression ?? null,

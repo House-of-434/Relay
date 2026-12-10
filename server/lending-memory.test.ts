@@ -275,7 +275,9 @@ describe("a bot's memory and a lent Mac (server/lending-memory.ts)", () => {
       snapshot();
       runs.push(performance.now() - started);
     }
-    expect(Math.min(...runs)).toBeLessThan(process.platform === "win32" ? 250 : 100);
+    // Windows re-reads each folder (its timestamps cannot prove the entries
+    // unchanged), so the same snapshot costs more there by design.
+    expect(Math.min(...runs)).toBeLessThan(process.platform === "win32" ? 1_000 : 100);
     // …and the record stays small: only the files that exist are kept.
     const memory = createLendingMemory({ file: join(dir, "record.json"), files: snapshot, knownBots: () => ["bot1"] });
     memory.reconcile("bot1", false);

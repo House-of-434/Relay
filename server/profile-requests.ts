@@ -61,7 +61,7 @@ export interface ProfileRequestStore {
     },
   ): { id: string };
   patchMessage(threadId: string, messageId: string, patch: { card: OptionCardLike }): { id: string } | null;
-  patchBotProfile(id: string, patch: Partial<Pick<BotRecord, "name" | "title" | "description" | "cwd" | "soul" | "notifications" | "lastProfileRequestId">>): BotRecord | null;
+  patchBotProfile(id: string, patch: Partial<Pick<BotRecord, "name" | "title" | "description" | "cwd" | "soul" | "spirit" | "notifications" | "lastProfileRequestId">>): BotRecord | null;
 }
 
 export interface ProfileRequestServiceOptions {
@@ -161,7 +161,7 @@ function parseChanges(input: unknown): ProfileRequestChanges {
     // cap can come out the other side over it. Re-check with the exact
     // copy the parser itself would have used.
     if (field === "soul") {
-      if (Buffer.byteLength(redacted, "utf8") > BOT_PROFILE_LIMITS.soul) {
+      if (Buffer.byteLength(redacted, "utf8") > BOT_PROFILE_LIMITS.spirit) {
         throw new ProfileRequestError("standing instructions must be at most 24000 bytes");
       }
     } else {

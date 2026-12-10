@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { firstSentence, soulPatchFor, utf8Bytes } from "./soul";
+import { firstSentence, spiritPatchFor, utf8Bytes } from "./soul";
 
 describe("utf8Bytes", () => {
   it("counts bytes, not characters", () => {
@@ -25,20 +25,20 @@ describe("firstSentence", () => {
   });
 });
 
-describe("soulPatchFor", () => {
+describe("spiritPatchFor", () => {
   it("returns a patch for a draft exactly at the byte limit", () => {
     const value = "a".repeat(10);
-    expect(soulPatchFor(value, 10)).toEqual({ soul: value });
+    expect(spiritPatchFor(value, 10)).toEqual({ spirit: value });
   });
 
   it("returns null one byte over the limit, even via a multi-byte character", () => {
     // "é" is 2 bytes; 9 ascii bytes + 2 = 11, one over a limit of 10.
     const value = `${"a".repeat(9)}é`;
     expect(utf8Bytes(value)).toBe(11);
-    expect(soulPatchFor(value, 10)).toBeNull();
+    expect(spiritPatchFor(value, 10)).toBeNull();
   });
 
   it("returns an empty patch for an empty draft", () => {
-    expect(soulPatchFor("", 10)).toEqual({ soul: "" });
+    expect(spiritPatchFor("", 10)).toEqual({ spirit: "" });
   });
 });

@@ -20,7 +20,7 @@ function fixture() {
     startTurn: async () => { throw new Error("Import must never run a bot"); },
   });
   const chief = store.createBot({ name: "Mira", section: "Engineering", description: "Full instructions\n".repeat(400) }, { seedMessages: false });
-  store.setSoul(chief.id, "  Cite sources.\nRespect the user's current request. 🐭\n");
+  store.setSpirit(chief.id, "  Cite sources.\nRespect the user's current request. 🐭\n");
   const scout = store.createBot({ name: "Scout", section: "Engineering", mascotBody: "circle" }, { seedMessages: false });
   const otherChief = store.createBot({ name: "Ava", section: "Operations" }, { seedMessages: false });
   const archived = store.createBot({ name: "Archived" }, { seedMessages: false });
@@ -85,7 +85,7 @@ describe("additive portable team backups", () => {
     expect(readMemoryTopic(imported.id, "deploys.md")).toBe("railway up from main\n");
     expect(readMemoryTopic(imported.id, "keys.md")).toBe(exported.topics[1].text);
     expect(readMemoryLog(imported.id, "2026-09-10.md")).toBe(exported.logs[0].text);
-    expect(readFileSync(soulFile(imported.id), "utf8")).toBe(chief.soul);
+    expect(readFileSync(soulFile(imported.id), "utf8")).toBe(chief.spirit ?? "");
     if (process.platform !== "win32") {
       const dir = workspaceDir(imported.id);
       expect(statSync(join(dir, "memory")).mode & 0o777).toBe(0o700);
@@ -115,9 +115,10 @@ describe("additive portable team backups", () => {
     for (const routine of originalRoutines) expect(routines.listRoutines().find((r) => r.id === routine.id)).toEqual(routine);
     const importedChief = result.bots.find((bot) => bot.name === "Mira 2")!;
     const importedScout = result.bots.find((bot) => bot.name === "Scout 2")!;
-    expect(importedChief.soul).toBe(chief.soul);
-    expect(importedChief.soulHash).toBe(soulHash(chief.soul!));
-    expect(readFileSync(soulFile(importedChief.id), "utf8")).toBe(chief.soul);
+    expect(importedChief.soul).toBe("");
+    expect(importedChief.spirit).toBe(chief.spirit ?? "");
+    expect(importedChief.soulHash).toBe(soulHash(chief.spirit ?? ""));
+    expect(readFileSync(soulFile(importedChief.id), "utf8")).toBe(chief.spirit ?? "");
     expect(importedChief).toMatchObject({ section: "Engineering 2", chiefOfStaff: true, description: chief.description, composio: false, approvalMode: "ask", autoApprove: false, resumeCursors: {}, playbooks: chief.playbooks });
     expect(result.bots.find((bot) => bot.name === "Ava 2")).toMatchObject({ section: "Operations 2", chiefOfStaff: true });
     expect(result.bots.find((bot) => bot.name === "Archived 2")).toMatchObject({ hidden: true });
