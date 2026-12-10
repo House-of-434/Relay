@@ -399,17 +399,27 @@ export function titleFromLlm(raw: string): string | null {
   return line.length >= 1 && line.length <= 48 ? line : null;
 }
 
+/** What the model receives: the shipped soul, then the person's spirit. */
+export function composeSoul(soul: string | undefined, spirit: string | undefined): string {
+  const base = (soul ?? "").trim();
+  const extra = (spirit ?? "").trim();
+  return base && extra ? `${base}\n\n${extra}` : base || extra;
+}
+
+/** The same two layers for a package or backup: exact text, no trimming, so
+ * a round trip does not rewrite the person's whitespace. */
+export function soulForExport(soul: string | undefined, spirit: string | undefined): string {
+  const base = soul ?? "";
+  const extra = spirit ?? "";
+  return base && extra ? `${base}\n\n${extra}` : base || extra;
+}
+
 /** A bot record. Extends the shared wire shape; the extras below are
  * server-private (stripped by wireBot). avatarUrl is optional in the record
  * but always present (string | null) on the wire, so the record widens it. */
 export interface BotRecord extends Omit<WireBot, "avatarUrl" | "tasks"> {
   /** Immutable workspace-owned role; never accepted from a client patch. */
   relayAgent?: RelayAgentRole;
-  /** Where a Relay agent's soul came from. A seeded default ("seed") follows
-   * later releases automatically; a person's edit ("person") is never
-   * replaced. Absent on records written before the field existed; the boot
-   * migration classifies those from the published-soul hash ledger. */
-  soulOrigin?: "seed" | "person";
   /** every task this bot has, newest first */
   tasks?: TaskRecord[];
   /** App-owned attachment served as this bot's custom profile image. */
@@ -454,7 +464,7 @@ export interface BotRecord extends Omit<WireBot, "avatarUrl" | "tasks"> {
  * WireTask[], avatarUrl is coerced to always-present). The exactness
  * assertion fails to compile when either side drifts, so a new server
  * field forces a decision — wire-visible or private here. */
-export type BotWirePrivateKeys = "resumeCursors" | "tasks" | "avatarUrl" | "approvalGrant" | "lastProfileRequestId" | "lastTighteningRequestId" | "lastTeamSetupReceipt" | "packageBase" | "ownerUserId" | "seededSkills" | "soulOrigin";
+export type BotWirePrivateKeys = "resumeCursors" | "tasks" | "avatarUrl" | "approvalGrant" | "lastProfileRequestId" | "lastTighteningRequestId" | "lastTeamSetupReceipt" | "packageBase" | "ownerUserId" | "seededSkills";
 export type BotWireProjection = Pick<BotRecord, Exclude<keyof BotRecord, BotWirePrivateKeys>>;
 export type BotWireProjectionIsExact = AssertExact<Omit<WireBot, "avatarUrl" | "tasks">, BotWireProjection> & AssertSameKeys<Omit<WireBot, "avatarUrl" | "tasks">, BotWireProjection>;
 export const botWireProjectionIsExact: BotWireProjectionIsExact = true;
@@ -648,12 +658,6 @@ interface ThreadState {
   activeLeafId: string | null;
 }
 
-const STALE_RELAY_AGENT_SOUL_MARKERS = ["relay_git", "relay-git", "github_git_remote", "propose_publish"] as const;
-
-function hasStaleRelayAgentInstructions(soul: string | undefined): boolean {
-  return typeof soul === "string" && STALE_RELAY_AGENT_SOUL_MARKERS.some((marker) => soul.includes(marker));
-}
-
 export class Store {
   bots: BotRecord[] = [];
   groups: GroupRecord[] = [];
@@ -752,14 +756,18 @@ export class Store {
         b.soul = "";
         botsMigrated = true;
       }
-      if (b.soulHash !== soulHash(b.soul)) {
-        b.soulHash = soulHash(b.soul);
+      if (b.spirit !== undefined && typeof b.spirit !== "string") {
+        b.spirit = "";
+        botsMigrated = true;
+      }
+      if (b.soulHash !== soulHash(b.spirit ?? "")) {
+        b.soulHash = soulHash(b.spirit ?? "");
         botsMigrated = true;
       }
       // Existing bots predate their folders. Create missing mirrors before
       // their first history write, but preserve any edits already on disk.
       if (!existsSync(soulFile(b.id))) {
-        try { writeSoulMirror(b.id, b.soul); } catch (e) {
+        try { writeSoulMirror(b.id, b.spirit ?? b.soul); } catch (e) {
           console.warn(`[bot-folder] could not create SOUL.md for ${b.id}: ${(e as Error).message}`);
         }
       }
@@ -1736,7 +1744,7 @@ export class Store {
     profile: Partial<
       Pick<
         BotRecord,
-        "name" | "title" | "description" | "soul" | "color" | "mascotExpression" | "mascotBody" | "modelSelection" | "section" | "cwd" | "visibility"
+        "name" | "title" | "description" | "soul" | "spirit" | "color" | "mascotExpression" | "mascotBody" | "modelSelection" | "section" | "cwd" | "visibility"
       >
     > = {},
     opts: {
@@ -1752,14 +1760,20 @@ export class Store {
     this.rememberSections([profile.section]);
     const name = profile.name?.trim() || pickBotName(this.bots.map((b) => b.name));
     const section = sectionKey(profile.section);
+    // A Relay agent gets the shipped soul as its read-only base; a bot a
+    // person creates has no base and their text is the spirit.
+    const relay = Boolean(opts.relayAgent);
+    const soul = relay ? (profile.soul ?? "") : "";
+    const spirit = profile.spirit ?? (relay ? "" : (profile.soul ?? ""));
     const bot: BotRecord = {
       id: newId(),
       threadId: newId(),
       name,
       title: profile.title ?? "",
       description: profile.description ?? "",
-      soul: profile.soul ?? "",
-      soulHash: soulHash(profile.soul ?? ""),
+      soul,
+      spirit,
+      soulHash: soulHash(spirit),
       notifications: true,
       color: profile.color ?? COLORS[this.bots.length % COLORS.length],
       ...(profile.mascotExpression ? { mascotExpression: profile.mascotExpression } : {}),
@@ -1770,7 +1784,7 @@ export class Store {
       modelSelection: this.newBotSelection(profile.modelSelection),
       resumeCursors: {},
       createdAt: Date.now(),
-      ...(opts.relayAgent ? { relayAgent: opts.relayAgent, soulOrigin: "seed" as const } : {}),
+      ...(opts.relayAgent ? { relayAgent: opts.relayAgent } : {}),
       ...(opts.ownerUserId ? { ownerUserId: opts.ownerUserId } : {}),
     };
     if (section) bot.section = section;
@@ -1793,7 +1807,7 @@ export class Store {
     // SOUL.md before the bot has said a word. The record is canonical: a
     // mirror-write failure must never fail bot creation.
     try {
-      writeSoulMirror(bot.id, bot.soul ?? "");
+      writeSoulMirror(bot.id, bot.spirit ?? "");
     } catch (e) {
       console.warn(`[bot-folder] could not write SOUL.md mirror for ${bot.id}: ${(e as Error).message}`);
     }
@@ -1861,7 +1875,14 @@ export class Store {
       }
       if (operation.fields.chiefOfStaff === false) delete next.managedSections;
       next.section = sectionKey(next.section) || undefined;
-      if (operation.fields.soul !== undefined) { next.soulHash = soulHash(operation.fields.soul); next.soulDrift = false; }
+      if (operation.fields.soul !== undefined) {
+        // Team setup creates specialists: their instructions are the spirit,
+        // with no shipped base.
+        next.soul = "";
+        next.spirit = operation.fields.soul;
+        next.soulHash = soulHash(next.spirit);
+        next.soulDrift = false;
+      }
       changed.push(next);
     }
     const result: TeamSetupResult = { state: "applied", newTeams: request.newTeams, bots: changed.map((bot, index) => ({
@@ -1879,7 +1900,7 @@ export class Store {
     this.saveBots(nextBots);
     this.bots = nextBots;
     for (const bot of changed) {
-      try { writeSoulMirror(bot.id, bot.soul ?? ""); } catch (error) {
+      try { writeSoulMirror(bot.id, bot.spirit ?? ""); } catch (error) {
         console.warn(`[bot-folder] could not refresh reviewed setup mirror for ${bot.id}: ${(error as Error).message}`);
       }
       this.emit({ type: "bot", botId: bot.id });
@@ -2008,23 +2029,25 @@ export class Store {
 
   /** Commit a validated profile change before publishing its fields. Unlike
    * runtime revocation, a failed user edit must leave the old profile intact. */
-  patchBotProfile(id: string, patch: BotProfilePatch & Partial<Pick<BotRecord, "cwd" | "lastProfileRequestId" | "soulOrigin">>): BotRecord | null {
+  patchBotProfile(id: string, patch: BotProfilePatch & Partial<Pick<BotRecord, "cwd" | "lastProfileRequestId" | "spirit">>): BotRecord | null {
     const bot = this.bot(id);
     if (!bot) return null;
-    const next = { ...bot, ...patch };
-    if (patch.soul !== undefined) {
-      next.soulHash = soulHash(patch.soul);
+    const { soul: _legacySoul, ...rest } = patch;
+    const next = { ...bot, ...rest };
+    // `soul` in a profile patch is the legacy name for the editable text;
+    // the shipped soul is never written through this path.
+    const spirit = patch.spirit ?? patch.soul;
+    if (spirit !== undefined) {
+      next.spirit = spirit;
+      next.soulHash = soulHash(spirit);
       next.soulDrift = false;
-      // Any soul written through the profile API is the person's own text
-      // unless the seed migration says otherwise, so a later release keeps it.
-      next.soulOrigin = patch.soulOrigin ?? "person";
     }
     // Persist all fields together before publishing anything to the live
     // record. A failed write leaves both memory and disk at the old profile.
     this.saveBots(this.bots.map((candidate) => candidate.id === id ? next : candidate));
     Object.assign(bot, next);
-    if (patch.soul !== undefined) {
-      try { writeSoulMirror(id, patch.soul); } catch (e) {
+    if (spirit !== undefined) {
+      try { writeSoulMirror(id, spirit); } catch (e) {
         console.warn(`[bot-folder] could not write SOUL.md mirror for ${id}: ${(e as Error).message}`);
       }
     }
@@ -2032,12 +2055,10 @@ export class Store {
     return bot;
   }
 
-  /** Convenience for a soul-only change. The record is canonical; a failed
-   * mirror write is reported in logs and can be retried by discarding drift.
-   * `origin` separates a shipped default (the seed migration) from a person's
-   * edit, so only the former follows later releases. */
-  setSoul(id: string, soul: string, origin: "seed" | "person" = "person"): BotRecord | null {
-    return this.patchBotProfile(id, { soul, soulOrigin: origin });
+  /** Convenience for a spirit-only change. The record is canonical; a failed
+   * mirror write is reported in logs and can be retried by discarding drift. */
+  setSpirit(id: string, spirit: string): BotRecord | null {
+    return this.patchBotProfile(id, { spirit });
   }
 
   /** File visible bots into one sidebar section as a single durable write.
@@ -2778,48 +2799,43 @@ export class Store {
     return bot;
   }
 
-  /** Adopt a newer Relay-agent default for every bot that still carries a
-   * shipped one; a person's edit is never overwritten.
+  /** Move records onto the soul + spirit model and keep a Relay agent's base
+   * on the current release.
    *
-   * The hash ledger is the one-time bridge for records written before
-   * `soulOrigin` existed: a soul whose hash is listed (or that still names a
-   * retired tool) is a shipped default, so it is classified and adopted.
-   * Everything else is marked as the person's own and kept. After that first
-   * pass, `soulOrigin` alone decides, so later releases need no new hashes. */
-  migrateRelayAgentSouls(seeds: readonly {
-    role: RelayAgentRole;
-    profile: { soul?: string };
-    replacesSoulHashes?: readonly string[];
-  }[]): { migrated: number; customized: number } {
-    let migrated = 0;
-    let customized = 0;
-    for (const seed of seeds) {
-      const next = seed.profile.soul;
-      if (next === undefined) continue;
-      const published = new Set(seed.replacesSoulHashes ?? []);
-      for (const bot of this.bots) {
-        if (bot.relayAgent !== seed.role) continue;
-        if (bot.soul === next) {
-          if (bot.soulOrigin === undefined) this.patchBotProfile(bot.id, { soulOrigin: "seed" });
-          continue;
+   * The soul is the shipped, read-only instructions; the spirit is the
+   * person's editable addition. A Relay agent follows the seed's soul and
+   * keeps its spirit (the first pass replaces the old single-soul record, as
+   * agreed for this release). Every other bot keeps its existing text as the
+   * spirit and has no shipped base. */
+  migrateSoulModel(seeds: readonly { role: RelayAgentRole; profile: { soul?: string } }[]): void {
+    const baseByRole = new Map(seeds.map((seed) => [seed.role, seed.profile.soul ?? ""]));
+    const changed: BotRecord[] = [];
+    for (const bot of this.bots) {
+      if (bot.relayAgent) {
+        const base = baseByRole.get(bot.relayAgent);
+        if (base === undefined) continue;
+        const spirit = bot.spirit ?? "";
+        if (bot.soul !== base || bot.spirit === undefined) {
+          bot.soul = base;
+          bot.spirit = spirit;
+          bot.soulHash = soulHash(spirit);
+          changed.push(bot);
         }
-        const hash = bot.soulHash ?? soulHash(bot.soul ?? "");
-        const stale = hasStaleRelayAgentInstructions(bot.soul);
-        const origin = stale
-          ? "seed"
-          : bot.soulOrigin ?? (published.has(hash) ? "seed" : "person");
-        if (origin === "seed") {
-          this.setSoul(bot.id, next, "seed");
-          migrated += 1;
-        } else {
-          if (bot.soulOrigin === undefined) {
-            this.patchBotProfile(bot.id, { soulOrigin: "person" });
-            customized += 1;
-          }
-        }
+        continue;
+      }
+      if (bot.spirit !== undefined) continue;
+      bot.spirit = bot.soul ?? "";
+      bot.soul = "";
+      bot.soulHash = soulHash(bot.spirit);
+      changed.push(bot);
+    }
+    if (!changed.length) return;
+    this.saveBots();
+    for (const bot of changed) {
+      try { writeSoulMirror(bot.id, bot.spirit ?? ""); } catch (e) {
+        console.warn(`[bot-folder] could not write SOUL.md mirror for ${bot.id}: ${(e as Error).message}`);
       }
     }
-    return { migrated, customized };
   }
 
   /** Seed the three Relay agents for one account. Idempotent per role per
@@ -2829,7 +2845,6 @@ export class Store {
   seedRelayAgentsForOwner(ownerUserId: string | undefined, seeds: readonly {
     role: RelayAgentRole;
     profile: NonNullable<Parameters<Store["createBot"]>[0]>;
-    replacesSoulHashes?: readonly string[];
   }[]) {
     const owned = (bot: BotRecord) => ownerUserId === undefined || bot.ownerUserId === ownerUserId;
     const present = new Map(this.bots.filter(owned).flatMap((bot) => bot.relayAgent ? [[bot.relayAgent, bot] as const] : []));
@@ -2837,18 +2852,13 @@ export class Store {
     for (const seed of seeds) {
       const existing = present.get(seed.role);
       if (existing) {
-        // A shipped default follows the current release; a person edit stays.
+        // The shipped base follows the current release; the spirit stays.
         const nextSoul = seed.profile.soul;
         if (nextSoul !== undefined && nextSoul !== existing.soul) {
-          const hash = existing.soulHash ?? soulHash(existing.soul ?? "");
-          const stale = hasStaleRelayAgentInstructions(existing.soul);
-          const origin = stale
-            ? "seed"
-            : existing.soulOrigin ?? ((seed.replacesSoulHashes ?? []).includes(hash) ? "seed" : "person");
-          if (origin === "seed") this.setSoul(existing.id, nextSoul, "seed");
-          else if (existing.soulOrigin === undefined) this.patchBotProfile(existing.id, { soulOrigin: "person" });
-        } else if (nextSoul !== undefined && existing.soulOrigin === undefined) {
-          this.patchBotProfile(existing.id, { soulOrigin: "seed" });
+          existing.soul = nextSoul;
+          existing.spirit ??= "";
+          existing.soulHash = soulHash(existing.spirit);
+          this.saveBots();
         }
         // Server-owned default: a seeded agent runs at Auto so its sandboxed
         // tools do not stop to ask on every turn; outward actions keep their

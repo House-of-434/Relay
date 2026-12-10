@@ -12,9 +12,9 @@ export function firstSentence(text: string, max = 200): string {
   return sentence.slice(0, max);
 }
 
-/** The over-cap gate for the SOUL.md editor: a draft within the byte limit
+/** The over-cap gate for the Spirit editor: a draft within the byte limit
  * becomes a patch to send; a draft over it stays local (never sent, so the
  * counter is the only thing that turns red). */
-export function soulPatchFor(value: string, limit: number): { soul: string } | null {
-  return utf8Bytes(value) > limit ? null : { soul: value };
+export function spiritPatchFor(value: string, limit: number): { spirit: string } | null {
+  return utf8Bytes(value) > limit ? null : { spirit: value };
 }

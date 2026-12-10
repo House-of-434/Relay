@@ -135,8 +135,8 @@ describe("mascotBody", () => {
 
 describe("soul (standing instructions)", () => {
   it("accepts soul on both the strict and broad boundaries", () => {
-    expect(parseBotProfilePatch({ soul: "Be brief." }, true)).toEqual({ ok: true, patch: { soul: "Be brief." } });
-    expect(parseBotProfilePatch({ soul: "Be brief." })).toEqual({ ok: true, patch: { soul: "Be brief." } });
+    expect(parseBotProfilePatch({ soul: "Be brief." }, true)).toMatchObject({ ok: true, patch: { soul: "Be brief.", spirit: "Be brief." } });
+    expect(parseBotProfilePatch({ soul: "Be brief." })).toMatchObject({ ok: true, patch: { soul: "Be brief.", spirit: "Be brief." } });
   });
 
   it("caps soul by UTF-8 bytes, not characters", () => {

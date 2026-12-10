@@ -352,6 +352,8 @@ export interface Bot {
   relayAgent?: RelayAgentRole;
   /** Standing instructions (SOUL.md). Canonical on the server; the file is a mirror. */
   soul?: string;
+  /** The person's additions, appended after the shipped soul. */
+  spirit?: string;
   /** The SOUL.md mirror on disk differs from the record; the Soul editor offers apply/discard. */
   soulDrift?: boolean;
   notifications: boolean;
@@ -3105,6 +3107,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             title: source.title,
             description: source.description,
             soul: source.soul,
+            spirit: source.spirit,
             notifications: source.notifications,
             modelSelection: source.modelSelection,
             avatarUrl: source.avatarUrl,

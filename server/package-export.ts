@@ -4,6 +4,7 @@ import type { PublishedTeam } from "./published-teams.ts";
 import { nextPatchRelease } from "./published-teams.ts";
 import type { Routine } from "./routines.ts";
 import type { BotRecord, GroupRecord, InstalledPlaybook } from "./store.ts";
+import { soulForExport } from "./store.ts";
 import {
   AGENT_MAX_SKILLS,
   AVATAR_MAX_BYTES,
@@ -225,7 +226,7 @@ export function createBotPackageExport(input: {
       name: bot.name,
       title: bot.title,
       description: bot.description,
-      ...(bot.soul !== undefined ? { soul: bot.soul } : {}),
+      ...(bot.spirit !== undefined || bot.soul !== undefined ? { soul: soulForExport(bot.soul, bot.spirit) } : {}),
       appearance,
     };
     const assigned = agentPlaybooks.get(bot.id);
@@ -512,7 +513,7 @@ export function createTeamPackageExport(input: TeamExportInput): TeamExportResul
       name: bot.name,
       title: bot.title || undefined,
       description: bot.description || undefined,
-      ...(bot.soul ? { soul: bot.soul } : {}),
+      ...(bot.spirit || bot.soul ? { soul: soulForExport(bot.soul, bot.spirit) } : {}),
       appearance,
     };
     const assignedPlaybooks = agentPlaybooks.get(bot.id);

@@ -1139,7 +1139,7 @@
           },
           "soul": {
             "type": "string",
-            "description": "Full replacement text for SOUL.md, at most 24000 bytes."
+            "description": "Full replacement text for the bot's Spirit (its editable additions after Relay's instructions), at most 24000 bytes."
           },
           "cwd": {
             "type": "string",

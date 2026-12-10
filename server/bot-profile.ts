@@ -53,6 +53,12 @@ export const profilePatchSchema = z.object({
       error: "standing instructions must be at most 24000 bytes",
     })
     .optional(),
+  spirit: z
+    .string({ error: "spirit must be a string" })
+    .refine((value) => Buffer.byteLength(value, "utf8") <= BOT_PROFILE_LIMITS.spirit, {
+      error: "your additions must be at most 24000 bytes",
+    })
+    .optional(),
   notifications: z.boolean({ error: "notifications must be true or false" }).optional(),
   avatarUrl: z
     .union([botAvatarUrlSchema, z.literal(""), z.null()], {
@@ -76,6 +82,7 @@ export type BotProfilePatch = Partial<
     | "title"
     | "description"
     | "soul"
+    | "spirit"
     | "notifications"
     | "avatarUrl"
     | "avatarCrop"
@@ -120,6 +127,9 @@ export function parseBotProfilePatch(input: BotProfilePatchInput, strict = false
   }
 
   const { avatarUrl, ...fields } = parsed.data;
+  // `soul` is the legacy name for the editable text; carry it into spirit so
+  // every caller (settings PATCH, profile PATCH, file apply) sees one field.
+  if (fields.soul !== undefined && fields.spirit === undefined) fields.spirit = fields.soul;
   const patch: BotProfilePatch = fields;
   if (avatarUrl !== undefined) patch.avatarUrl = avatarUrl || undefined;
   return { ok: true, patch };

@@ -36,7 +36,8 @@ export async function verifyTeamBackup(report: (event: unknown) => void = () => 
     const added = imported.bots.find((candidate: { name: string }) => candidate.name === "Backup probe 2");
     assert.ok(added);
     assert.equal(added.section, "Original team 2");
-    assert.equal(added.soul, soul);
+    assert.equal(added.soul, "");
+    assert.equal(added.spirit, soul);
     const after = await request("/api/bots", {}, url);
     for (const existing of before.bots) assert.deepEqual(after.bots.find((candidate: { id: string }) => candidate.id === existing.id), existing);
     for (const existing of before.groups) assert.deepEqual(after.groups.find((candidate: { id: string }) => candidate.id === existing.id), existing);
@@ -55,7 +56,7 @@ export async function verifyTeamBackup(report: (event: unknown) => void = () => 
     const manifest = await post("/api/teams/export", { name: "Fixture manifest" });
     assert.equal(manifest.team.members.find((member: { name: string }) => member.name === "Backup probe").soul, soul);
     const fromManifest = await post("/api/teams/import?mode=add", manifest);
-    assert.equal(fromManifest.bots.find((candidate: { name: string }) => candidate.name === "Backup probe 3").soul, soul);
+    assert.equal(fromManifest.bots.find((candidate: { name: string }) => candidate.name === "Backup probe 3").spirit, soul);
     assert.ok(fromManifest.bots.every((candidate: { section?: string }) => candidate.section === "Fixture manifest"));
     const packageExport = await post("/api/teams/export", { format: "package", name: "Fixture manifest" });
     // Older library files, repeated imports, project rooms and Markdown all

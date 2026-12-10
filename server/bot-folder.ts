@@ -1,6 +1,6 @@
 // The bot folder: ~/.relay/bots/<botId>/, owned by the server.
 //
-// SOUL.md is a MIRROR of BotRecord.soul, never the source of truth. The
+// SOUL.md is a MIRROR of BotRecord.spirit, never the source of truth. The
 // prompt is built from the record; the file exists so a person can read
 // and edit the bot in their editor and so a bot can export as a folder.
 // The folder sits outside the bot-writable workspace on purpose: a bot
@@ -52,14 +52,14 @@ export function readSoulDrift(botId: string, soul: string, hash: string): SoulDr
     try {
       // External edits are unbounded. Read at most the budget plus one byte,
       // including if the file grows while the editor has it open.
-      const bytes = Buffer.alloc(BOT_PROFILE_LIMITS.soul + 1);
+      const bytes = Buffer.alloc(BOT_PROFILE_LIMITS.spirit + 1);
       let length = 0;
       while (length < bytes.length) {
         const count = readSync(fd, bytes, length, bytes.length - length, null);
         if (!count) break;
         length += count;
       }
-      if (length > BOT_PROFILE_LIMITS.soul) {
+      if (length > BOT_PROFILE_LIMITS.spirit) {
         throw Object.assign(new Error("SOUL.md exceeds 24000 bytes; shorten it in your editor"), { status: 400 });
       }
       fileText = bytes.subarray(0, length).toString("utf8");

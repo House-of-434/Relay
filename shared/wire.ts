@@ -233,9 +233,12 @@ export interface WireBot {
    * seed. Lets the UI offer role affordances (Scout's research plan) from
    * server truth rather than matching on the editable name or title. */
   relayAgent?: RelayAgentRole;
-  /** Standing instructions — the persona body. */
+  /** The shipped, read-only instructions for this bot (the Soul tab). */
   soul?: string;
-  /** sha256 of soul, for spotting a SOUL.md edited outside the app. */
+  /** The person's editable additions, appended after the shipped soul
+   * (the Spirit tab). */
+  spirit?: string;
+  /** sha256 of spirit, for spotting a SOUL.md edited outside the app. */
   soulHash?: string;
   /** The SOUL.md mirror differed from soul at the last turn dispatch. */
   soulDrift?: boolean;

@@ -9,7 +9,7 @@ export function SoulSection({ bot, patch }: { bot: Bot; patch: (patch: BotPatch)
   return (
     <div className="flex flex-col gap-4">
       <p className="text-[13px] leading-relaxed text-ink-secondary">
-        Who this bot is and the rules it never breaks. Always in its context.
+        Relay's instructions for this bot, plus anything you add. Always in its context.
       </p>
       <ProposalStatus bot={bot} kind="chief" />
       <SoulField bot={bot} onPatch={patch} />

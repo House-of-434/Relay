@@ -16,6 +16,7 @@ export type BotPatch = Partial<
     | "title"
     | "description"
     | "soul"
+    | "spirit"
     | "notifications"
     | "color"
     | "mascotExpression"

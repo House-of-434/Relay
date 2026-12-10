@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { schemaIssue, type JsonValue } from "./schema.ts";
 import type { MausColor } from "./store.ts";
+import { soulForExport } from "./store.ts";
 import { botMascotBody, type MascotBodyId } from "../shared/mascot-bodies.ts";
 import { takeImportName } from "../shared/import-name.ts";
 import { BOT_PROFILE_LIMITS } from "../shared/bot-profile.ts";
@@ -57,8 +58,8 @@ const memberSchema = z.object({
   name: requiredText(100),
   title: optionalText(200),
   description: optionalText(4_000),
-  soul: z.string().refine((value) => Buffer.byteLength(value, "utf8") <= BOT_PROFILE_LIMITS.soul, {
-    error: "standing instructions must be at most 24000 bytes",
+  soul: z.string().refine((value) => Buffer.byteLength(value, "utf8") <= BOT_PROFILE_LIMITS.soul + BOT_PROFILE_LIMITS.spirit, {
+    error: "standing instructions must be at most 48000 bytes",
   }).optional(),
   appearance: z.object({
     color: z.enum(COLORS, { error: "is not supported" }),
@@ -153,6 +154,7 @@ interface ExportableBot {
   title: string;
   description: string;
   soul?: string;
+  spirit?: string;
   color: MausColor;
   mascotExpression?: string | null;
   mascotBody?: string | null;
@@ -316,7 +318,7 @@ export function createTeamManifest(team: ExportableTeam, bots: ExportableBot[]):
       name: bot.name,
       title: bot.title,
       description: bot.description,
-      ...(bot.soul !== undefined ? { soul: bot.soul } : {}),
+      ...(bot.spirit !== undefined || bot.soul !== undefined ? { soul: soulForExport(bot.soul, bot.spirit) } : {}),
       appearance,
     };
   });

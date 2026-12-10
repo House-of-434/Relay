@@ -285,6 +285,7 @@ import { peerDeliveryReceipt, type PeerDeliveryReceipt } from "./peer-delivery.t
 import { peerProvenanceNote, withPeerProvenance } from "./peer-provenance.ts";
 import { decideRoomPost, emptyRoomPostBudget, type RoomPostAttempt, type RoomPostBudget } from "./room-post-budget.ts";
 import {
+  composeSoul,
   isProjectEmoji,
   mentionedBots,
   parseConnectorTools,
@@ -986,7 +987,7 @@ function sessionLendingPrincipal(auth: RequestAuth): string | null {
 
 /** Profile fields only the owner may change on a Cloud home: what rides the
  * bot's prompt, and whether it notifies the owner. */
-const CLOUD_OWNER_PROFILE_FIELDS = ["name", "title", "description", "soul", "notifications"] as const;
+const CLOUD_OWNER_PROFILE_FIELDS = ["name", "title", "description", "spirit", "notifications"] as const;
 
 /** On a Cloud home: why this request may not act on a conversation, or
  * null. The owner's conversations feed the owner's turns (and a lent Mac),
@@ -2926,10 +2927,7 @@ bootSelection = await defaultSelection();
 // Bots seeded before any engine was runnable carry an empty selection; adopt
 // the now-resolved workspace default so the shipped roster can run.
 store.healEmptyModelSelections();
-const soulMigration = store.migrateRelayAgentSouls(RELAY_AGENT_SEEDS);
-if (soulMigration.migrated > 0) {
-  console.log(`[agents] adopted the current default soul for ${soulMigration.migrated} relay agent(s)`);
-}
+store.migrateSoulModel(RELAY_AGENT_SEEDS);
 seedAllScoutSkills(store);
 hostedModels?.reconcile(store);
 
@@ -3000,12 +2998,12 @@ function previewSystemPrompt(bot: BotRecord) {
   // and propose_routine.
   const agentsMounted = caps?.agentsMcp === true;
   const privateWorkspace = instance && supportsWorkspaceFiles(instance.driverKind);
-  const built = buildSystemPrompt(persona, bot.soul ?? "", [
+  const built = buildSystemPrompt(persona, composeSoul(bot.soul, bot.spirit), [
     { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(cfg.profile) },
     {
       id: "setup",
       label: "Setup",
-      text: setupSystemPrompt(agentsMounted && setupModeActive({ soul: bot.soul, description: bot.description, text: "" }), {
+      text: setupSystemPrompt(agentsMounted && setupModeActive({ soul: composeSoul(bot.soul, bot.spirit), description: bot.description, text: "" }), {
         skills: skillAuthoringEnabled(cfg),
         cwd: bot.cwd,
       }),
@@ -3060,7 +3058,7 @@ async function botOverview(bot: BotRecord): Promise<BotOverview> {
       name: bot.name,
       title: bot.title,
       description: bot.description,
-      soul: bot.soul,
+      soul: composeSoul(bot.soul, bot.spirit),
       cwd: bot.cwd,
       autoApprove: bot.autoApprove,
       approvalMode: approvalModeForTurn(bot, bot.threadId),
@@ -7712,7 +7710,7 @@ async function startTurn(
         ...(instance.driverKind === "codex" ? [model, effort ?? null] : [])];
       const sessionConfig = (soul: string | undefined) =>
         createHash("sha256").update(JSON.stringify([...persistentConfig, soul])).digest("hex").slice(0, 16);
-      const plannedConfig = sessionConfig(bot.soul);
+      const plannedConfig = sessionConfig(composeSoul(bot.soul, bot.spirit));
       // Agent-tool gate shared by skill authoring, the /setup turn-text rewrite,
       // the setup prompt block, and the peer-comms integration below: a driver
       // that never mounts agent tools (or a turn already at the comms-depth cap)
@@ -7783,9 +7781,9 @@ async function startTurn(
         .join(" ");
 
       // The SOUL.md mirror is checked here, at dispatch, and only reported:
-      // the prompt below reads bot.soul, never the file.
+      // the prompt below reads the soul and spirit record, never the file.
       {
-        const drift = checkSoulDrift(bot.id, bot.soul ?? "", bot.soulHash ?? "");
+        const drift = checkSoulDrift(bot.id, bot.spirit ?? "", bot.soulHash ?? "");
         if (drift.drift !== Boolean(bot.soulDrift)) store.patchBot(bot.id, { soulDrift: drift.drift });
       }
       if (dispatchContext.handoff) handoffs.begin(threadId, dispatchClaimId, dispatchContext.handoff);
@@ -7933,7 +7931,7 @@ async function startTurn(
       const setupMode =
         agentsMounted &&
         setupModeActive({
-          soul: liveBot?.soul ?? bot.soul,
+          soul: composeSoul(liveBot?.soul ?? bot.soul, liveBot?.spirit ?? bot.spirit),
           description: liveBot?.description ?? bot.description,
           text: providerText,
         });
@@ -7951,7 +7949,7 @@ async function startTurn(
         throw new DirectTurnSetupCancelled("Coordination access changed before dispatch");
       }
       const slackRouted = Boolean(store.taskByThread(botId, threadId)?.slackRouted);
-      const prompt = buildSystemPrompt(persona, liveBot?.soul ?? bot.soul ?? "", [
+      const prompt = buildSystemPrompt(persona, composeSoul(liveBot?.soul ?? bot.soul, liveBot?.spirit ?? bot.spirit), [
         { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(cfg.profile) },
         // first after the soul: the block names agent tools, so it only goes
         // to a turn whose engine actually mounted them (setupMode is already
@@ -8012,7 +8010,7 @@ async function startTurn(
       // must never survive a soul change by laundering its record. A
       // person-facing delegated return still re-decides here: that turn is
       // the one the person watches.
-      const dispatchedConfig = sessionConfig(liveBot?.soul ?? bot.soul);
+      const dispatchedConfig = sessionConfig(composeSoul(liveBot?.soul ?? bot.soul, liveBot?.spirit ?? bot.spirit));
       if (strictResume && !(opts?.cardContinuation && continuingRoutine) && dispatchedConfig !== plannedConfig) dispatchContext = decideContext(dispatchedConfig);
       // Before sendTurn: an adapter may emit the whole turn before it resolves.
       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
@@ -10659,7 +10657,7 @@ async function runGroupMemberTurn(
     ? ensureTaskWorkspace(bot.id, threadId)
     : groupTurnCwd(workspace, () => store.pinGroupCwd(readyGroup.id, threadId));
   {
-    const drift = checkSoulDrift(bot.id, bot.soul ?? "", bot.soulHash ?? "");
+    const drift = checkSoulDrift(bot.id, bot.spirit ?? "", bot.soulHash ?? "");
     if (drift.drift !== Boolean(bot.soulDrift)) store.patchBot(bot.id, { soulDrift: drift.drift });
   }
   const roomMemory = memorySystemPrompt(bot.id, { managedWrites: Boolean(integrations.agents), fileTools: worksInWorkspace });
@@ -10680,7 +10678,7 @@ async function runGroupMemberTurn(
       });
     }
   }
-  const roomSystem = buildSystemPrompt(system, store.bot(bot.id)?.soul ?? bot.soul ?? "", [
+  const roomSystem = buildSystemPrompt(system, composeSoul(store.bot(bot.id)?.soul ?? bot.soul, store.bot(bot.id)?.spirit ?? bot.spirit), [
     { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(cfg.profile) },
     { id: "clarification", label: "Handling incomplete tasks", text: CLARIFICATION_PROMPT },
     { id: "files", label: "File locations", text: workspace ? workspaceLocationsPrompt(bot.id, cwd, readyBot.cwd) : "" },
@@ -18597,7 +18595,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       // Apply the audience before creation can announce the bot to members.
       const created = body.visibility === undefined ? null : parseVisibility(body.visibility);
       if (created && !created.ok) return json(res, 400, { error: created.error });
-      const bot = store.createBot({ ...profile.patch, soul: settings.soul, section, modelSelection: selection,
+      const bot = store.createBot({ ...profile.patch, spirit: settings.soul, section, modelSelection: selection,
         ...(created?.ok ? { visibility: created.visibility } : {}) },
         { ownerUserId: auth.kind === "session" ? auth.session.userId : undefined });
       const createdRoutines: Array<{ id: string; enabled: boolean }> = [];
@@ -18722,7 +18720,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       // Soul is user-owned personality: only the bot's owner (or admin scope)
       // may change it through this profile patch, same rule as the soul file
       // routes below. Display-only client edits keep working.
-      if (parsed.patch.soul !== undefined && existingBot) {
+      if (parsed.patch.spirit !== undefined && existingBot) {
         const owner = existingBot.ownerUserId;
         const canManageSoul = auth.scopes.includes("admin") || (auth.kind === "session" && Boolean(owner) && owner === auth.session.userId);
         if (!canManageSoul) return json(res, 403, { error: "session lacks the admin scope" });
@@ -19192,7 +19190,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           if (!groupChecked.ok) return json(res, groupChecked.status, { error: groupChecked.error });
         }
       }
-      if (profile.patch.soul !== undefined) {
+      if (profile.patch.spirit !== undefined) {
         // A mixed settings request must not turn a runtime revocation into
         // a persist-first edit. Apply runtime fields with their existing
         // fail-closed semantics; atomically commit only the profile fields.
@@ -19436,13 +19434,14 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
       if (!canManageSoul(bot)) return json(res, 403, { error: "session lacks the admin scope" });
-      const soul = bot.soul ?? "";
-      const drift = readSoulDrift(bot.id, soul, bot.soulHash ?? "");
+      const spirit = bot.spirit ?? "";
+      const drift = readSoulDrift(bot.id, spirit, bot.soulHash ?? "");
       return json(res, 200, {
-        soul,
+        soul: bot.soul ?? "",
+        spirit,
         revision: profileRevision(bot),
-        bytes: Buffer.byteLength(soul, "utf8"),
-        limit: BOT_PROFILE_LIMITS.soul,
+        bytes: Buffer.byteLength(spirit, "utf8"),
+        limit: BOT_PROFILE_LIMITS.spirit,
         file: soulFile(bot.id),
         drift: drift.drift,
         ...(drift.drift ? { fileText: drift.fileText } : {}),
@@ -19457,19 +19456,19 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (body?.expectedRevision !== profileRevision(bot)) {
         return json(res, 409, { error: "This bot's profile changed; reload and look again" });
       }
-      const drift = readSoulDrift(bot.id, bot.soul ?? "", bot.soulHash ?? "");
+      const drift = readSoulDrift(bot.id, bot.spirit ?? "", bot.soulHash ?? "");
       if (!drift.drift) return json(res, 409, { error: "SOUL.md matches the record; nothing to apply" });
       if (typeof body?.fileText !== "string" || body.fileText !== drift.fileText) {
         return json(res, 409, { error: "SOUL.md changed since you read it; reload and look again" });
       }
       // The file is user input like any other: same cap, same error copy.
-      const parsed = parseBotProfilePatch({ soul: drift.fileText });
+      const parsed = parseBotProfilePatch({ spirit: drift.fileText });
       if (!parsed.ok) return json(res, 400, { error: parsed.error });
-      // store.bot() returns the live record and setSoul mutates it in place,
+      // store.bot() returns the live record and setSpirit mutates it in place,
       // so the snapshot must be taken before the call — after, `bot` and
       // `updated` are the same object and the diff would always be empty.
       const beforeProfile = profileSnapshot(bot);
-      const updated = store.setSoul(bot.id, parsed.patch.soul ?? "");
+      const updated = store.setSpirit(bot.id, parsed.patch.spirit ?? "");
       if (!updated) return json(res, 404, { error: "no such bot" });
       recordProfileChange(bot.id, "file", "ui", beforeProfile, profileSnapshot(updated));
       const visible = wireBot(updated);
@@ -19485,11 +19484,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (body?.expectedRevision !== profileRevision(bot)) {
         return json(res, 409, { error: "This bot's profile changed; reload and look again" });
       }
-      const drift = readSoulDrift(bot.id, bot.soul ?? "", bot.soulHash ?? "");
+      const drift = readSoulDrift(bot.id, bot.spirit ?? "", bot.soulHash ?? "");
       if (!drift.drift || typeof body?.fileText !== "string" || body.fileText !== drift.fileText) {
         return json(res, 409, { error: "SOUL.md changed since you read it; reload and look again" });
       }
-      writeSoulMirror(bot.id, bot.soul ?? "");
+      writeSoulMirror(bot.id, bot.spirit ?? "");
       const updated = store.patchBot(bot.id, { soulDrift: false }) ?? bot;
       const visible = wireBot(updated);
       broadcast({ kind: "bot", bot: visible });
@@ -19552,10 +19551,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (!row.canRestore) {
         return json(res, 400, { error: row.restoreUnavailableReason });
       }
-      const parsed = parseBotProfilePatch({ soul: row.before });
+      const parsed = parseBotProfilePatch({ spirit: row.before });
       if (!parsed.ok) return json(res, 400, { error: parsed.error });
       const before = profileSnapshot(bot);
-      const updated = store.setSoul(bot.id, parsed.patch.soul ?? "");
+      const updated = store.setSpirit(bot.id, parsed.patch.spirit ?? "");
       if (!updated) return json(res, 404, { error: "no such bot" });
       recordProfileChange(bot.id, "user", "rollback", before, profileSnapshot(updated));
       const visible = wireBot(updated);
