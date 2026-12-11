@@ -17,6 +17,7 @@ import { aboutMeLine, appendAboutMe, commitLearned, listLearnedFacts, planLearne
 import { ensureWorkspace, readMemoryTopic, workspaceDir, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
 
 const TODAY = "2026-09-25";
+const OWNER = { kind: "local" as const };
 
 describe("capture parsing", () => {
   it("keeps valid facts, drops junk, low confidence, past untils and instructions", () => {
@@ -141,16 +142,16 @@ describe("About me, learned on its own", () => {
 
   it("adds each new fact once, skips what About me says, and never re-adds a removed one", () => {
     const from = { botId: "b1", botName: "Scout" };
-    const planned = planLearned(from, ["Is vegetarian", "Lives in Pune", "Is vegetarian"], "- 2026-09-01 · learned by Scout · Lives in Pune", TODAY);
+    const planned = planLearned(OWNER, from, ["Is vegetarian", "Lives in Pune", "Is vegetarian"], "- 2026-09-01 · learned by Scout · Lives in Pune", TODAY);
     expect(planned.map((f) => f.line)).toEqual(["- 2026-09-25 · learned by Scout · Is vegetarian"]);
-    commitLearned(planned);
+    commitLearned(OWNER, planned);
     const aboutMe = appendAboutMe("I run a studio.", planned.map((f) => f.line))!;
-    expect(planLearned(from, ["Is vegetarian"], aboutMe, TODAY)).toEqual([]);
-    const removed = removeLearned(planned[0]!.id, aboutMe)!;
+    expect(planLearned(OWNER, from, ["Is vegetarian"], aboutMe, TODAY)).toEqual([]);
+    const removed = removeLearned(OWNER, planned[0]!.id, aboutMe)!;
     expect(removed.aboutMe).toBe("I run a studio.");
-    expect(listLearnedFacts()).toEqual([]);
-    expect(planLearned(from, ["Is vegetarian"], removed.aboutMe, TODAY)).toEqual([]);
-    expect(planLearned(from, ["api_key: sk-abcdefghijklmnopqrstuvwxyz123456"], "", TODAY)[0]?.text).not.toContain("sk-abcdefghijklmnop");
+    expect(listLearnedFacts(OWNER)).toEqual([]);
+    expect(planLearned(OWNER, from, ["Is vegetarian"], removed.aboutMe, TODAY)).toEqual([]);
+    expect(planLearned(OWNER, from, ["api_key: sk-abcdefghijklmnopqrstuvwxyz123456"], "", TODAY)[0]?.text).not.toContain("sk-abcdefghijklmnop");
   });
 
   it("formats and bounds the About me line", () => {

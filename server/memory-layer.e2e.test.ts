@@ -63,7 +63,7 @@ it("recalls, captures, suggests, forgets and tidies a bot's memory", async () =>
       { timeout: 20_000 }).toBe("completed");
     await new Promise((resolve) => setTimeout(resolve, 2_500));
     expect((await memoryFile(scheduled.id)).text).not.toContain("The person is vegetarian");
-    expect((await api("/api/profile/learned")).learned).toEqual([]);
+    expect((await api("/api/users/me/profile/learned")).learned).toEqual([]);
 
     // ── read side, on by default ─────────────────────────────────────────
     // single-fact recall by an alias: a topic note found by a word it never says
@@ -138,13 +138,13 @@ it("recalls, captures, suggests, forgets and tidies a bot's memory", async () =>
 
     // explicit personalisation: a durable fact about the person reaches About
     // me on its own, is listed with Remove, and a removed one never returns
-    const { learned } = await api<{ learned: Array<{ id: string; text: string; botName: string }> }>("/api/profile/learned");
+    const { learned } = await api<{ learned: Array<{ id: string; text: string; botName: string }> }>("/api/users/me/profile/learned");
     expect(learned.map((f) => f.text)).toEqual(["The person is vegetarian"]);
-    expect((await api("/api/config")).profile.aboutMe).toMatch(/- \d{4}-\d{2}-\d{2} · learned by Memo · The person is vegetarian/);
+    expect((await api("/api/users/me/profile")).aboutMe).toMatch(/- \d{4}-\d{2}-\d{2} · learned by Memo · The person is vegetarian/);
     expect(JSON.stringify(await api(`/api/bots/${bot.id}/system-prompt`))).toContain("learned by Memo · The person is vegetarian");
-    const removed = await api<{ aboutMe: string }>(`/api/profile/learned/${learned[0]!.id}/remove`, "POST");
+    const removed = await api<{ aboutMe: string }>(`/api/users/me/profile/learned/${learned[0]!.id}/remove`, "POST");
     expect(removed.aboutMe).not.toContain("vegetarian");
-    await api(`/api/profile/learned/${learned[0]!.id}/remove`, "POST", undefined, 404);
+    await api(`/api/users/me/profile/learned/${learned[0]!.id}/remove`, "POST", undefined, 404);
 
     // forgetting and contradiction: the tidy-up archives the expired entry
     // and strikes the older balance, leaving both in the record

@@ -96,6 +96,12 @@ import { chiefOfStaffSystemPrompt } from "./chief-of-staff.ts";
 import { buildRecall } from "./recall.ts";
 import { createMemoryUpkeep, upkeepEnabled } from "./memory-upkeep.ts";
 import { appendAboutMe, commitLearned, planLearned } from "./profile-learned.ts";
+import {
+  profileOwnerForRequest,
+  readAboutMe,
+  resolveProfileOwner,
+  writeAboutMe,
+} from "./user-profile.ts";
 import { canAccessTeam, canReachPeer, coordinatorSupervises, livePeerRoster, livePeerRosterBlock, peerAllowed, peerName, peerRosterSystemPrompt, peerStatus, peerStatusWords, reachablePeers, resolveTeammate, roomPeerRosterSystemPrompt, roomRosterLine, PEER_ACCESS_HELP } from "./peer-roster.ts";
 import { relayStatusSystemPrompt } from "./relay-status-capsule.ts";
 import { attachForTurn, saveBotAttachment, type SavedBotAttachment } from "./bot-attachment.ts";
@@ -555,6 +561,7 @@ import { createScribeJoinRoutes } from "./routes/scribe-join.ts";
 import { createBrowserTakeoverRoutes } from "./routes/browser-takeover.ts";
 import { createBotPresetRoutes } from "./routes/bot-presets.ts";
 import { createBotMemoryRoutes } from "./routes/bot-memory.ts";
+import { createUserProfileRoutes } from "./routes/user-profile.ts";
 import { createFilesRoutes } from "./routes/files.ts";
 import { FILE_ID_PATTERN, listThreadFiles, managedFilesRoot, managedThreadRoot, mintFileId, resolveFile } from "./file-library.ts";
 import { createDeciderRoutes } from "./routes/decider.ts";
@@ -2921,6 +2928,23 @@ const store = new Store(
 );
 let followupsReady = false;
 const sendSequencer = new SendSequencer();
+
+/** The store shapes the execution resolver needs; injected so the resolver
+ * stays testable and has one caller. */
+const profileOwnerLookup = {
+  bot: (id: string) => store.bot(id),
+  botByThread: (id: string) => store.botByThread(id),
+  groupByThread: (id: string) => store.groupByThread(id),
+  group: (id: string) => store.group(id),
+};
+function executionProfileOwner(context: { botId?: string; threadId?: string; groupId?: string }) {
+  return resolveProfileOwner(context, profileOwnerLookup, RELAY_SHARED_WORKSPACE);
+}
+/** About me for a prompt, resolved from the bot/thread that is executing. */
+function aboutMeFor(context: { botId?: string; threadId?: string; groupId?: string }): string {
+  const owner = executionProfileOwner(context);
+  return owner ? readAboutMe(owner) : "";
+}
 bootSelection = await defaultSelection();
 // Per-user workspaces seed lazily on first sign-in (ensureUserWorkspace):
 // each account gets its own Scout, Mercury and Curator.
@@ -2999,7 +3023,7 @@ function previewSystemPrompt(bot: BotRecord) {
   const agentsMounted = caps?.agentsMcp === true;
   const privateWorkspace = instance && supportsWorkspaceFiles(instance.driverKind);
   const built = buildSystemPrompt(persona, composeSoul(bot.soul, bot.spirit), [
-    { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(cfg.profile) },
+    { id: "user-profile", label: "About the user", text: userProfileSystemPrompt({ aboutMe: aboutMeFor({ botId: bot.id }) }) },
     {
       id: "setup",
       label: "Setup",
@@ -5125,15 +5149,15 @@ const memoryUpkeep = createMemoryUpkeep({
   },
   busy: (botId) => botHasActiveTurn(botId),
   addToAboutMe: (from, texts) => {
-    const current = cfg.profile?.aboutMe ?? "";
-    const facts = planLearned(from, texts, current, memoryDate());
+    const owner = executionProfileOwner({ botId: from.botId });
+    if (!owner) return 0;
+    const current = readAboutMe(owner);
+    const facts = planLearned(owner, from, texts, current, memoryDate());
     const next = appendAboutMe(current, facts.map((fact) => fact.line));
     // a full About me takes nothing more; the person trims it first
     if (!facts.length || next === null) return 0;
-    saveConfig({ profile: { ...cfg.profile, aboutMe: next } });
-    Object.assign(cfg, loadConfig());
-    commitLearned(facts);
-    broadcast({ kind: "config", ...configStatus() });
+    writeAboutMe(owner, next);
+    commitLearned(owner, facts);
     return facts.length;
   },
   sourceLabel: (botId, threadId) => memorySourceLabel({ task: store.taskByThread(botId, threadId), threadId }),
@@ -7950,7 +7974,7 @@ async function startTurn(
       }
       const slackRouted = Boolean(store.taskByThread(botId, threadId)?.slackRouted);
       const prompt = buildSystemPrompt(persona, composeSoul(liveBot?.soul ?? bot.soul, liveBot?.spirit ?? bot.spirit), [
-        { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(cfg.profile) },
+        { id: "user-profile", label: "About the user", text: userProfileSystemPrompt({ aboutMe: aboutMeFor({ botId: bot.id, threadId }) }) },
         // first after the soul: the block names agent tools, so it only goes
         // to a turn whose engine actually mounted them (setupMode is already
         // false when they are not — see agentsMounted above)
@@ -10679,7 +10703,7 @@ async function runGroupMemberTurn(
     }
   }
   const roomSystem = buildSystemPrompt(system, composeSoul(store.bot(bot.id)?.soul ?? bot.soul, store.bot(bot.id)?.spirit ?? bot.spirit), [
-    { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(cfg.profile) },
+    { id: "user-profile", label: "About the user", text: userProfileSystemPrompt({ aboutMe: aboutMeFor({ botId: bot.id, threadId }) }) },
     { id: "clarification", label: "Handling incomplete tasks", text: CLARIFICATION_PROMPT },
     { id: "files", label: "File locations", text: workspace ? workspaceLocationsPrompt(bot.id, cwd, readyBot.cwd) : "" },
     { id: "cloud-home", label: "Relay Cloud", text: CLOUD_HOME ? cloudHomePrompt(Boolean(integrations.agents) && lendingEnabled()) : "" },
@@ -13129,7 +13153,7 @@ function configStatus() {
     decider: describeDecider(cfg),
     imageGen: avatarImageStatus(cfg),
     // not a secret — the sidebar shows it
-    profile: { name: cfg.profile?.name ?? "", email: cfg.profile?.email ?? "", aboutMe: cfg.profile?.aboutMe ?? "" },
+    profile: { name: cfg.profile?.name ?? "", email: cfg.profile?.email ?? "" },
     // the enrolled organisation's read-only desktop policy; null when not enrolled
     managedPolicy: managedPolicy.summary(),
     // an OMB Cloud home (cloud-home.ts)
@@ -13627,12 +13651,9 @@ ROUTES.push(createBotMemoryRoutes({
     ownersWrite: <T,>(auth: RequestAuth, botId: string, write: () => T): T =>
       cloudOwnerSession(auth) ? lendingMemory.trustedWrite(botId, write) : write(),
   } : {}),
-  aboutMe: () => cfg.profile?.aboutMe ?? "",
-  saveAboutMe: (aboutMe) => {
-    saveConfig({ profile: { ...cfg.profile, aboutMe } });
-    Object.assign(cfg, loadConfig());
-    broadcast({ kind: "config", ...configStatus() });
-  },
+}));
+ROUTES.push(createUserProfileRoutes({
+  owner: (auth) => profileOwnerForRequest(auth, RELAY_SHARED_WORKSPACE),
 }));
 ROUTES.push(createFilesRoutes({
   bot: (id) => store.bot(id),

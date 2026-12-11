@@ -1,27 +1,37 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { CircleHelp } from "lucide-react";
-import { api, useStore, type ConfigStatus } from "@/state/store";
+import { api } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { createAboutMeDraft } from "./about-me-draft";
 
-const drafts = new WeakMap<object, ReturnType<typeof createAboutMeDraft>>();
-
 export function AboutMeSettings() {
-  const { state, dispatch } = useStore();
-  const confirmed = state.config?.profile?.aboutMe ?? "";
-  let controller = drafts.get(dispatch);
-  if (!controller) {
-    controller = createAboutMeDraft(confirmed, async (sent) => {
-      const config = await api<ConfigStatus>("/api/config", {
-        method: "PUT", body: JSON.stringify({ profile: { aboutMe: sent } }), timeoutMs: 10_000,
+  const [confirmed, setConfirmed] = useState("");
+  const loaded = useRef(false);
+  const [controller] = useState(() =>
+    createAboutMeDraft("", async (sent) => {
+      const saved = await api<{ aboutMe: string }>("/api/users/me/profile", {
+        method: "PUT", body: JSON.stringify({ aboutMe: sent }), timeoutMs: 10_000,
       });
-      dispatch({ type: "profileSaved", profile: { aboutMe: config.profile?.aboutMe ?? sent } });
-    });
-    drafts.set(dispatch, controller);
-  }
+      setConfirmed(saved.aboutMe);
+    }),
+  );
   const { value, status } = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const { flush } = controller;
-  useEffect(() => { controller.confirm(confirmed); }, [controller, confirmed]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<{ aboutMe: string }>("/api/users/me/profile")
+      .then((profile) => {
+        if (cancelled) return;
+        loaded.current = true;
+        setConfirmed(profile.aboutMe);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+  useEffect(() => {
+    if (loaded.current) controller.confirm(confirmed);
+  }, [controller, confirmed]);
   useEffect(() => () => { void flush(); }, [flush]);
 
   return (
@@ -43,7 +53,7 @@ export function AboutMeSettings() {
         onBlur={() => void flush()}
         className="min-h-[120px] w-full resize-y rounded-lg border border-hairline/40 bg-inset px-3 py-2 text-[14px] text-ink focus:outline-none"
       />
-      <LearnedFacts onChanged={(aboutMe) => { controller.confirm(aboutMe); dispatch({ type: "profileSaved", profile: { aboutMe } }); }} />
+      <LearnedFacts onChanged={(aboutMe) => setConfirmed(aboutMe)} />
       <div className="min-h-4 text-[12px]" role="status">
         {status === "saving" && <span className="text-ink-secondary">{t("settings.profile.saving")}</span>}
         {status === "saved" && <span className="text-success">{t("settings.profile.saved")}</span>}
@@ -62,9 +72,8 @@ interface LearnedFact {
   at: number;
 }
 
-/** What bots with Memory upkeep added to About me on their own, newest
- * first, each with Remove: About me reaches every bot, so the person can
- * always see and take back what was added for them. */
+/** What this person's bots added to their About me on their own, newest
+ * first, each with Remove. */
 function LearnedFacts({ onChanged }: { onChanged: (aboutMe: string) => void }) {
   const [facts, setFacts] = useState<LearnedFact[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -72,7 +81,7 @@ function LearnedFacts({ onChanged }: { onChanged: (aboutMe: string) => void }) {
 
   useEffect(() => {
     let cancelled = false;
-    api<{ learned: LearnedFact[] }>("/api/profile/learned")
+    api<{ learned: LearnedFact[] }>("/api/users/me/profile/learned")
       .then((result) => { if (!cancelled) setFacts(result.learned); })
       .catch(() => undefined);
     return () => { cancelled = true; };
@@ -82,7 +91,9 @@ function LearnedFacts({ onChanged }: { onChanged: (aboutMe: string) => void }) {
     setBusy(id);
     setError(false);
     try {
-      const result = await api<{ aboutMe: string; learned: LearnedFact[] }>(`/api/profile/learned/${encodeURIComponent(id)}/remove`, { method: "POST" });
+      const result = await api<{ aboutMe: string; learned: LearnedFact[] }>(
+        `/api/users/me/profile/learned/${encodeURIComponent(id)}/remove`, { method: "POST" },
+      );
       setFacts(result.learned);
       onChanged(result.aboutMe);
     } catch {

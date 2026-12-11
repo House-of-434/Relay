@@ -13,7 +13,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { json, onJsonBody, readBody } from "../harness/http.ts";
 import { recordMemoryChange } from "../memory-journal.ts";
-import { commitLearned, planLearned } from "../profile-learned.ts";
 import { requiredScope } from "../request-auth.ts";
 import { launchVerificationServer, type VerificationServer } from "../../scripts/control-relay.ts";
 import { createBotMemoryRoutes, type BotMemoryRouteDeps } from "./bot-memory.ts";
@@ -32,7 +31,6 @@ async function serve(deps: Partial<BotMemoryRouteDeps> = {}, beforeDispatch?: (r
   const routes = [createBotMemoryRoutes({
     bot: (id) => BOTS[id], taskByThread: () => undefined,
     upkeep: { status: () => ({ modelSteps: false }), tidy: async () => { throw new Error("unexpected tidy"); } },
-    aboutMe: () => "", saveAboutMe: () => { throw new Error("unexpected profile save"); },
     ...deps,
   })];
   const server = createServer(async (req, res) => {
@@ -123,49 +121,6 @@ describe("the bot-memory module through the route table", () => {
     expect(await (await fetch(`${base}/api/bots/bot-123/memory/upkeep`)).json()).toMatchObject({ enabled: false });
     expect((await fetch(`${base}/api/bots/bot-123/memory/tidy`, { method: "POST" })).status).toBe(409);
     expect(tidied).toEqual(["bot-123"]);
-  });
-
-  it("removes learned facts through the current About me and save seams", async () => {
-    const facts = planLearned({ botId: "bot-123", botName: "Memo" }, ["Prefers tea"], "", "2026-09-28");
-    commitLearned(facts);
-    let aboutMe = `Handwritten note\n${facts[0]!.line}`;
-    const saved: string[] = [];
-    const base = await serve({ aboutMe: () => aboutMe, saveAboutMe: (text) => { aboutMe = text; saved.push(text); } });
-    expect(await (await fetch(`${base}/api/profile/learned`)).json()).toEqual({ learned: facts });
-    const remove = () => fetch(`${base}/api/profile/learned/${facts[0]!.id}/remove`, { method: "POST" });
-    const removed = await remove();
-    expect(removed.status).toBe(200);
-    expect(await removed.json()).toEqual({ ok: true, aboutMe: "Handwritten note", learned: [] });
-    expect((await remove()).status).toBe(404);
-    expect(saved).toEqual(["Handwritten note"]);
-  });
-
-  it("keeps a learned fact retryable when saving About me fails", async () => {
-    const from = { botId: "bot-123", botName: "Memo" };
-    const facts = planLearned(from, ["Prefers quiet cafes"], "", "2026-09-28");
-    commitLearned(facts);
-    const original = `Handwritten note\n${facts[0]!.line}`;
-    let aboutMe = original;
-    let failSave = true;
-    const base = await serve({
-      aboutMe: () => aboutMe,
-      saveAboutMe: (text) => {
-        if (failSave) throw new Error("synthetic profile write failure");
-        aboutMe = text;
-      },
-    });
-    const remove = () => fetch(`${base}/api/profile/learned/${facts[0]!.id}/remove`, { method: "POST" });
-    expect((await remove()).status).toBe(500);
-    expect(aboutMe).toBe(original);
-    expect(await (await fetch(`${base}/api/profile/learned`)).json()).toEqual({ learned: facts });
-    expect(planLearned(from, [facts[0]!.text], "", "2026-09-28")).toHaveLength(1);
-
-    failSave = false;
-    const retried = await remove();
-    expect(retried.status).toBe(200);
-    expect(await retried.json()).toEqual({ ok: true, aboutMe: "Handwritten note", learned: [] });
-    expect(planLearned(from, [facts[0]!.text], aboutMe, "2026-09-28")).toEqual([]);
-    expect((await remove()).status).toBe(404);
   });
 
   it("passes wrong methods and near-miss paths to the next handler", async () => {

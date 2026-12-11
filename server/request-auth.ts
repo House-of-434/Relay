@@ -373,6 +373,11 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   // prompt preview stays admin-only — it reveals Relay instructions.
   { methods: ["GET"], path: /^\/api\/bots\/[\w-]+\/soul$/ },
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/soul\/(apply-file|discard-file)$/ },
+  // own About me: the handler binds the owner to the signed-in session, so a
+  // client session can only touch its own profile and learned facts.
+  { methods: ["GET", "PUT"], path: /^\/api\/users\/me\/profile$/ },
+  { methods: ["GET"], path: /^\/api\/users\/me\/profile\/learned$/ },
+  { methods: ["POST"], path: /^\/api\/users\/me\/profile\/learned\/[\w-]+\/remove$/ },
   // configured-or-not booleans; the handler strips the few identifying fields for clients
   { methods: ["GET"], path: /^\/api\/config$/ },
 ];

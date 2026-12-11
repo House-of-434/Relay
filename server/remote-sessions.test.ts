@@ -536,7 +536,7 @@ describe("pairing", () => {
       expect(config).not.toHaveProperty("browserProfiles");
     }
     function expectAdminConfig(config: any) {
-      expect(config.profile).toEqual({ name: "Updated fixture", email: "updated-private@example.invalid", aboutMe: "" });
+      expect(config.profile).toEqual({ name: "Updated fixture", email: "updated-private@example.invalid" });
       expect(config).not.toHaveProperty("browserProfiles");
     }
     try {
