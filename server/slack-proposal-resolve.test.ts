@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { resolveSlackProposal, type ProposalResolution, type SlackProposalResolutionDeps } from "./slack-proposal-resolve.ts";
 import type { SlackProposalReceipt } from "./slack-proposal-receipts.ts";
-import { slackThreadId, type SlackOrigin } from "./slack-routed.ts";
+import { legacySlackThreadId, type SlackOrigin } from "./slack-routed.ts";
 import type { OptionCardData } from "../shared/wire.ts";
 
 const OWNER = "22222222-2222-4222-8222-222222222222";
@@ -16,7 +16,8 @@ const ORIGIN: SlackOrigin = {
   email: "bob@example.test",
   slackUserId: "U1",
 };
-const THREAD = slackThreadId(ORIGIN.teamId, ORIGIN.channelId, ORIGIN.rootTs, OWNER);
+// The receipt-less fallback locates cards by the pre-front-door thread id.
+const THREAD = legacySlackThreadId(ORIGIN.teamId, ORIGIN.channelId, ORIGIN.rootTs, OWNER);
 
 function proposalCard(overrides: Partial<OptionCardData> = {}): OptionCardData {
   return {

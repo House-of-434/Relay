@@ -18,7 +18,7 @@ import { canAccessTeam } from "./peer-roster.ts";
 import { composeSoul, Store, toWireTask, type BotRecord } from "./store.ts";
 import type { TeamSetupRequest } from "../shared/team-setup.ts";
 import { SECTION_CONTEXTS_FILE, readSectionContext, writeSectionContext } from "./section-context.ts";
-import { RELAY_AGENT_SEEDS } from "./relay-agents.ts";
+import { CHIEF_SEED, RELAY_AGENT_SEEDS } from "./relay-agents.ts";
 import { TASK_WORKSPACES_DIR, workspaceDir } from "./workspace.ts";
 
 const selection = (): ModelSelection => ({ instanceId: "claude", model: "claude-sonnet-5" });
@@ -1315,6 +1315,89 @@ describe("Store", () => {
     store.deleteBot(curator.id);
     expect(store.seedRelayAgentsForOwner("owner-a", RELAY_AGENT_SEEDS).map((bot) => bot.relayAgent)).toEqual(["curator"]);
     expect(store.bots.filter((bot) => bot.ownerUserId === "owner-a" && bot.relayAgent)).toHaveLength(3);
+  });
+
+  it("seeds the default Chief once, as an ordinary chief with the shipped soul as its base", () => {
+    const store = new Store(selection);
+    const chief = store.seedChiefForOwner("owner-a", CHIEF_SEED);
+    expect(chief.name).toBe("Chief");
+    expect(chief.title).toBe("Chief of Staff");
+    expect(chief.chiefOfStaff).toBe(true);
+    expect(chief.relayAgent).toBeUndefined();
+    expect(chief.section).toBeUndefined();
+    expect(chief.soul).toBe(CHIEF_SEED.soul);
+    expect(chief.spirit).toBe("");
+    expect(chief.composio).toBe(false);
+    expect(chief.approvalMode).toBe("auto");
+    expect(chief.ownerUserId).toBe("owner-a");
+
+    // Idempotent: a second call returns the same bot and creates nothing.
+    expect(store.seedChiefForOwner("owner-a", CHIEF_SEED).id).toBe(chief.id);
+    expect(store.bots.filter((bot) => bot.ownerUserId === "owner-a" && bot.chiefOfStaff)).toHaveLength(1);
+    const reloaded = new Store(selection);
+    expect(reloaded.seedChiefForOwner("owner-a", CHIEF_SEED).id).toBe(chief.id);
+    expect(reloaded.bots.filter((bot) => bot.ownerUserId === "owner-a")).toHaveLength(1);
+  });
+
+  it("seeds no second Chief over an existing General chief, and never demotes it", async () => {
+    const store = new Store(selection);
+    const mine = store.createBot({ name: "My chief" }, { ownerUserId: "owner-a" });
+    store.setChiefOfStaff(mine.id);
+    // Even a chief that could not coordinate (hidden here as the extreme)
+    // is the owner's chief for seeding purposes: no creation, no demotion.
+    store.patchBot(mine.id, { hidden: true });
+    const result = store.seedChiefForOwner("owner-a", CHIEF_SEED);
+    expect(result.id).toBe(mine.id);
+    expect(store.bot(mine.id)?.chiefOfStaff).toBe(true);
+    expect(store.bots.filter((bot) => bot.ownerUserId === "owner-a")).toHaveLength(1);
+
+    // Concurrent callers (two Slack messages at once) still seed one chief.
+    const [a, b] = await Promise.all([
+      Promise.resolve().then(() => store.seedChiefForOwner("owner-b", CHIEF_SEED)),
+      Promise.resolve().then(() => store.seedChiefForOwner("owner-b", CHIEF_SEED)),
+    ]);
+    expect(a.id).toBe(b.id);
+    expect(store.bots.filter((bot) => bot.ownerUserId === "owner-b" && bot.chiefOfStaff)).toHaveLength(1);
+    // Seeding one owner's chief does not demote another owner's.
+    expect(store.bot(mine.id)?.chiefOfStaff).toBe(true);
+  });
+
+  it("re-seeds Chief after the seeded one is deleted, and keeps a person's spirit when the shipped soul moves", () => {
+    const store = new Store(selection);
+    const chief = store.seedChiefForOwner("owner-a", CHIEF_SEED);
+    store.setSpirit(chief.id, "Mine.");
+    const moved = store.seedChiefForOwner("owner-a", { ...CHIEF_SEED, soul: "A newer Chief default." });
+    expect(moved.id).toBe(chief.id);
+    expect(store.bot(chief.id)?.soul).toBe("A newer Chief default.");
+    expect(store.bot(chief.id)?.spirit).toBe("Mine.");
+
+    store.deleteBot(chief.id);
+    const reseeded = store.seedChiefForOwner("owner-a", CHIEF_SEED);
+    expect(reseeded.id).not.toBe(chief.id);
+    expect(reseeded.chiefOfStaff).toBe(true);
+    expect(store.bots.filter((bot) => bot.ownerUserId === "owner-a" && bot.chiefOfStaff)).toHaveLength(1);
+  });
+
+  it("re-elects a demoted seeded Chief instead of minting Chief (Relay), and never over a sitting chief", () => {
+    const store = new Store(selection);
+    const chief = store.seedChiefForOwner("owner-a", CHIEF_SEED);
+    // The person elects their own chief: the seeded one is demoted, and
+    // seeding leaves the person's chief and the demoted bot both alone.
+    const mine = store.createBot({ name: "My chief" }, { ownerUserId: "owner-a" });
+    store.setChiefOfStaff(mine.id);
+    expect(store.bot(chief.id)?.chiefOfStaff).toBe(false);
+    const count = store.bots.length;
+    expect(store.seedChiefForOwner("owner-a", CHIEF_SEED).id).toBe(mine.id);
+    expect(store.bots).toHaveLength(count);
+    expect(store.bot(chief.id)?.chiefOfStaff).toBe(false);
+    // The person's chief goes away: the seeded bot takes the seat back —
+    // same bot, no "Chief (Relay)" duplicate.
+    store.setChiefOfStaff(null);
+    const back = store.seedChiefForOwner("owner-a", CHIEF_SEED);
+    expect(back.id).toBe(chief.id);
+    expect(back.chiefOfStaff).toBe(true);
+    expect(back.name).toBe("Chief");
+    expect(store.bots).toHaveLength(count);
   });
 
   it("moves an owned bot to its user root and clears legacy task folders on reload", () => {

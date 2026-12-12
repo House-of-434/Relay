@@ -178,10 +178,15 @@ const mintCapability = async (botId: string, threadId: string): Promise<string> 
 };
 
 const hideSeededBot = async () => {
-  // the owner's seeded agents would otherwise join the unsectioned team and
-  // make the roster and listing assertions depend on install order
-  const seeded = (await api("GET", "/api/bots?messages=0")).body.bots.filter((bot: any) => bot.relayAgent);
-  for (const bot of seeded) await api("PATCH", `/api/bots/${bot.id}`, { hidden: true });
+  // the owner's seeded agents (and the seeded Chief, which carries no
+  // relayAgent role) would otherwise join the unsectioned team and make the
+  // roster and listing assertions depend on install order
+  const seeded = (await api("GET", "/api/bots?messages=0")).body.bots.filter((bot: any) => bot.relayAgent || bot.chiefOfStaff);
+  for (const bot of seeded) {
+    // A sitting chief cannot be hidden until another bot takes the seat;
+    // demoting it in the same patch is the API's sanctioned way out.
+    await api("PATCH", `/api/bots/${bot.id}`, bot.chiefOfStaff ? { chiefOfStaff: false, hidden: true } : { hidden: true });
+  }
 };
 
 const peerNames = async (selfId: string, token: string) => {

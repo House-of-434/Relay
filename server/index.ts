@@ -168,7 +168,7 @@ import { decodeGeneratedImage } from "./generated-image.ts";
 import { bindRelayMcpForBot, relaySigningOwner, relayToolMcpServer, relayToolProxySpec, signedActorContext } from "./relay-mcp.ts";
 import { callConfirmedRelayTool, confirmedMeetLink, ConnectorActionError, connectorActionDisplay, connectorActionToolArgs, PendingConnectorActions } from "./connector-actions.ts";
 import { PendingResearchJobs, ResearchJobError, researchDisplay } from "./research-jobs.ts";
-import { RELAY_AGENT_SEEDS, relaySharedWorkspaceEnabled } from "./relay-agents.ts";
+import { CHIEF_SEED, RELAY_AGENT_SEEDS, relaySharedWorkspaceEnabled } from "./relay-agents.ts";
 import {
   BROWSER_TAKEOVER_TTL_MS,
   ToolLayerTakeoverClient,
@@ -555,6 +555,7 @@ import {
   type SlackProposalResolutionDeps,
 } from "./slack-proposal-resolve.ts";
 import { readSlackProposalReceipt, recordSlackProposalReceipt, settleSlackProposalReceipt } from "./slack-proposal-receipts.ts";
+import { mercuryBotId, pickSlackChief } from "./slack-work-bot.ts";
 import { questionChoices } from "../shared/ask-question.ts";
 import { createPortalSessionRoutes } from "./routes/portal-session.ts";
 import { createScribeJoinRoutes } from "./routes/scribe-join.ts";
@@ -1255,6 +1256,7 @@ async function ensureUserWorkspace(userId: string): Promise<void> {
   if (!inFlight) {
     inFlight = (async () => {
       store.seedRelayAgentsForOwner(userId, RELAY_AGENT_SEEDS);
+      store.seedChiefForOwner(userId, CHIEF_SEED);
       if (seedScoutSkillsForOwner(store, userId)) ensuredWorkspaces.add(userId);
     })();
     workspaceSeeding.set(userId, inFlight);
@@ -2109,6 +2111,9 @@ function agentsIntegration(
       // Scout with an initialized workspace may use the read-only Git broker
       // and propose an approval-bound publish.
       RELAY_GITHUB_GIT: githubGit ? "1" : "0",
+      // Only Scout is shown propose_deep_research; the route refuses it for
+      // every other role regardless.
+      RELAY_AGENT_ROLE: store.bot(botId)?.relayAgent ?? "",
       // Voice notes are stripped from server core: never advertise the tool.
       RELAY_VOICE_NOTES: "0",
     },
@@ -6350,7 +6355,11 @@ bus.subscribe((event: RuntimeEvent) => {
           }
         }
         const slackRouted = settledTask?.slackRouted;
-        if (slackRouted && completedTurnId) {
+        // A turn that handed work to a teammate and settled waiting on it has
+        // not finished: its text is an interim narration, not the answer.
+        // Suppress only this user-facing mirror — completion above, the
+        // transcript, and a teammate's own mirrored card are unaffected.
+        if (slackRouted && completedTurnId && !awaitingTeammates) {
           const terminal = store.markTerminalAssistantMessage(event.threadId, completedTurnId);
           const origin = resolveSlackOrigin(store, event.threadId, terminal?.requestMessageId);
           if (origin) {
@@ -8641,22 +8650,37 @@ async function lookupSlackMember(email: string): Promise<SlackMemberLookup> {
   }
 }
 
+/** Engine probe for the Slack front door (slack-work-bot.ts): only a chief
+ * whose engine mounts the agent tools can coordinate anyone. Mercury lookup
+ * is the same module's, so the seeding and read-only paths cannot drift. */
+function slackChiefFor(relayUserId: string): BotRecord | undefined {
+  return pickSlackChief(store.bots, relayUserId, (bot) =>
+    turnInstance(bot)?.adapter.capabilities.agentsMcp === true);
+}
+
+function mercuryForSlack(relayUserId: string): string | undefined {
+  return mercuryBotId(store.bots, relayUserId);
+}
+
+/** The bot a Slack request is addressed to: the Chief of Staff when the
+ * person has a usable one, Mercury otherwise. Seeding here is synchronous
+ * (seedChiefForOwner admits no await between check and elect), so two
+ * messages arriving together still seed exactly one chief per owner. */
 function ensureSlackWorkBot(relayUserId: string): string | undefined {
-  return ensureOwnerMercury(relayUserId)
-    ?? store.bots.find((candidate) => candidate.relayAgent === "mercury" && candidate.ownerUserId === undefined)?.id;
+  store.seedRelayAgentsForOwner(relayUserId, RELAY_AGENT_SEEDS);
+  seedScoutSkillsForOwner(store, relayUserId);
+  store.seedChiefForOwner(relayUserId, CHIEF_SEED);
+  return slackChiefFor(relayUserId)?.id ?? mercuryForSlack(relayUserId);
 }
 
 /** Looks up the authenticated Relay user's own conversation. Deliberately
- * avoids ensureOwnerMercury: a context read must not seed a missing bot. */
+ * avoids the seeding resolvers: a context read must not seed a missing bot. */
 function hasSlackConversation(input: {
   event: { teamId: string; channelId: string; rootTs: string };
   identity: { relayUserId: string };
 }): boolean {
-  const workBotId = store.bots.find(
-    (candidate) => candidate.relayAgent === "mercury" && candidate.ownerUserId === input.identity.relayUserId,
-  )?.id ?? store.bots.find(
-    (candidate) => candidate.relayAgent === "mercury" && candidate.ownerUserId === undefined,
-  )?.id;
+  const workBotId = slackChiefFor(input.identity.relayUserId)?.id ??
+    mercuryForSlack(input.identity.relayUserId);
   if (!workBotId) return false;
   return hasRoutedSlackConversation({
     store,

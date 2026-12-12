@@ -89,6 +89,16 @@ async function withRecoveryFixture(
     await expect.poll(async () => {
       try { return (await fetch(url + "/api/health", { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
     }, { timeout: 20_000 }).toBe(true);
+    // The seeded roster is not part of these scenarios: a failed run reports
+    // to the seeded Chief as an incident turn, and that turn's own recovery
+    // would land in the same backup-prompt log the assertions count. Hide
+    // the seeded agents (and demote-then-hide the seeded Chief, which the
+    // API refuses to hide while it holds the seat) so incidents notify only.
+    const seeded = ((await api("GET", "/api/bots?messages=0")) as { bots: Array<{ id: string; relayAgent?: string; chiefOfStaff?: boolean }> }).bots;
+    for (const bot of seeded) {
+      if (!bot.relayAgent && !bot.chiefOfStaff) continue;
+      await api("PATCH", `/api/bots/${bot.id}`, bot.chiefOfStaff ? { chiefOfStaff: false, hidden: true } : { hidden: true });
+    }
     await check({
       api, control, calls: () => jsonLines(rpcFile), backupPrompts: () => jsonLines(backupFile),
       backupReceipt: () => {

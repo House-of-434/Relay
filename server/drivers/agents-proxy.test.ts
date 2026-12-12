@@ -600,7 +600,8 @@ describe("agents-proxy MCP surface", () => {
       "session_read",
       "list_routines",
       "propose_routine",
-      "propose_deep_research",
+      // No RELAY_AGENT_ROLE=scout in this spawn: only Scout is shown
+      // propose_deep_research (pinned in agents-catalog-wire.test.ts).
       "propose_routine_action",
       "propose_profile",
       "propose_calendar_invite",

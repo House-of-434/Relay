@@ -195,7 +195,8 @@ beforeAll(async () => {
   const room = await api(source, "POST", "/api/groups", { token: source.ownerToken, body: { name: "Launch room", memberIds: [planner.id] } });
   expect(room.status, JSON.stringify(room.body)).toBe(201);
   desktopBots = (await botNames(source, source.ownerToken)).sort();
-  expect(desktopBots).toHaveLength(4);
+  // Three seeded agents, the seeded Chief, and the planner.
+  expect(desktopBots).toHaveLength(5);
   // The secrets really are in the desktop's files, so their absence is proof.
   const saved = readFileSync(join(source.dataDir, "config.json"), "utf8");
   for (const value of [SOURCE_SECRETS.anthropic, SOURCE_SECRETS.tts, SOURCE_SECRETS.box, SOURCE_SECRETS.env]) expect(saved).toContain(value);
@@ -224,7 +225,7 @@ it("moves this computer's bots, chats and rooms to an empty Cloud, which keeps i
 
   const result = await mover().move();
   expect(result, cloud.log.slice(-2000)).toMatchObject({ phase: "done", action: "move", previous: false });
-  expect(result.moved).toMatchObject({ bots: 4, rooms: 1, chats: 1 });
+  expect(result.moved).toMatchObject({ bots: 5, rooms: 1, chats: 1 });
   expect(cloud.boots).toBe(boots + 1);
 
   // The window's session survived the restore and the restart.
@@ -283,14 +284,14 @@ it("backs up a Cloud that has work before replacing it; swapping back keeps what
   expect(result, cloud.log.slice(-2000)).toMatchObject({ phase: "done", previous: true });
   expect((await botNames(cloud, cloud.ownerToken)).sort()).toEqual(desktopBots);
   const status = await api(cloud, "GET", "/api/cloud-move", { token: cloud.ownerToken });
-  expect(status.body.previous).toMatchObject({ bots: 5, rooms: 1 });
+  expect(status.body.previous).toMatchObject({ bots: 6, rooms: 1 });
 
   // Work done on the Cloud after the move is not lost by swapping back.
   await newBot(cloud, "Post-move work", cloud.ownerToken);
   const swapped = await mover().restorePrevious();
   expect(swapped, cloud.log.slice(-2000)).toMatchObject({ phase: "done", action: "restore" });
   expect((await botNames(cloud, cloud.ownerToken)).sort()).toEqual(["Cloud-only bot", ...desktopBots].sort());
-  expect((await api(cloud, "GET", "/api/cloud-move", { token: cloud.ownerToken })).body.previous).toMatchObject({ bots: 5, rooms: 1 });
+  expect((await api(cloud, "GET", "/api/cloud-move", { token: cloud.ownerToken })).body.previous).toMatchObject({ bots: 6, rooms: 1 });
   const again = await mover().restorePrevious();
   expect(again, cloud.log.slice(-2000)).toMatchObject({ phase: "done", action: "restore" });
   expect((await botNames(cloud, cloud.ownerToken)).sort()).toEqual(["Post-move work", ...desktopBots].sort());
@@ -337,7 +338,7 @@ it("refuses a move too big for a Cloud, an upload that is not a backup, and anyo
   expect([401, 403]).toContain((await api(cloud, "GET", "/api/cloud-move", { remote: true })).status);
   // A desktop is not a Cloud home: it never receives a workspace.
   expect((await api(source, "GET", "/api/cloud-move")).status).toBe(404);
-  expect((await api(source, "GET", "/api/cloud-move/estimate", { token: source.ownerToken })).body).toMatchObject({ bots: 4, rooms: 1, chats: 1 });
+  expect((await api(source, "GET", "/api/cloud-move/estimate", { token: source.ownerToken })).body).toMatchObject({ bots: 5, rooms: 1, chats: 1 });
 }, 60_000);
 
 it("a process on the machine (a bot's shell, bare loopback) cannot pair itself as the owner or reach any owner route", async () => {

@@ -1,4 +1,5 @@
 import type { RelayAgentRole } from "../packages/relay-shared/relay-agent.ts";
+import type { MausColor } from "../shared/wire.ts";
 
 export interface RelayAgentSeed {
   role: RelayAgentRole;
@@ -55,6 +56,26 @@ export const RELAY_AGENT_SEEDS: readonly RelayAgentSeed[] = [
     },
   },
 ];
+
+/** The shipped Chief of Staff: the front door a request addressed to Relay
+ * as a whole lands on. Deliberately NOT a RelayAgentSeed — the chief binds
+ * no Tool Layer route, so it stays out of RELAY_AGENT_ROLES and carries no
+ * `relayAgent`; `chiefOfStaff` is the whole mark. Seeded per owner like the
+ * three agents (store.seedChiefForOwner), with the same name-collision
+ * handling, and never created over an existing General chief. */
+export const CHIEF_SEED: {
+  name: string;
+  title: string;
+  description: string;
+  soul: string;
+  color: MausColor;
+} = {
+  name: "Chief",
+  title: "Chief of Staff",
+  description: "Relay as a whole: hand Chief any request and it brings back one answer from Scout, Mercury and Curator.",
+  soul: "You are Chief, Relay's chief of staff and the person's first point of contact. Own the outcome of every request addressed to you: answer what you can yourself, and delegate to the right specialist when the work belongs to them — Scout for research, Mercury for mail and calendar, Curator for briefs. Return one consolidated answer; never narrate who did what or how the work was routed. When a teammate proposes an action that needs the person's approval, the confirmation card is posted in this conversation with working buttons: tell the person to decide on the card, and never restate a plan the card already shows.",
+  color: "purple",
+};
 
 /** Relay is a per-user workspace: the centrally configured roster is the only
  * code path. The RELAY_SHARED_WORKSPACE env flag is gone; removing the now

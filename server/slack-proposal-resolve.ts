@@ -25,7 +25,7 @@
  */
 import { proposalCardView, type ProposalKind } from "../shared/proposal-card.ts";
 import type { OptionCardData } from "../shared/wire.ts";
-import { slackThreadId, type SlackOrigin } from "./slack-routed.ts";
+import { legacySlackThreadId, type SlackOrigin } from "./slack-routed.ts";
 import type { SlackProposalReceipt } from "./slack-proposal-receipts.ts";
 
 /** What a proposal resolver reports once it has claimed (or refused) the
@@ -102,8 +102,9 @@ function locate(
   }
 
   // No receipt (an older card): the card was posted in the Slack-routed
-  // conversation itself, so the deterministic thread id is the right one.
-  const threadId = slackThreadId(decision.teamId, decision.channelId, decision.rootTs, decision.relayUserId);
+  // conversation itself, under the pre-front-door thread id that named no
+  // bot. The bot is then whatever owns that thread, rechecked below.
+  const threadId = legacySlackThreadId(decision.teamId, decision.channelId, decision.rootTs, decision.relayUserId);
   const bot = deps.botByThread(threadId);
   if (!bot) return { ok: false, outcome: { state: "forbidden", label: FORBIDDEN } };
   const routed = deps.slackRouted(bot.id, threadId);

@@ -31,6 +31,9 @@ export interface CatalogProfile {
   /** Scout with an initialized workspace may clone repositories through the
    * Relay Git broker and propose an approval-bound publish. */
   githubGit: boolean;
+  /** Only Scout may propose deep research; every other bot is not shown the
+   * tool at all (and the route still refuses it — this is presentation). */
+  researchProposals: boolean;
   /** Written into start_thread's schema in a coordinating turn. */
   botId: string;
 }
@@ -47,6 +50,7 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     sharedComputers: env.RELAY_SHARED_COMPUTERS_ENABLED === "1",
     cloudHome: env.RELAY_CLOUD_HOME === "1",
     githubGit: env.RELAY_GITHUB_GIT === "1",
+    researchProposals: env.RELAY_AGENT_ROLE === "scout",
     botId: env.RELAY_BOT_ID ?? "",
   };
 }
@@ -925,9 +929,14 @@ function catalogTools(profile: CatalogProfile) {
   const BOT_SCOPED_TOOLS = profile.botId === WATCHER_OPTIONS_CARD_BOT_ID
     ? TOOLS
     : TOOLS.filter((tool) => !WATCHER_TOOL_NAMES.has(tool.name));
-  const AUTHORING_TOOLS = profile.skillAuthoring
+  // propose_deep_research belongs to Scout alone: a bot that cannot use it
+  // is never shown it, so it cannot narrate a proposal it has no way to make.
+  const RESEARCH_TOOLS = profile.researchProposals
     ? BOT_SCOPED_TOOLS
-    : BOT_SCOPED_TOOLS.filter((tool) => !SKILL_TOOL_NAMES.has(tool.name));
+    : BOT_SCOPED_TOOLS.filter((tool) => tool.name !== "propose_deep_research");
+  const AUTHORING_TOOLS = profile.skillAuthoring
+    ? RESEARCH_TOOLS
+    : RESEARCH_TOOLS.filter((tool) => !SKILL_TOOL_NAMES.has(tool.name));
   const SHAREABLE_TOOLS = profile.sharedComputers
     ? AUTHORING_TOOLS
     : AUTHORING_TOOLS.filter((tool) => !SHARED_COMPUTER_TOOL_NAMES.has(tool.name));

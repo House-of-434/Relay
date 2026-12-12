@@ -91,16 +91,30 @@ export class RoutedSlackParentError extends Error {
   }
 }
 
-/** Stable Relay thread id for a Slack conversation. UUIDv5-shaped so a retry
- * or a crash between task creation and the receipt converges. */
-export function slackThreadId(teamId: string, channelId: string, rootTs: string, relayUserId: string): string {
-  const bytes = createHash("sha1")
-    .update(`relay-routed-slack:${teamId}:${channelId}:${rootTs}:${relayUserId}`)
-    .digest();
+function threadIdFromDigest(input: string): string {
+  const bytes = createHash("sha1").update(input).digest();
   bytes[6] = (bytes[6]! & 0x0f) | 0x50;
   bytes[8] = (bytes[8]! & 0x3f) | 0x80;
   const hex = bytes.subarray(0, 16).toString("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+/** Stable Relay thread id for a Slack conversation under one work bot.
+ * The bot is part of the identity: the same Slack thread routed to a
+ * different bot (the Chief front door replacing Mercury) is a different
+ * Relay conversation, with its own transcript — never the old bot's thread
+ * stamped onto the new bot. UUIDv5-shaped so a retry or a crash between
+ * task creation and the receipt converges. */
+export function slackThreadId(teamId: string, channelId: string, rootTs: string, relayUserId: string, workBotId: string): string {
+  return threadIdFromDigest(`relay-routed-slack:${teamId}:${channelId}:${rootTs}:${relayUserId}:${workBotId}`);
+}
+
+/** The pre-front-door thread id, which named only the Slack conversation
+ * and its person. Kept solely so a proposal card posted before receipts
+ * existed can still locate the thread it was posted in (see
+ * slack-proposal-resolve.ts); new conversations never derive it. */
+export function legacySlackThreadId(teamId: string, channelId: string, rootTs: string, relayUserId: string): string {
+  return threadIdFromDigest(`relay-routed-slack:${teamId}:${channelId}:${rootTs}:${relayUserId}`);
 }
 
 export interface ReserveSlackThreadInput {
@@ -127,7 +141,7 @@ export function hasRoutedSlackConversation(input: {
   rootTs: string;
   relayUserId: string;
 }): boolean {
-  const threadId = slackThreadId(input.teamId, input.channelId, input.rootTs, input.relayUserId);
+  const threadId = slackThreadId(input.teamId, input.channelId, input.rootTs, input.relayUserId, input.workBotId);
   const routed = input.store.taskByThread(input.workBotId, threadId)?.slackRouted;
   if (
     !routed ||
@@ -141,8 +155,11 @@ export function hasRoutedSlackConversation(input: {
 }
 
 export function reserveSlackThread(input: ReserveSlackThreadInput): string {
-  const key = `${input.teamId}:${input.channelId}:${input.rootTs}:${input.userId}`;
-  const deterministicThreadId = slackThreadId(input.teamId, input.channelId, input.rootTs, input.userId);
+  // The receipt key carries the work bot with the thread id: a retry for the
+  // same bot resolves to its original thread, and a receipt written for
+  // another bot can never claim this bot's conversation.
+  const key = `${input.teamId}:${input.channelId}:${input.rootTs}:${input.userId}:${input.workBotId}`;
+  const deterministicThreadId = slackThreadId(input.teamId, input.channelId, input.rootTs, input.userId, input.workBotId);
   const routed: SlackOrigin = {
     teamId: input.teamId,
     channelId: input.channelId,

@@ -65,7 +65,9 @@ function profiles(): Record<string, Profile> {
                 RELAY_OWN_THREAD_CREATION: flag(ownThread),
                 RELAY_SKILL_AUTHORING_ENABLED: flag(skills),
                 RELAY_SHARED_COMPUTERS_ENABLED: flag(shared),
-                ...(githubGit ? { RELAY_GITHUB_GIT: "1" } : {}),
+                // Git turns are Scout's, and Scout alone is shown
+                // propose_deep_research.
+                ...(githubGit ? { RELAY_GITHUB_GIT: "1", RELAY_AGENT_ROLE: "scout" } : {}),
               },
             };
           }
@@ -73,6 +75,18 @@ function profiles(): Record<string, Profile> {
       }
     }
   }
+  // The fullest room turn a Scout can speak in: the room family's golden,
+  // and the superset every non-Scout room profile is a subset of.
+  all["room+own-thread+skills+shared+scout"] = {
+    family: "room",
+    env: {
+      RELAY_ROOM_TURN: "1",
+      RELAY_OWN_THREAD_CREATION: "1",
+      RELAY_SKILL_AUTHORING_ENABLED: "1",
+      RELAY_SHARED_COMPUTERS_ENABLED: "1",
+      RELAY_AGENT_ROLE: "scout",
+    },
+  };
   // A Cloud home is one more switch on top of any of these; its fullest
   // profiles are pinned, and differ from their family only where the test
   // below says they may.
@@ -99,30 +113,33 @@ const PROFILES = profiles();
 /** The profile of each family that mounts the most: checked in whole, as
  * readable JSON. Every other profile is a by-name subset of one of these and
  * is pinned by tool names, byte count and sha256 in profiles.json. */
-const FULL = { direct: "direct+skills+shared+github-git", room: "room+own-thread+skills+shared", external: "external" } as const;
+const FULL = { direct: "direct+skills+shared+github-git", room: "room+own-thread+skills+shared+scout", external: "external" } as const;
 
 /** Bytes measured when the budget was last set. A profile may not exceed this
  * by more than 2%, and may not undercut it by more than 2% either: a smaller
  * catalog is the goal, so lock the win in by lowering the number. */
+// Non-Scout profiles dropped by propose_deep_research's tool bytes when
+// only Scout is shown it; their baselines are lowered to lock the win in.
 const BUDGET_BASELINE: Record<string, number> = {
-  "direct": 49565,
+  "direct": 47688,
   "direct+github-git": 51543,
-  "direct+shared": 51310,
+  "direct+shared": 49433,
   "direct+shared+github-git": 53288,
-  "direct+skills": 51491,
+  "direct+skills": 49614,
   "direct+skills+github-git": 53469,
-  "direct+skills+shared": 53236,
+  "direct+skills+shared": 51359,
   "direct+skills+shared+github-git": 55214,
-  "room": 45806,
-  "room+shared": 47551,
-  "room+skills": 47732,
-  "room+skills+shared": 49477,
-  "room+own-thread": 47362,
-  "room+own-thread+shared": 49107,
-  "room+own-thread+skills": 49288,
-  "room+own-thread+skills+shared": 51033,
-  "direct+skills+shared+cloud-home": 53236,
-  "room+own-thread+skills+shared+cloud-home": 51033,
+  "room": 43929,
+  "room+shared": 45674,
+  "room+skills": 45855,
+  "room+skills+shared": 47600,
+  "room+own-thread": 45485,
+  "room+own-thread+shared": 47230,
+  "room+own-thread+skills": 47411,
+  "room+own-thread+skills+shared": 49156,
+  "room+own-thread+skills+shared+scout": 51094,
+  "direct+skills+shared+cloud-home": 51359,
+  "room+own-thread+skills+shared+cloud-home": 49156,
   "external": 3287,
   "external+everything": 3287,
 };
