@@ -1,4 +1,4 @@
-import { google, type calendar_v3, type gmail_v1 } from "googleapis";
+import { google, type calendar_v3, type drive_v3, type gmail_v1 } from "googleapis";
 
 import {
   type GoogleConnectionStore,
@@ -55,12 +55,23 @@ export const GOOGLE_API_SCOPE_CATALOG = Object.freeze({
       currentEventWrite: `${GOOGLE_AUTH_SCOPE}calendar.addons.current.event.write`,
     }),
   }),
+  "google-drive": Object.freeze({
+    full: `${GOOGLE_AUTH_SCOPE}drive`,
+    read: `${GOOGLE_AUTH_SCOPE}drive.readonly`,
+    file: `${GOOGLE_AUTH_SCOPE}drive.file`,
+    metadata: `${GOOGLE_AUTH_SCOPE}drive.metadata`,
+    metadataRead: `${GOOGLE_AUTH_SCOPE}drive.metadata.readonly`,
+  }),
 } as const);
 
 type ScopeLeaf<T> = T extends string ? T : T extends object ? { [K in keyof T]: ScopeLeaf<T[K]> }[keyof T] : never;
 export type GoogleApiScope = ScopeLeaf<typeof GOOGLE_API_SCOPE_CATALOG>;
-export type GoogleApiClient = gmail_v1.Gmail | calendar_v3.Calendar;
-export type GoogleApiClientFor<Service extends GoogleService> = Service extends "gmail" ? gmail_v1.Gmail : calendar_v3.Calendar;
+export type GoogleApiClient = gmail_v1.Gmail | calendar_v3.Calendar | drive_v3.Drive;
+export type GoogleApiClientFor<Service extends GoogleService> = Service extends "gmail"
+  ? gmail_v1.Gmail
+  : Service extends "google-calendar"
+    ? calendar_v3.Calendar
+    : drive_v3.Drive;
 
 export interface GoogleOAuthClientFactoryOptions {
   clientId: string;
@@ -113,6 +124,7 @@ export interface GoogleApiGatewayOptions {
 const SERVICE_SCOPES: Record<GoogleService, ReadonlySet<string>> = {
   gmail: new Set(flattenScopes(GOOGLE_API_SCOPE_CATALOG.gmail)),
   "google-calendar": new Set(flattenScopes(GOOGLE_API_SCOPE_CATALOG["google-calendar"])),
+  "google-drive": new Set(flattenScopes(GOOGLE_API_SCOPE_CATALOG["google-drive"])),
 };
 
 function flattenScopes(value: string | object): string[] {
@@ -135,6 +147,8 @@ function validateRequiredScopes(service: GoogleService, scopes: readonly GoogleA
  * Callers must pass the user ID from a verified BFF session and choose the
  * operation's required scopes in trusted server code; neither is a model input.
  */
+type GoogleOAuthClient = InstanceType<typeof google.auth.OAuth2>;
+
 export class GoogleApiGateway {
   private readonly connectionStore: GoogleConnectionStore;
   private readonly clients: Record<GoogleService, GoogleServiceClient>;
@@ -149,13 +163,18 @@ export class GoogleApiGateway {
       new google.auth.OAuth2(clientId, clientSecret, redirectUri));
   }
 
-  async withClient<Service extends GoogleService, Result>(
+  /**
+   * Resolve a connection into an authorized client. The refresh-token
+   * rotation listener is installed here once so every operation style —
+   * generated client or a direct REST call that needs a bearer token —
+   * persists Google's replacement token before the caller sees the result.
+   */
+  private async authorizedAuth(
     userId: string,
-    service: Service,
+    service: GoogleService,
     accountId: string,
     requiredScopes: readonly GoogleApiScope[],
-    operation: (client: GoogleApiClientFor<Service>) => Result | Promise<Result>,
-  ): Promise<Result> {
+  ): Promise<{ auth: GoogleOAuthClient; settle: () => Promise<void> }> {
     validateRequiredScopes(service, requiredScopes);
 
     const credential = await this.connectionStore.internalCredentialForAccount(userId, service, accountId);
@@ -199,9 +218,29 @@ export class GoogleApiGateway {
     });
     auth.setCredentials({ refresh_token: credential.refreshToken });
 
+    return {
+      auth,
+      settle: async () => {
+        await pendingPersistence;
+        if (persistenceError) throw persistenceError;
+      },
+    };
+  }
+
+  async withClient<Service extends GoogleService, Result>(
+    userId: string,
+    service: Service,
+    accountId: string,
+    requiredScopes: readonly GoogleApiScope[],
+    operation: (client: GoogleApiClientFor<Service>) => Result | Promise<Result>,
+  ): Promise<Result> {
+    const { auth, settle } = await this.authorizedAuth(userId, service, accountId, requiredScopes);
+
     const client = (service === "gmail"
       ? google.gmail({ version: "v1", auth })
-      : google.calendar({ version: "v3", auth })) as GoogleApiClientFor<Service>;
+      : service === "google-calendar"
+        ? google.calendar({ version: "v3", auth })
+        : google.drive({ version: "v3", auth })) as GoogleApiClientFor<Service>;
 
     let result!: Result;
     let operationFailed = false;
@@ -213,8 +252,38 @@ export class GoogleApiGateway {
       operationError = error;
     }
 
-    await pendingPersistence;
-    if (persistenceError) throw persistenceError;
+    await settle();
+    if (operationFailed) throw operationError;
+    return result;
+  }
+
+  /**
+   * A scoped bearer token for the one Drive operation that cannot use the
+   * generated client: resumable uploads, where the session URI, confirmed
+   * offset and cancellation all have to be controlled by the BFF. The token
+   * never leaves this module.
+   */
+  async withAccessToken<Result>(
+    userId: string,
+    service: GoogleService,
+    accountId: string,
+    requiredScopes: readonly GoogleApiScope[],
+    operation: (accessToken: string) => Promise<Result>,
+  ): Promise<Result> {
+    const { auth, settle } = await this.authorizedAuth(userId, service, accountId, requiredScopes);
+    let result!: Result;
+    let operationFailed = false;
+    let operationError: unknown;
+    try {
+      const response = await auth.getAccessToken();
+      const token = typeof response === "string" ? response : response?.token;
+      if (typeof token !== "string" || !token) throw new Error("Google access token is unavailable");
+      result = await operation(token);
+    } catch (error) {
+      operationFailed = true;
+      operationError = error;
+    }
+    await settle();
     if (operationFailed) throw operationError;
     return result;
   }
