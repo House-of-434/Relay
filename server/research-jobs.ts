@@ -48,6 +48,12 @@ export interface ResearchJob {
   brief: string;
   botId: string;
   threadId: string;
+  /** Conversation the proposal was made in (the person's Slack thread when
+   * the card was mirrored there): the result is relayed back and its owner
+   * woken on completion. Captured at submit time, while the delegating
+   * turn — and its slackMirrorVia — is still live. */
+  sourceThreadId: string | undefined;
+  sourceBotId: string | undefined;
   timeoutMinutes: number | undefined;
   /** What the run is configured to use. The executed report must record
    * the actual provider (and any fallback) in its methodology section. */
@@ -104,6 +110,8 @@ export class PendingResearchJobs {
     idempotencyKey?: unknown;
     botId: string;
     threadId: string;
+    sourceThreadId?: string;
+    sourceBotId?: string;
   }): ResearchJob {
     const parsed = researchProposalSchema.safeParse({
       title: args.title,
@@ -134,6 +142,8 @@ export class PendingResearchJobs {
       brief: parsed.data.brief,
       botId: args.botId,
       threadId: args.threadId,
+      sourceThreadId: args.sourceThreadId,
+      sourceBotId: args.sourceBotId,
       timeoutMinutes: parsed.data.timeoutMinutes,
       requestedProvider: "tinyfish",
       status: "proposed",

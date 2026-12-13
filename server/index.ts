@@ -556,6 +556,7 @@ import {
 } from "./slack-proposal-resolve.ts";
 import { readSlackProposalReceipt, recordSlackProposalReceipt, settleSlackProposalReceipt } from "./slack-proposal-receipts.ts";
 import { mercuryBotId, pickSlackChief } from "./slack-work-bot.ts";
+import { relayResearchResult, researchOutcomeFromTask, researchWorkComing, type ResearchOutcome } from "./research-relay.ts";
 import { questionChoices } from "../shared/ask-question.ts";
 import { createPortalSessionRoutes } from "./routes/portal-session.ts";
 import { createScribeJoinRoutes } from "./routes/scribe-join.ts";
@@ -6374,6 +6375,16 @@ bus.subscribe((event: RuntimeEvent) => {
             }
           }
         }
+        // A finished research execution returns its result to the asking
+        // conversation (research-relay.ts). Skip while more of the run is
+        // still coming — outstanding sub-delegation, a queued follow-up, a
+        // parked wake — so only the final answer relays, exactly once.
+        if (settledTask?.openedBy?.sourceThreadId && bot && !awaitingTeammates &&
+          !hasQueuedSteeredMessages(bot.id, event.threadId) && !pendingDelegationWakes.has(event.threadId)) {
+          const decided = researchOutcomeFromTask(store, event.threadId);
+          relayResultForTask(settledTask, decided.ok ? decided
+            : { ok: false, reason: event.stopReason?.trim() || decided.reason });
+        }
         void digestSettled.finally(() => settleDirectTurn(true));
       } else if (group && speaker) {
         // Room/goal turns run on a shared thread, but their spend still counts
@@ -6566,6 +6577,26 @@ function wakeDelegationSource(source: BotRecord, threadId: string, targetName: s
     return;
   }
   dispatchDelegationWake(source.id, threadId, targetName, failureReason, routineRunId, false, attachments);
+}
+
+/** Return a finished deep-research result to the conversation that asked
+ * for it (research-relay.ts): append into that thread and wake its bot
+ * through the normal delegation wake, so a Slack-routed source thread
+ * answers the person exactly once. */
+function relayResultForTask(task: Parameters<typeof relayResearchResult>[1], outcome: ResearchOutcome): boolean {
+  return relayResearchResult({
+    store,
+    wake: (sourceBotId, sourceThreadId, targetName, failureReason) => {
+      const source = store.bot(sourceBotId);
+      if (source) wakeDelegationSource(source, sourceThreadId, targetName, failureReason);
+    },
+    notifyGone: (botId, threadId, outcome) => {
+      const bot = store.bot(botId);
+      if (!bot) return;
+      notify(buildNotification(outcome.ok ? "done" : "turn-failed", bot, threadId,
+        outcome.ok ? outcome.text : `Deep research did not finish: ${outcome.reason}`, { avatarUrl: bot.avatarUrl }));
+    },
+  }, task, outcome);
 }
 
 // ── incidents: a broken run reaches the Chief of Staff ──────────────────
@@ -7186,6 +7217,14 @@ function drainQueuedSends() {
             ok: false,
           },
         });
+        // A research execution that never started publishes no completion:
+        // return its (decided) outcome to the asking conversation here.
+        const failedTask = store.taskByThread(botId, threadId);
+        if (failedTask?.openedBy?.sourceThreadId) {
+          const decided = researchOutcomeFromTask(store, threadId);
+          relayResultForTask(failedTask, decided.ok ? decided
+            : { ok: false, reason: `could not start: ${(err instanceof Error ? err.message : String(err)).slice(0, 160)}` });
+        }
         resolve();
         // M2: only this group left the queue, and a turn that never
         // started publishes no completion to wake the groups behind it.
@@ -7318,10 +7357,17 @@ async function startOrQueueOpenedThread(
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
     store.appendMessage(threadId, {
-      role: "bot",
-      kind: "activity",
+      role: "bot", kind: "activity",
       tool: { name: `error: this thread could not start — ${why.slice(0, 120)}`, ok: false },
     });
+    // Same return leg as the drain catch: an opened research thread whose
+    // first turn was refused still owes its asker an answer.
+    const failedTask = store.taskByThread(botId, threadId);
+    if (failedTask?.openedBy?.sourceThreadId) {
+      const decided = researchOutcomeFromTask(store, threadId);
+      relayResultForTask(failedTask, decided.ok ? decided
+        : { ok: false, reason: `could not start: ${why.slice(0, 160)}` });
+    }
     return { state: "failed", error: why };
   }
 }
@@ -8146,6 +8192,17 @@ async function startTurn(
       if (e instanceof DirectTurnSetupCancelled) {
         settleDirectFollowup(dispatchClaimId, { ok: false, text: e.message });
         opts?.onDispatchError?.(e.message);
+        // Stopped during setup publishes no completion either: relay the
+        // decided outcome (an earlier terminal success still counts),
+        // unless a queued follow-up is about to run a turn of its own.
+        if (ownsLatestGeneration && !hasQueuedSteeredMessages(bot.id, threadId)) {
+          const cancelledTask = store.taskByThread(bot.id, threadId);
+          if (cancelledTask?.openedBy?.sourceThreadId) {
+            const decided = researchOutcomeFromTask(store, threadId);
+            relayResultForTask(cancelledTask, decided.ok ? decided
+              : { ok: false, reason: "turn stopped during setup" });
+          }
+        }
         if (ownsLatestGeneration && threadBusy(bot.id, threadId)) {
           store.setTaskActivity(bot.id, threadId, "idle");
           directTurnBots.delete(threadId);
@@ -11989,7 +12046,12 @@ async function confirmAndStartResearch(
   // Create the thread and claim it with no await between them: the
   // claim is the exactly-once gate, so a double tap or retry can never
   // open a second research thread.
-  const task = store.createTask(bot.id, confirmed.title, false, undefined, { botId: bot.id, name: bot.name, at: Date.now() });
+  const task = store.createTask(bot.id, confirmed.title, false, undefined, {
+    botId: bot.id, name: bot.name, at: Date.now(),
+    // Durable route home for the result (research-relay.ts): survives the
+    // in-memory job registry, so completion can return it exactly once.
+    ...(confirmed.sourceThreadId ? { sourceThreadId: confirmed.sourceThreadId, sourceBotId: confirmed.sourceBotId } : {}),
+  });
   if (!task) return { ok: false, reason: "no-task" };
   const claimed = researchJobs!.start(requestId, task.threadId);
   if (!claimed) {
@@ -15114,6 +15176,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
         let job;
         try {
+          // Capture the route home now, while the delegating turn (and its
+          // slackMirrorVia) is still live: the person's Slack thread, when
+          // this proposal is being mirrored there.
+          const mirrorVia = store.taskByThread(from.id, body.fromThreadId)?.slackMirrorVia;
           job = researchJobs.submit({
             title: body.title,
             brief: body.brief,
@@ -15121,6 +15187,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             idempotencyKey: body.idempotencyKey,
             botId: from.id,
             threadId: body.fromThreadId,
+            sourceThreadId: mirrorVia?.sourceThreadId,
+            sourceBotId: mirrorVia ? store.botByThread(mirrorVia.sourceThreadId)?.id : undefined,
           });
         } catch (error) {
           if (error instanceof ResearchJobError) return json(res, error.status, { error: error.message });
@@ -19954,6 +20022,13 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (!cancelSteeredMessage(bot.id, queueId, bot.threadId)) {
         return json(res, 404, { error: "no such queued message" });
       }
+      // Cancelling the last queued line of a research execution cancels the
+      // run: return its decided outcome (an earlier terminal success still
+      // relays the report) before anything else can claim the route.
+      const cancelledTask = store.taskByThread(bot.id, bot.threadId);
+      if (cancelledTask?.openedBy?.sourceThreadId && !hasQueuedSteeredMessages(bot.id, bot.threadId)) {
+        relayResultForTask(cancelledTask, researchOutcomeFromTask(store, bot.threadId));
+      }
       return json(res, 200, { ok: true });
     }
 
@@ -21647,6 +21722,28 @@ server.listen(PORT, "127.0.0.1", () => {
     }
   } catch (error) {
     console.warn(`[delegations] watch recovery failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  // Research runs lost to the restart: their execution thread carries the
+  // route home in openedBy and has no delegation watch, so nothing above
+  // relays them. One-time sweep, after wake replay: skip only runs whose
+  // EXECUTION thread still has work coming (a restored queued turn, a
+  // delegation watch, or a parked wake targeting it) — a wake parked on
+  // some other thread, the source included, never blocks the relay.
+  for (const bot of store.bots) {
+    for (const task of store.tasks(bot.id)) {
+      if (!task.openedBy?.sourceThreadId) continue;
+      const records = loadDelegationWatches();
+      if (researchWorkComing({
+        queued: hasQueuedSteeredMessages(bot.id, task.threadId),
+        watchTargetsExecution: delegationWatch.has(task.threadId) ||
+          records.watches.some((watch) => watch.targetThreadId === task.threadId),
+        wakeTargetsExecution: pendingDelegationWakes.has(task.threadId) ||
+          records.wakes.some((wake) => wake.threadId === task.threadId),
+      })) continue;
+      const decided = researchOutcomeFromTask(store, task.threadId);
+      relayResultForTask(task, decided.ok || decided.hasTerminal ? decided
+        : { ok: false, reason: "interrupted by a server restart before a result arrived" });
+    }
   }
   setInterval(expireDelegationsNow, DELEGATION_SWEEP_MS).unref();
 });

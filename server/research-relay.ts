@@ -1,0 +1,123 @@
+import type { Store, TaskRecord } from "./store.ts";
+
+/**
+ * Returning a finished deep-research result to the conversation that asked
+ * for it. Confirming a card opens a self-opened execution thread — no
+ * RoomHandoff node, so the delegation report/wake machinery never fires
+ * for it and the report would sit unseen in that thread. This module is
+ * the missing return leg, built from the same pieces a delegated result
+ * uses (peer message in the source thread + wakeDelegationSource):
+ *
+ * - The route is captured durably on the execution task's `openedBy`
+ *   (`sourceThreadId`/`sourceBotId`), copied from the job at confirm time.
+ * - `researchOutcomeFromTask` decides success/failure from the last
+ *   turn-terminal reply (`turnTerminal` + the fold's durable
+ *   `turnSucceeded` patch) — the same decision for the queue-cancel hook
+ *   and the boot sweep, so a success followed by a cancelled follow-up
+ *   still relays the report.
+ * - `relayResearchResult` appends idempotently (stable `sendId` key),
+ *   wakes the source owner through the normal delegation wake (which
+ *   parks durably when the source thread is busy), then clears the route
+ *   so it relays exactly once.
+ */
+
+export type ResearchOutcome =
+  | { ok: true; text: string }
+  | { ok: false; reason: string };
+
+export interface ResearchRelayDeps {
+  store: Store;
+  /** Wake the source conversation's bot, Relay-delegation style. */
+  wake: (sourceBotId: string, sourceThreadId: string, targetName: string, failureReason?: string) => void;
+  /** The source conversation is gone: buzz the person instead. */
+  notifyGone: (botId: string, threadId: string, outcome: ResearchOutcome) => void;
+}
+
+/** Signals, all keyed by the EXECUTION thread, that more of this run is
+ * still coming — relaying now would report an intermediate state. A wake
+ * parked on some other thread (the source's, say) is not a signal. */
+export interface ResearchWorkComingSignals {
+  queued: boolean;
+  watchTargetsExecution: boolean;
+  wakeTargetsExecution: boolean;
+}
+
+export function researchWorkComing(signals: ResearchWorkComingSignals): boolean {
+  return signals.queued || signals.watchTargetsExecution || signals.wakeTargetsExecution;
+}
+
+/** Decide the run's outcome from its last turn-terminal reply: success
+ * only when that reply is marked `turnSucceeded`, failure when it is
+ * marked failed, never-completed when there is no terminal reply at all.
+ * Interim bot text never counts — only the terminal reply does. */
+export function researchOutcomeFromTask(
+  store: Store,
+  threadId: string,
+): ResearchOutcome & { hasTerminal: boolean } {
+  const terminal = [...store.activePath(threadId)].reverse()
+    .find((message) => message.role === "bot" && message.kind === "text" && message.turnTerminal);
+  if (terminal?.turnSucceeded === true && terminal.text) {
+    return { ok: true, text: terminal.text, hasTerminal: true };
+  }
+  if (terminal) {
+    return { ok: false, reason: "the research run ended without a result", hasTerminal: true };
+  }
+  return { ok: false, reason: "the research run never completed", hasTerminal: false };
+}
+
+/** Stable at-most-once key for the relayed message, from the execution
+ * task id: a crash between append and clear re-enters here, finds the
+ * message, and skips the append while still waking and clearing. */
+export function researchRelayKey(executionThreadId: string): string {
+  return `research-relay:${executionThreadId}`;
+}
+
+/**
+ * Relay one finished research run back to its source conversation.
+ * Returns true when a relay happened (or was completed idempotently).
+ * No-op when the task carries no route — every ordinary self-opened
+ * thread, and every run already relayed.
+ */
+export function relayResearchResult(
+  deps: ResearchRelayDeps,
+  task: TaskRecord,
+  outcome: ResearchOutcome,
+): boolean {
+  const { store } = deps;
+  const openedBy = task.openedBy;
+  const sourceThreadId = openedBy?.sourceThreadId;
+  if (!sourceThreadId) return false;
+  const bot = store.botByThread(task.threadId);
+  if (!bot) return false;
+  const clearRoute = () => {
+    // openedBy is not a patchable task field; setTaskOpenedBy is the
+    // server-only stamper for exactly this record.
+    store.setTaskOpenedBy(bot.id, task.threadId, {
+      ...openedBy, sourceThreadId: undefined, sourceBotId: undefined,
+    });
+  };
+  const sourceBot = (openedBy.sourceBotId ? store.bot(openedBy.sourceBotId) : undefined) ??
+    store.botByThread(sourceThreadId);
+  const sourceTask = sourceBot ? store.taskByThread(sourceBot.id, sourceThreadId) : undefined;
+  if (!sourceBot || !sourceTask) {
+    deps.notifyGone(bot.id, task.threadId, outcome);
+    clearRoute();
+    return true;
+  }
+  const key = researchRelayKey(task.threadId);
+  const alreadyAppended = store.messagesFor(sourceThreadId)
+    .some((message) => message.sendId === key);
+  if (!alreadyAppended) {
+    store.appendMessage(sourceThreadId, {
+      role: "bot",
+      kind: "text",
+      text: outcome.ok ? outcome.text : `The deep research "${task.title}" did not finish: ${outcome.reason}`,
+      from: { botId: bot.id, name: bot.name, color: bot.color },
+      sendId: key,
+    });
+  }
+  store.patchTask(sourceBot.id, sourceThreadId, { unread: true });
+  deps.wake(sourceBot.id, sourceThreadId, bot.name, outcome.ok ? undefined : outcome.reason);
+  clearRoute();
+  return true;
+}

@@ -72,6 +72,11 @@ export interface TaskOpenedBy {
    * durable conversation between two bots; "work" closes itself once its
    * result has been reported. */
   kind?: "pair" | "work";
+  /** Conversation that proposed a deep-research run opened in this task:
+   * where the result is relayed back (and its owner woken) on completion.
+   * Cleared once relayed, so it happens exactly once. */
+  sourceThreadId?: string;
+  sourceBotId?: string;
   at: number;
 }
 
