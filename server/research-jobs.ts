@@ -54,6 +54,9 @@ export interface ResearchJob {
    * turn — and its slackMirrorVia — is still live. */
   sourceThreadId: string | undefined;
   sourceBotId: string | undefined;
+  /** Originating Slack request message id captured at proposal creation;
+   * threaded into the completion wake so its reply posts to Slack. */
+  sourceRequestId: string | undefined;
   timeoutMinutes: number | undefined;
   /** What the run is configured to use. The executed report must record
    * the actual provider (and any fallback) in its methodology section. */
@@ -112,6 +115,7 @@ export class PendingResearchJobs {
     threadId: string;
     sourceThreadId?: string;
     sourceBotId?: string;
+    sourceRequestId?: string;
   }): ResearchJob {
     const parsed = researchProposalSchema.safeParse({
       title: args.title,
@@ -144,6 +148,7 @@ export class PendingResearchJobs {
       threadId: args.threadId,
       sourceThreadId: args.sourceThreadId,
       sourceBotId: args.sourceBotId,
+      sourceRequestId: args.sourceRequestId,
       timeoutMinutes: parsed.data.timeoutMinutes,
       requestedProvider: "tinyfish",
       status: "proposed",

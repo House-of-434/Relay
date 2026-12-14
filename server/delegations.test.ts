@@ -850,9 +850,10 @@ describe("delegations survive a restart", () => {
       sourceBotId: "bot-a",
       toBotId: "bot-b",
       toBotName: "Scout",
+      sourceRequestId: "slack-request-1",
       startedAtMs: 1_000,
     });
-    recordDelegationWake("source-1", { botId: "bot-a", targetName: "Scout" });
+    recordDelegationWake("source-1", { botId: "bot-a", targetName: "Scout", requestMessageId: "slack-request-1" });
     // A fresh process reads the same file: no cache, no reset hook needed.
     const loaded = loadDelegationWatches();
     expect(loaded.watches).toEqual([{
@@ -862,9 +863,10 @@ describe("delegations survive a restart", () => {
       sourceBotId: "bot-a",
       toBotId: "bot-b",
       toBotName: "Scout",
+      sourceRequestId: "slack-request-1",
       startedAtMs: 1_000,
     }]);
-    expect(loaded.wakes).toEqual([{ threadId: "source-1", botId: "bot-a", targetName: "Scout" }]);
+    expect(loaded.wakes).toEqual([{ threadId: "source-1", botId: "bot-a", targetName: "Scout", requestMessageId: "slack-request-1" }]);
     expect(findDurableDelegationWatchByTaskId("task-1")?.targetThreadId).toBe("target-1");
     expect(findDurableDelegationWatchByTaskId("nope")).toBeNull();
 

@@ -338,6 +338,7 @@ describe("propose_deep_research", () => {
       },
     ]);
     expect(result.text).toContain("not been applied yet");
+    expect(result.text).toContain("Card id: req-research");
   });
 
   it("continues the turn when the proposal auto-applies with a thread", async () => {

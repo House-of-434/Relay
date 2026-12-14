@@ -39,6 +39,11 @@ export interface DelegationItem {
   /** When the delegation is initiated from a shared channel, mirror the
    * exchange back into that channel instead of creating a pair DM. */
   originatingGroupId?: string;
+  /** Originating Slack request message id, captured when the handoff was
+   * created (see originatingSlackRequestId). Persisted on the item, watch,
+   * receipt and wake so the eventual wake turn can post its reply to the
+   * Slack thread it belongs to — never derived at wake time. */
+  sourceRequestId?: string;
   /** start_thread on a peer: the thread the opener created on the target
    * for this handoff. The target's turn runs THERE, not in whatever the
    * person is looking at, and "busy" means "no free slot" rather than
@@ -104,6 +109,8 @@ export interface DelegationReceipt {
   result?: string;
   /** Explicit artifacts the delegated turn produced for a routed reply. */
   attachments?: DelegationAttachmentRef[];
+  /** Originating Slack request message id captured at creation. */
+  sourceRequestId?: string;
   finishedAt: number;
 }
 
@@ -173,6 +180,8 @@ export interface DelegationWatchRecord {
   toBotName?: string;
   channelId?: string;
   routineRunId?: string;
+  /** Originating Slack request message id captured at delegation creation. */
+  sourceRequestId?: string;
   startedAtMs: number;
 }
 
@@ -185,6 +194,9 @@ export interface DelegationWakeRecord {
   failureReason?: string;
   routineRunId?: string;
   budgetAcquired?: boolean;
+  /** Originating Slack request message id captured at delegation creation,
+   * carried so the replayed wake turn posts to the right Slack request. */
+  requestMessageId?: string;
   /** Artifacts from every pending child result for this source thread. */
   attachments?: DelegationAttachmentRef[];
 }
@@ -241,7 +253,7 @@ function cleanWatchRecord(value: unknown): DelegationWatchRecord | null {
   if (typeof toBotId !== "string" || !toBotId) return null;
   if (typeof startedAtMs !== "number" || !Number.isFinite(startedAtMs)) return null;
   const record: DelegationWatchRecord = { targetThreadId, toBotId, startedAtMs };
-  const optional = ["taskId", "sourceThreadId", "sourceBotId", "toBotName", "channelId", "routineRunId"] as const;
+  const optional = ["taskId", "sourceThreadId", "sourceBotId", "toBotName", "channelId", "routineRunId", "sourceRequestId"] as const;
   for (const field of optional) {
     const entry = value[field];
     if (typeof entry === "string" && entry) record[field] = entry;
@@ -263,6 +275,7 @@ function cleanWakeRecord(value: unknown): DelegationWakeRecord | null {
     ...(typeof failureReason === "string" && failureReason ? { failureReason } : {}),
     ...(typeof routineRunId === "string" && routineRunId ? { routineRunId } : {}),
     ...(budgetAcquired === true ? { budgetAcquired: true as const } : {}),
+    ...(typeof value.requestMessageId === "string" && value.requestMessageId ? { requestMessageId: value.requestMessageId } : {}),
     ...(attachments ? { attachments } : {}),
   };
 }
@@ -373,6 +386,7 @@ export function recordDelegationReceipt(receipt: Omit<DelegationReceipt, "finish
     finishedAt: receipt.finishedAt ?? now,
   };
   if (receipt.result !== undefined) bounded.result = receipt.result.slice(0, RESULT_MAX_CHARS);
+  if (receipt.sourceRequestId) bounded.sourceRequestId = receipt.sourceRequestId;
   const attachments = cleanAttachments(receipt.attachments);
   if (attachments) bounded.attachments = attachments;
   if (receipt.approvalOutcome !== undefined) {
@@ -504,6 +518,9 @@ export function _loadPending(): void {
         if (typeof item.originatingGroupId === "string" && item.originatingGroupId) {
           loaded.originatingGroupId = item.originatingGroupId;
         }
+        if (typeof item.sourceRequestId === "string" && item.sourceRequestId) {
+          loaded.sourceRequestId = item.sourceRequestId;
+        }
         if (typeof item.targetThreadId === "string" && item.targetThreadId) {
           loaded.targetThreadId = item.targetThreadId;
         }
@@ -540,6 +557,9 @@ export function _loadPending(): void {
         if (!Number.isFinite(finishedAt) || now - finishedAt! > RECEIPT_MAX_AGE_MS) continue;
         const receipt: DelegationReceipt = { id, sourceThreadId, toBotId, toBotName, status, finishedAt: finishedAt! };
         if (typeof result === "string") receipt.result = result;
+        if (typeof candidate.sourceRequestId === "string" && candidate.sourceRequestId) {
+          receipt.sourceRequestId = candidate.sourceRequestId;
+        }
         const attachments = cleanAttachments(candidate.attachments);
         if (attachments) receipt.attachments = attachments;
         if (candidate.approvalOutcome === "deny" || candidate.approvalOutcome === "expired" || candidate.approvalOutcome === "cancelled") {
@@ -661,6 +681,7 @@ export function drainDelegations(
     taskId: string,
     sourceBotId: string,
     targetThreadId: string | undefined,
+    sourceRequestId: string | undefined,
   ) => void | Promise<void>,
   /** Terminal failures before dispatch also need to wake the source. A
    * launched peer reports through its provider-turn finalizer instead. */
@@ -686,7 +707,7 @@ export function drainDelegations(
         bus.store.bot(item.sourceBotId);
       if (!from) {
         recordDelegationReceipt({
-          id: item.id,
+          id: item.id, ...(item.sourceRequestId ? { sourceRequestId: item.sourceRequestId } : {}),
           sourceThreadId: threadId,
           toBotId: item.toBotId,
           toBotName: bus.store.bot(item.toBotId)?.name ?? item.toBotId,
@@ -702,7 +723,7 @@ export function drainDelegations(
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error);
         recordDelegationReceipt({
-          id: item.id,
+          id: item.id, ...(item.sourceRequestId ? { sourceRequestId: item.sourceRequestId } : {}),
           sourceThreadId: threadId,
           toBotId: item.toBotId,
           toBotName: bus.store.bot(item.toBotId)?.name ?? item.toBotId,
@@ -785,7 +806,7 @@ function expireDelegation(bus: CommsBus, sourceThreadId: string, item: PendingDe
   const now = Date.now();
   const busyHold = Boolean(target) && busyHoldExpired(item, now) && !isExpired(item, now);
   recordDelegationReceipt({
-    id: item.id,
+    id: item.id, ...(item.sourceRequestId ? { sourceRequestId: item.sourceRequestId } : {}),
     sourceThreadId,
     toBotId: item.toBotId,
     toBotName: name,
@@ -869,7 +890,7 @@ export function discardDelegations(bus: CommsBus, threadId: string): void {
   savePending();
   for (const item of list) {
     recordDelegationReceipt({
-      id: item.id,
+      id: item.id, ...(item.sourceRequestId ? { sourceRequestId: item.sourceRequestId } : {}),
       sourceThreadId: threadId,
       toBotId: item.toBotId,
       toBotName: bus.store.bot(item.toBotId)?.name ?? item.toBotId,
@@ -903,6 +924,7 @@ async function processOne(
     taskId: string,
     sourceBotId: string,
     targetThreadId: string | undefined,
+    sourceRequestId: string | undefined,
   ) => void | Promise<void>,
 ): Promise<"settled" | "requeued" | "dispatched"> {
   let sender = from;
@@ -911,7 +933,7 @@ async function processOne(
   // revoked room membership. Check every retry before writing to its source.
   if (!sourceThreadBelongsToBot(bus.store, sender.id, sourceThreadId)) {
     recordDelegationReceipt({
-      id: item.id,
+      id: item.id, ...(item.sourceRequestId ? { sourceRequestId: item.sourceRequestId } : {}),
       sourceThreadId,
       toBotId: item.toBotId,
       toBotName: target?.name ?? item.toBotId,
@@ -922,7 +944,7 @@ async function processOne(
   }
   if (!target) {
     recordDelegationReceipt({
-      id: item.id,
+      id: item.id, ...(item.sourceRequestId ? { sourceRequestId: item.sourceRequestId } : {}),
       sourceThreadId,
       toBotId: item.toBotId,
       toBotName: item.toBotId,
@@ -977,7 +999,7 @@ async function processOne(
     const currentSender = bus.store.bot(from.id);
     if (!current || !currentSender || !sourceThreadBelongsToBot(bus.store, currentSender.id, sourceThreadId)) {
       recordDelegationReceipt({
-        id: item.id,
+        id: item.id, ...(item.sourceRequestId ? { sourceRequestId: item.sourceRequestId } : {}),
         sourceThreadId,
         toBotId: item.toBotId,
         toBotName: target.name,
@@ -990,7 +1012,7 @@ async function processOne(
     if (verdict !== "allow") {
       const failure = peerApprovalFailure(verdict);
       recordDelegationReceipt({
-        id: item.id,
+        id: item.id, ...(item.sourceRequestId ? { sourceRequestId: item.sourceRequestId } : {}),
         sourceThreadId,
         toBotId: target.id,
         toBotName: target.name,
@@ -1046,7 +1068,7 @@ async function processOne(
   const prefixed = item.targetThreadId
     ? `${item.message}${fileLine}`
     : `[Delegated by @${sender.name}, another bot in this Relay workspace. Do the work and reply directly.]\n\n${item.message}${reasonLine}${fileLine}`;
-  await runTarget(item.toBotId, prefixed, item.depth + 1, sourceThreadId, channel, item.id, sender.id, item.targetThreadId);
+  await runTarget(item.toBotId, prefixed, item.depth + 1, sourceThreadId, channel, item.id, sender.id, item.targetThreadId, item.sourceRequestId);
   return "dispatched";
 }
 
@@ -1117,7 +1139,7 @@ function dropIfThreadGone(
 ): boolean {
   if (!item.targetThreadId || bus.store.taskByThread(target.id, item.targetThreadId)) return false;
   recordDelegationReceipt({
-    id: item.id,
+    id: item.id, ...(item.sourceRequestId ? { sourceRequestId: item.sourceRequestId } : {}),
     sourceThreadId,
     toBotId: target.id,
     toBotName: target.name,
@@ -1161,7 +1183,7 @@ function dropIfUnreachable(
     ? `@${sender.name} and @${target.name} now belong to different sections`
     : `@${sender.name} is no longer allowed to contact @${target.name}`;
   recordDelegationReceipt({
-    id: item.id,
+    id: item.id, ...(item.sourceRequestId ? { sourceRequestId: item.sourceRequestId } : {}),
     sourceThreadId,
     toBotId: target.id,
     toBotName: target.name,

@@ -1,3 +1,5 @@
+import type { ArtifactAttachmentRef } from "./mail-attachments.ts";
+import { artifactCandidatesSince } from "./mail-attachments.ts";
 import type { Store, TaskRecord } from "./store.ts";
 
 /**
@@ -22,15 +24,30 @@ import type { Store, TaskRecord } from "./store.ts";
  */
 
 export type ResearchOutcome =
-  | { ok: true; text: string }
+  | { ok: true; text: string; attachments: ArtifactAttachmentRef[] }
   | { ok: false; reason: string };
 
 export interface ResearchRelayDeps {
   store: Store;
-  /** Wake the source conversation's bot, Relay-delegation style. */
-  wake: (sourceBotId: string, sourceThreadId: string, targetName: string, failureReason?: string) => void;
+  /** Wake the source conversation's bot, Relay-delegation style. The
+   * requestMessageId is the originating Slack request captured at
+   * proposal creation — threaded through parked/boot-replayed wakes so
+   * the wake turn's reply posts to Slack. */
+  wake: (sourceBotId: string, sourceThreadId: string, targetName: string, failureReason?: string, requestMessageId?: string) => void;
   /** The source conversation is gone: buzz the person instead. */
   notifyGone: (botId: string, threadId: string, outcome: ResearchOutcome) => void;
+  /** Record the delegation receipt carrying the run's artifacts, so the
+   * wake turn's reply delivers them exactly like a delegated result.
+   * Called before the wake, even when the relayed message already exists. */
+  recordReceipt?: (receipt: {
+    id: string;
+    sourceThreadId: string;
+    toBotId: string;
+    toBotName: string;
+    status: "done";
+    result: string;
+    attachments: ArtifactAttachmentRef[];
+  }) => void;
 }
 
 /** Signals, all keyed by the EXECUTION thread, that more of this run is
@@ -53,11 +70,17 @@ export function researchWorkComing(signals: ResearchWorkComingSignals): boolean 
 export function researchOutcomeFromTask(
   store: Store,
   threadId: string,
+  attachmentsDir: string,
 ): ResearchOutcome & { hasTerminal: boolean } {
-  const terminal = [...store.activePath(threadId)].reverse()
+  const path = store.activePath(threadId);
+  const terminal = [...path].reverse()
     .find((message) => message.role === "bot" && message.kind === "text" && message.turnTerminal);
   if (terminal?.turnSucceeded === true && terminal.text) {
-    return { ok: true, text: terminal.text, hasTerminal: true };
+    // Artifacts ride from the whole run, not just the final turn: a report
+    // attached before the closing answer turn still belongs to the result.
+    const opening = path.find((message) => message.role === "user" && message.kind === "text");
+    const attachments = artifactCandidatesSince(path, opening?.at ?? 0, attachmentsDir);
+    return { ok: true, text: terminal.text, attachments, hasTerminal: true };
   }
   if (terminal) {
     return { ok: false, reason: "the research run ended without a result", hasTerminal: true };
@@ -93,9 +116,25 @@ export function relayResearchResult(
     // openedBy is not a patchable task field; setTaskOpenedBy is the
     // server-only stamper for exactly this record.
     store.setTaskOpenedBy(bot.id, task.threadId, {
-      ...openedBy, sourceThreadId: undefined, sourceBotId: undefined,
+      ...openedBy, sourceThreadId: undefined, sourceBotId: undefined, sourceRequestId: undefined,
     });
   };
+  // Record the artifact receipt before anything else, even when the
+  // relayed message already exists (crash between append and clear): the
+  // wake turn's reply collects delegated artifacts from it, exactly like
+  // a delegated result — the file rides along without the model having
+  // to attach it from the wrong workspace.
+  if (outcome.ok && outcome.attachments.length > 0) {
+    deps.recordReceipt?.({
+      id: `research:${task.threadId}`,
+      sourceThreadId,
+      toBotId: bot.id,
+      toBotName: bot.name,
+      status: "done",
+      result: outcome.text,
+      attachments: outcome.attachments,
+    });
+  }
   const sourceBot = (openedBy.sourceBotId ? store.bot(openedBy.sourceBotId) : undefined) ??
     store.botByThread(sourceThreadId);
   const sourceTask = sourceBot ? store.taskByThread(sourceBot.id, sourceThreadId) : undefined;
@@ -113,11 +152,16 @@ export function relayResearchResult(
       kind: "text",
       text: outcome.ok ? outcome.text : `The deep research "${task.title}" did not finish: ${outcome.reason}`,
       from: { botId: bot.id, name: bot.name, color: bot.color },
+      ...(outcome.ok && outcome.attachments.length > 0
+        ? { attachments: outcome.attachments.map((attachment) => ({
+            kind: attachment.kind, path: attachment.path, mime: attachment.mimeType, name: attachment.filename,
+          })) }
+        : {}),
       sendId: key,
     });
   }
   store.patchTask(sourceBot.id, sourceThreadId, { unread: true });
-  deps.wake(sourceBot.id, sourceThreadId, bot.name, outcome.ok ? undefined : outcome.reason);
+  deps.wake(sourceBot.id, sourceThreadId, bot.name, outcome.ok ? undefined : outcome.reason, openedBy.sourceRequestId);
   clearRoute();
   return true;
 }

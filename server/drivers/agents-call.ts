@@ -373,8 +373,9 @@ function confirmationResult(r: Json, fallback: string, noun = "routine"): { text
   const completed = completedProposalResult(r, fallback);
   if (completed) return completed;
   const summary = typeof r.summary === "string" && r.summary.trim() ? `\n\n${r.summary.trim()}` : "";
+  const cardId = typeof r.requestId === "string" && r.requestId ? `\nCard id: ${r.requestId}.` : "";
   return {
-    text: `A confirmation card is now visible to the user for ${fallback}.${summary}\n\nThis change has not been applied yet. End this turn and wait for the user to confirm or deny the card; do not claim the ${noun} was created or changed before confirmation.`,
+    text: `A confirmation card is now visible to the user for ${fallback}.${cardId}${summary}\n\nThis change has not been applied yet. End this turn and wait for the user to confirm or deny the card; do not claim the ${noun} was created or changed before confirmation.`,
   };
 }
 

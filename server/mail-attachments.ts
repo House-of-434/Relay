@@ -29,6 +29,7 @@ export interface SettledMailAttachments {
 }
 
 export interface MailAttachmentMessage {
+  at?: number;
   turnId?: string;
   attachments?: ReadonlyArray<{
     kind: string;
@@ -115,6 +116,36 @@ export function artifactCandidatesForTurn(
       if (attachment.kind !== "image" && attachment.kind !== "file" && attachment.kind !== "audio") continue;
       const resolved = resolve(attachment.path);
       if (!resolved.startsWith(attachmentsRoot)) continue;
+      candidates.push({
+        path: resolved,
+        filename: cleanFilename(attachment.name, resolved.split(/[\\/]/).pop() || "attachment"),
+        mimeType: cleanMime(attachment.mime),
+        kind: attachment.kind,
+      });
+    }
+  }
+  return candidates;
+}
+
+/** Every explicit artifact since a point in the thread, confined to the
+ * attachment store and deduped by path. For a multi-turn run (a research
+ * execution that attached its report before the final answer turn) whose
+ * artifacts must all ride the relayed result. */
+export function artifactCandidatesSince(
+  messages: Iterable<MailAttachmentMessage>,
+  sinceAtMs: number,
+  attachmentsDir: string,
+): ArtifactAttachmentRef[] {
+  const candidates: ArtifactAttachmentRef[] = [];
+  const seen = new Set<string>();
+  const attachmentsRoot = `${resolve(attachmentsDir)}${sep}`;
+  for (const message of messages) {
+    if (message.at !== undefined && message.at < sinceAtMs) continue;
+    for (const attachment of message.attachments ?? []) {
+      if (attachment.kind !== "image" && attachment.kind !== "file" && attachment.kind !== "audio") continue;
+      const resolved = resolve(attachment.path);
+      if (!resolved.startsWith(attachmentsRoot) || seen.has(resolved)) continue;
+      seen.add(resolved);
       candidates.push({
         path: resolved,
         filename: cleanFilename(attachment.name, resolved.split(/[\\/]/).pop() || "attachment"),

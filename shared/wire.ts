@@ -77,6 +77,9 @@ export interface TaskOpenedBy {
    * Cleared once relayed, so it happens exactly once. */
   sourceThreadId?: string;
   sourceBotId?: string;
+  /** Originating Slack request message id for a relayed research result:
+   * threaded into the completion wake so its reply posts to Slack. */
+  sourceRequestId?: string;
   at: number;
 }
 

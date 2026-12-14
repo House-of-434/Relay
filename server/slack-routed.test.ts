@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { commandReceipt } from "./commands.ts";
 import { DATA_DIR } from "./config.ts";
 import { closeMessageDb } from "./message-db.ts";
-import { claimSlackThreadOwner, hasRoutedSlackConversation, legacySlackThreadId, readSlackThreadOwner, recordSlackOrigin, reserveSlackThread, resolveSlackOrigin, slackArtifactCutoff, slackThreadId } from "./slack-routed.ts";
+import { claimSlackThreadOwner, hasRoutedSlackConversation, legacySlackThreadId, originatingSlackRequestId, readSlackThreadOwner, recordSlackOrigin, reserveSlackThread, resolveSlackOrigin, slackArtifactCutoff, slackThreadId } from "./slack-routed.ts";
 import { Store } from "./store.ts";
 import type { ModelSelection } from "./contracts.ts";
 
@@ -151,6 +151,31 @@ describe("Slack routed conversation", () => {
 
     expect(() => reserve(store, bot.id, { slackUserId: "U2" }))
       .toThrow(/different person/);
+  });
+
+  it("captures the originating Slack request at creation time, never an app message", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Chief" });
+    const threadId = reserve(store, bot.id);
+    const origin = {
+      teamId: "T1", channelId: "C1", rootTs: "100.1", requestTs: "100.1",
+      userId: "22222222-2222-4222-8222-222222222222", email: "bob@example.test", slackUserId: "U1",
+    };
+    // App-originated first (no Slack receipt): nothing captured.
+    const appMessage = store.appendMessage(threadId, { role: "user", kind: "text", text: "typed in the app" });
+    expect(originatingSlackRequestId(store, threadId)).toBeUndefined();
+    // The Slack request (receipted) becomes the capturable origin.
+    const slackMessage = store.appendMessage(threadId, { role: "user", kind: "text", text: "via Slack" });
+    recordSlackOrigin(slackMessage.id, origin);
+    const captured = originatingSlackRequestId(store, threadId);
+    expect(captured).toBe(slackMessage.id);
+    // A newer Slack message mid-run must not steal the captured routing:
+    // the snapshot taken at creation is what the wake carries.
+    const newer = store.appendMessage(threadId, { role: "user", kind: "text", text: "newer" });
+    recordSlackOrigin(newer.id, { ...origin, requestTs: "101.1" });
+    expect(captured).toBe(slackMessage.id);
+    expect(originatingSlackRequestId(store, threadId)).toBe(newer.id);
+    expect(appMessage.id).not.toBe(captured);
   });
 
   it("resolves an origin from the message or its durable queue id", () => {

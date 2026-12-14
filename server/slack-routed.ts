@@ -237,6 +237,23 @@ export function recordSlackOrigin(key: string, origin: SlackOrigin): void {
   runCommand({ kind: "slack.origin", key }, () => origin);
 }
 
+/** The originating Slack request message id for a thread, captured when a
+ * delegation or research proposal is CREATED: the newest user message that
+ * carries a Slack origin receipt. Captured-then-persisted (never derived
+ * at wake time), so a newer Slack message arriving mid-run cannot steal
+ * the reply routing. App-originated threads have no receipted message and
+ * correctly resolve to undefined — their turns never post to Slack. */
+export function originatingSlackRequestId(store: Store, threadId: string): string | undefined {
+  const messages = store.activePath(threadId);
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
+    if (message.role !== "user" || message.kind !== "text") continue;
+    if (commandReceipt<SlackOrigin>("slack.origin", message.id)?.result) return message.id;
+    if (message.queueId && commandReceipt<SlackOrigin>("slack.origin", message.queueId)?.result) return message.id;
+  }
+  return undefined;
+}
+
 export function slackRoutedFor(task: TaskRecord | null | undefined): SlackOrigin | undefined {
   const routed = task?.slackRouted;
   return routed ? { ...routed } : undefined;

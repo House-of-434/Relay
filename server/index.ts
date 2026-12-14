@@ -547,7 +547,7 @@ import type { SlackAttachmentSource, SlackDeliverableMessage } from "./slack-out
 import { closeSlackPendingQuestion, recordSlackPendingQuestion, type SlackPendingQuestion } from "./slack-pending.ts";
 import { slackOpenUIPrompt } from "./slack-openui.ts";
 import { slackTurnPrompt } from "./slack-prompt.ts";
-import { claimSlackThreadOwner, hasRoutedSlackConversation, readSlackThreadOwner, recordSlackOrigin, reserveSlackThread, resolveSlackOrigin, slackArtifactCutoff, type SlackOrigin } from "./slack-routed.ts";
+import { claimSlackThreadOwner, hasRoutedSlackConversation, originatingSlackRequestId, readSlackThreadOwner, recordSlackOrigin, reserveSlackThread, resolveSlackOrigin, slackArtifactCutoff, type SlackOrigin } from "./slack-routed.ts";
 import { proposalCardView, type ProposalKind } from "../shared/proposal-card.ts";
 import {
   resolveSlackProposal,
@@ -4067,8 +4067,11 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
       if (signal.aborted) { abort(); return; }
       void startTurn(bot.id, turnText, {
         threadId: node.threadId, cardContinuation: true, commsDepth: MAX_COMMS_DEPTH,
-        requestMessageId: directRequestOwners.get(node.threadId)?.generations.has(node.rootId)
-          ? directRequestOwners.get(node.threadId)?.messageId : undefined,
+        // Prefer the request id captured at creation on the root node; the
+        // live-owner lookup remains for nodes minted before it existed.
+        requestMessageId: node.sourceRequestId ??
+          (directRequestOwners.get(node.threadId)?.generations.has(node.rootId)
+            ? directRequestOwners.get(node.threadId)?.messageId : undefined),
         unattended: isUnattended(bot.id, node.threadId),
         mailRouted: Boolean(store.taskByThread(bot.id, node.threadId)?.mailRouted),
         coordination: { id: node.id, resumed, settle: finish },
@@ -6381,7 +6384,7 @@ bus.subscribe((event: RuntimeEvent) => {
         // parked wake — so only the final answer relays, exactly once.
         if (settledTask?.openedBy?.sourceThreadId && bot && !awaitingTeammates &&
           !hasQueuedSteeredMessages(bot.id, event.threadId) && !pendingDelegationWakes.has(event.threadId)) {
-          const decided = researchOutcomeFromTask(store, event.threadId);
+          const decided = researchOutcomeFromTask(store, event.threadId, ATTACHMENTS_DIR);
           relayResultForTask(settledTask, decided.ok ? decided
             : { ok: false, reason: event.stopReason?.trim() || decided.reason });
         }
@@ -6468,6 +6471,8 @@ const delegationWatch = new Map<string, {
   /** Bind a late peer result to the run that requested it, not later user
    * work that happens to reuse that run's execution conversation. */
   routineRunId?: string;
+  /** Originating Slack request captured at delegation creation. */
+  sourceRequestId?: string;
   /** when the delegated turn was dispatched — elapsed time for status checks */
   startedAtMs?: number;
 }>();
@@ -6476,7 +6481,7 @@ const delegationWatch = new Map<string, {
 // fold the result in and answer the user instead of sitting idle. Mirrors
 // the cardContinuation resume pattern used for connector/credential cards.
 const delegationWakeBudget = new DelegationWakeBudget();
-const pendingDelegationWakes = new Map<string, { botId: string; targetName: string; failureReason?: string; routineRunId?: string; budgetAcquired?: boolean; attachments?: DelegationAttachmentRef[] }>();
+const pendingDelegationWakes = new Map<string, { botId: string; targetName: string; failureReason?: string; routineRunId?: string; budgetAcquired?: boolean; attachments?: DelegationAttachmentRef[]; requestMessageId?: string }>();
 
 function activeRoutineRunForThread(threadId: string): RoutineRun | null {
   const run = routines?.runForThread(threadId);
@@ -6487,7 +6492,7 @@ function routineDelegationCanResume(threadId: string, routineRunId?: string): bo
   return !routineRunId || activeRoutineRunForThread(threadId)?.id === routineRunId;
 }
 
-function dispatchDelegationWake(botId: string, threadId: string, targetName: string, failureReason?: string, routineRunId?: string, budgetAcquired = false, inheritedMailAttachments?: readonly DelegationAttachmentRef[]): void {
+function dispatchDelegationWake(botId: string, threadId: string, targetName: string, failureReason?: string, routineRunId?: string, budgetAcquired = false, inheritedMailAttachments?: readonly DelegationAttachmentRef[], requestMessageId?: string): void {
   // The wake is being dispatched: drop its durable record, plus any watch
   // whose delegation already finalized (its receipt exists, so tracking it
   // further would only resurrect settled work on the next boot).
@@ -6511,6 +6516,10 @@ function dispatchDelegationWake(botId: string, threadId: string, targetName: str
     cardContinuation: true,
     unattended: isUnattended(botId, threadId),
     mailRouted: Boolean(store.taskByThread(botId, threadId)?.mailRouted),
+    // The originating Slack request captured at delegation creation: stamps
+    // the wake turn so its reply resolves the Slack origin and posts there.
+    // Absent (app-originated) means no Slack post, as before.
+    ...(requestMessageId ? { requestMessageId } : {}),
     ...(inheritedMailAttachments?.length ? { inheritedMailAttachments: [...inheritedMailAttachments] } : {}),
   })
     .then(() => undefined)
@@ -6527,10 +6536,12 @@ function dispatchDelegationWake(botId: string, threadId: string, targetName: str
         const merged = mergeAttachmentLists(pending?.attachments, inheritedMailAttachments);
         pendingDelegationWakes.set(threadId, {
           botId, targetName, failureReason, routineRunId, budgetAcquired: true,
+          ...(requestMessageId ? { requestMessageId } : {}),
           ...(merged ? { attachments: merged } : {}),
         });
         recordDelegationWake(threadId, {
           botId, targetName, failureReason, routineRunId, budgetAcquired: true,
+          ...(requestMessageId ? { requestMessageId } : {}),
           ...(merged ? { attachments: merged } : {}),
         });
         return;
@@ -6547,7 +6558,7 @@ function dispatchDelegationWake(botId: string, threadId: string, targetName: str
     });
 }
 
-function wakeDelegationSource(source: BotRecord, threadId: string, targetName: string, failureReason?: string, routineRunId?: string, attachments?: readonly DelegationAttachmentRef[]): void {
+function wakeDelegationSource(source: BotRecord, threadId: string, targetName: string, failureReason?: string, routineRunId?: string, attachments?: readonly DelegationAttachmentRef[], requestMessageId?: string): void {
   if (!store.taskByThread(source.id, threadId)) {
     clearDelegationWake(threadId);
     return;
@@ -6561,6 +6572,7 @@ function wakeDelegationSource(source: BotRecord, threadId: string, targetName: s
   // of dropping the handoff. Direct dispatch clears it again on entry.
   recordDelegationWake(threadId, {
     botId: source.id, targetName, failureReason, routineRunId,
+    ...(requestMessageId ? { requestMessageId } : {}),
     ...(attachments?.length ? { attachments: [...attachments] } : {}),
   });
   // Busy? Hold the wake until the source settles, then drain it — the
@@ -6572,11 +6584,12 @@ function wakeDelegationSource(source: BotRecord, threadId: string, targetName: s
     const merged = mergeAttachmentLists(pending?.attachments, attachments);
     pendingDelegationWakes.set(threadId, {
       botId: source.id, targetName, failureReason, routineRunId,
+      ...(requestMessageId ? { requestMessageId } : {}),
       ...(merged ? { attachments: merged } : {}),
     });
     return;
   }
-  dispatchDelegationWake(source.id, threadId, targetName, failureReason, routineRunId, false, attachments);
+  dispatchDelegationWake(source.id, threadId, targetName, failureReason, routineRunId, false, attachments, requestMessageId);
 }
 
 /** Return a finished deep-research result to the conversation that asked
@@ -6586,10 +6599,11 @@ function wakeDelegationSource(source: BotRecord, threadId: string, targetName: s
 function relayResultForTask(task: Parameters<typeof relayResearchResult>[1], outcome: ResearchOutcome): boolean {
   return relayResearchResult({
     store,
-    wake: (sourceBotId, sourceThreadId, targetName, failureReason) => {
+    wake: (sourceBotId, sourceThreadId, targetName, failureReason, requestMessageId) => {
       const source = store.bot(sourceBotId);
-      if (source) wakeDelegationSource(source, sourceThreadId, targetName, failureReason);
+      if (source) wakeDelegationSource(source, sourceThreadId, targetName, failureReason, undefined, undefined, requestMessageId);
     },
+    recordReceipt: (receipt) => recordDelegationReceipt(receipt),
     notifyGone: (botId, threadId, outcome) => {
       const bot = store.bot(botId);
       if (!bot) return;
@@ -6698,7 +6712,7 @@ function drainDelegationWakes(): void {
     // could otherwise requeue after the last idle-release drain has run.
     if (threadBusy(entry.botId, threadId) || botAtThreadCapacity(entry.botId) || activeGroupTurnForBot(entry.botId)) continue;
     pendingDelegationWakes.delete(threadId);
-    dispatchDelegationWake(entry.botId, threadId, entry.targetName, entry.failureReason, entry.routineRunId, entry.budgetAcquired, entry.attachments);
+    dispatchDelegationWake(entry.botId, threadId, entry.targetName, entry.failureReason, entry.routineRunId, entry.budgetAcquired, entry.attachments, entry.requestMessageId);
   }
 }
 
@@ -6706,7 +6720,7 @@ function wakeUndispatchedDelegation(receipt: DelegationReceipt, routineRunId?: s
   const source = store.botByThread(receipt.sourceThreadId);
   if (!source) return;
   markTaskContextExternallyUpdated(source, receipt.sourceThreadId);
-  wakeDelegationSource(source, receipt.sourceThreadId, receipt.toBotName, receipt.result || "the handoff did not run", routineRunId, receipt.attachments);
+  wakeDelegationSource(source, receipt.sourceThreadId, receipt.toBotName, receipt.result || "the handoff did not run", routineRunId, receipt.attachments, receipt.sourceRequestId);
 }
 
 // Provider-native sessions only know about messages produced inside their
@@ -6963,9 +6977,9 @@ function finalizeDelegationWatch(
       // not finish. Idle-checked and burst-capped so a busy source or a
       // re-delegating loop cannot spin up runs.
       if (ok) {
-        wakeDelegationSource(source, watched.sourceThreadId, targetName, undefined, watched.routineRunId, attachments);
+        wakeDelegationSource(source, watched.sourceThreadId, targetName, undefined, watched.routineRunId, attachments, watched.sourceRequestId);
       } else if (!ok) {
-        wakeDelegationSource(source, watched.sourceThreadId, targetName, failureName || "the delegated turn did not finish", watched.routineRunId, attachments);
+        wakeDelegationSource(source, watched.sourceThreadId, targetName, failureName || "the delegated turn did not finish", watched.routineRunId, attachments, watched.sourceRequestId);
       }
     }
   }
@@ -7013,7 +7027,7 @@ bus.subscribe((event: RuntimeEvent) => {
 /** How a drained delegation becomes a real turn on the target. Shared by
  * the settle-time drain and the boot-time drain of what a previous process
  * left queued. */
-const runDelegatedTurn: Parameters<typeof drainDelegations>[3] = (toBotId, rawText, commsDepth, sourceThreadId, channel, taskId, sourceBotId, openedThreadId) => {
+const runDelegatedTurn: Parameters<typeof drainDelegations>[3] = (toBotId, rawText, commsDepth, sourceThreadId, channel, taskId, sourceBotId, openedThreadId, sourceRequestId) => {
     // startTurn REJECTS on an ordinary condition — busy target, deleted bot,
     // unavailable provider. Unhandled, that rejection is fatal to the
     // harness (Node's default), which in the packaged app kills the server
@@ -7046,6 +7060,7 @@ const runDelegatedTurn: Parameters<typeof drainDelegations>[3] = (toBotId, rawTe
         sourceThreadId,
         sourceBotId,
         routineRunId,
+        sourceRequestId,
         startedAtMs: Date.now(),
       });
       // Carry the requester across the hop so auto-confirm/auto-send rules
@@ -7075,6 +7090,7 @@ const runDelegatedTurn: Parameters<typeof drainDelegations>[3] = (toBotId, rawTe
         ...(taskId ? { taskId } : {}),
         ...(sourceThreadId ? { sourceThreadId } : {}),
         ...(sourceBotId ? { sourceBotId } : {}),
+        ...(sourceRequestId ? { sourceRequestId } : {}),
         ...(target?.name ? { toBotName: target.name } : {}),
         ...(channel?.id ? { channelId: channel.id } : {}),
         ...(routineRunId ? { routineRunId } : {}),
@@ -7221,7 +7237,7 @@ function drainQueuedSends() {
         // return its (decided) outcome to the asking conversation here.
         const failedTask = store.taskByThread(botId, threadId);
         if (failedTask?.openedBy?.sourceThreadId) {
-          const decided = researchOutcomeFromTask(store, threadId);
+          const decided = researchOutcomeFromTask(store, threadId, ATTACHMENTS_DIR);
           relayResultForTask(failedTask, decided.ok ? decided
             : { ok: false, reason: `could not start: ${(err instanceof Error ? err.message : String(err)).slice(0, 160)}` });
         }
@@ -7364,7 +7380,7 @@ async function startOrQueueOpenedThread(
     // first turn was refused still owes its asker an answer.
     const failedTask = store.taskByThread(botId, threadId);
     if (failedTask?.openedBy?.sourceThreadId) {
-      const decided = researchOutcomeFromTask(store, threadId);
+      const decided = researchOutcomeFromTask(store, threadId, ATTACHMENTS_DIR);
       relayResultForTask(failedTask, decided.ok ? decided
         : { ok: false, reason: `could not start: ${why.slice(0, 160)}` });
     }
@@ -8198,7 +8214,7 @@ async function startTurn(
         if (ownsLatestGeneration && !hasQueuedSteeredMessages(bot.id, threadId)) {
           const cancelledTask = store.taskByThread(bot.id, threadId);
           if (cancelledTask?.openedBy?.sourceThreadId) {
-            const decided = researchOutcomeFromTask(store, threadId);
+            const decided = researchOutcomeFromTask(store, threadId, ATTACHMENTS_DIR);
             relayResultForTask(cancelledTask, decided.ok ? decided
               : { ok: false, reason: "turn stopped during setup" });
           }
@@ -12050,7 +12066,7 @@ async function confirmAndStartResearch(
     botId: bot.id, name: bot.name, at: Date.now(),
     // Durable route home for the result (research-relay.ts): survives the
     // in-memory job registry, so completion can return it exactly once.
-    ...(confirmed.sourceThreadId ? { sourceThreadId: confirmed.sourceThreadId, sourceBotId: confirmed.sourceBotId } : {}),
+    ...(confirmed.sourceThreadId ? { sourceThreadId: confirmed.sourceThreadId, sourceBotId: confirmed.sourceBotId, sourceRequestId: confirmed.sourceRequestId } : {}),
   });
   if (!task) return { ok: false, reason: "no-task" };
   const claimed = researchJobs!.start(requestId, task.threadId);
@@ -15189,6 +15205,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             threadId: body.fromThreadId,
             sourceThreadId: mirrorVia?.sourceThreadId,
             sourceBotId: mirrorVia ? store.botByThread(mirrorVia.sourceThreadId)?.id : undefined,
+            sourceRequestId: mirrorVia ? originatingSlackRequestId(store, mirrorVia.sourceThreadId) : undefined,
           });
         } catch (error) {
           if (error instanceof ResearchJobError) return json(res, error.status, { error: error.message });
@@ -15593,7 +15610,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           const queued = queueDelegation(
             commsBus,
             from,
-            { toBotId, message, reason: "asked while busy", depth, approvalAlreadyGranted },
+            { toBotId, message, reason: "asked while busy", depth, approvalAlreadyGranted, sourceRequestId: originatingSlackRequestId(store, fromThreadId) },
             MAX_COMMS_DEPTH,
             fromThreadId,
           );
@@ -15764,6 +15781,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             sourceThreadId: fromThreadId,
             sourceBotId: currentFrom.id,
             routineRunId: activeRoutineRunForThread(fromThreadId)?.id,
+            sourceRequestId: originatingSlackRequestId(store, fromThreadId),
           });
           store.appendMessage(fromThreadId, {
             role: "bot",
@@ -15972,7 +15990,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const queued = queueDelegation(
           commsBus,
           from,
-          { toBotId, message, reason, depth, ...(handedFiles.fileIds ? { fileIds: handedFiles.fileIds } : {}) },
+          { toBotId, message, reason, depth, sourceRequestId: originatingSlackRequestId(store, fromThreadId), ...(handedFiles.fileIds ? { fileIds: handedFiles.fileIds } : {}) },
           MAX_COMMS_DEPTH,
           fromThreadId,
         );
@@ -16030,7 +16048,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (!internalCapability.roomCoordination || (source && (source.dm || !source.memberIds.includes(internalSender.id)))) {
           return json(res, 403, { error: "Coordination requires an active chat turn. Finish together already manages its own teammate turns." });
         }
-        const address = { groupId: source?.id, threadId: internalCapability.threadId, botId: internalSender.id };
+        const address = { groupId: source?.id, threadId: internalCapability.threadId, botId: internalSender.id, sourceRequestId: originatingSlackRequestId(store, internalCapability.threadId) };
         const problem = roomHandoffProblem(address);
         if (problem) return json(res, 403, { error: problem });
         if (method === "GET" && path === "/api/internal/room-targets") {
@@ -16482,7 +16500,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const queued = queueDelegation(
           commsBus,
           from,
-          { toBotId: target.id, message, depth, targetThreadId: task.threadId },
+          { toBotId: target.id, message, depth, targetThreadId: task.threadId, sourceRequestId: originatingSlackRequestId(store, fromThreadId) },
           MAX_COMMS_DEPTH,
           fromThreadId,
         );
@@ -20027,7 +20045,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       // relays the report) before anything else can claim the route.
       const cancelledTask = store.taskByThread(bot.id, bot.threadId);
       if (cancelledTask?.openedBy?.sourceThreadId && !hasQueuedSteeredMessages(bot.id, bot.threadId)) {
-        relayResultForTask(cancelledTask, researchOutcomeFromTask(store, bot.threadId));
+        relayResultForTask(cancelledTask, researchOutcomeFromTask(store, bot.threadId, ATTACHMENTS_DIR));
       }
       return json(res, 200, { ok: true });
     }
@@ -21689,7 +21707,7 @@ server.listen(PORT, "127.0.0.1", () => {
     // watch scan below reloads from disk and never replays the same
     // delegation as a failure.
     for (const wake of loadDelegationWatches().wakes) {
-      dispatchDelegationWake(wake.botId, wake.threadId, wake.targetName, wake.failureReason, wake.routineRunId, wake.budgetAcquired, wake.attachments);
+      dispatchDelegationWake(wake.botId, wake.threadId, wake.targetName, wake.failureReason, wake.routineRunId, wake.budgetAcquired, wake.attachments, wake.requestMessageId);
     }
     for (const watch of loadDelegationWatches().watches) {
       if (!watch.taskId) {
@@ -21700,7 +21718,7 @@ server.listen(PORT, "127.0.0.1", () => {
       if (receipt) {
         const source = (watch.sourceBotId ? store.bot(watch.sourceBotId) : undefined) ?? store.botByThread(watch.sourceThreadId ?? "");
         if (source && watch.sourceThreadId) {
-          wakeDelegationSource(source, watch.sourceThreadId, watch.toBotName ?? receipt.toBotName, undefined, watch.routineRunId, receipt.attachments);
+          wakeDelegationSource(source, watch.sourceThreadId, watch.toBotName ?? receipt.toBotName, undefined, watch.routineRunId, receipt.attachments, watch.sourceRequestId ?? receipt.sourceRequestId);
         } else {
           clearDelegationWatch(watch.targetThreadId);
         }
@@ -21714,6 +21732,8 @@ server.listen(PORT, "127.0.0.1", () => {
           watch.toBotName ?? watch.toBotId,
           `The handoff to @${watch.toBotName ?? watch.toBotId} was interrupted by a server restart before a result arrived. Check thread ${watch.targetThreadId} for partial work, then continue it there or re-delegate.`,
           watch.routineRunId,
+          undefined,
+          watch.sourceRequestId,
         );
       } else {
         console.warn(`[delegations] dropping unrecoverable watch for ${watch.targetThreadId}: source thread is gone`);
@@ -21740,7 +21760,7 @@ server.listen(PORT, "127.0.0.1", () => {
         wakeTargetsExecution: pendingDelegationWakes.has(task.threadId) ||
           records.wakes.some((wake) => wake.threadId === task.threadId),
       })) continue;
-      const decided = researchOutcomeFromTask(store, task.threadId);
+      const decided = researchOutcomeFromTask(store, task.threadId, ATTACHMENTS_DIR);
       relayResultForTask(task, decided.ok || decided.hasTerminal ? decided
         : { ok: false, reason: "interrupted by a server restart before a result arrived" });
     }
