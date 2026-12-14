@@ -2,11 +2,13 @@ import { mkdirSync, rmSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { ATTACHMENTS_DIR } from "./attachments.ts";
+import { isContextMessage } from "./context-messages.ts";
 import { DATA_DIR } from "./config.ts";
 import type { ModelSelection } from "./contracts.ts";
 import { closeMessageDb } from "./message-db.ts";
 import {
   relayResearchResult,
+  researchConfirmationText,
   researchOutcomeFromTask,
   researchRelayKey,
   researchWorkComing,
@@ -56,6 +58,17 @@ function fixture() {
     .filter((message) => message.sendId === researchRelayKey(exec.threadId));
   return { store, chief, scout, sourceThreadId, exec, execTask, terminal, deps, wakes, gone, receipts, events, relayed };
 }
+
+describe("research confirmation record", () => {
+  it("is a context message, so the model reads it on the next turn", () => {
+    const text = researchConfirmationText("Robinhood founders");
+    expect(text).toContain("confirmed by the person");
+    expect(text).toContain("Robinhood founders");
+    // Same gate directContext uses: text is read, activity is not.
+    expect(isContextMessage({ kind: "text", text })).toBe(true);
+    expect(isContextMessage({ kind: "activity", text })).toBe(false);
+  });
+});
 
 describe("research outcome decision", () => {
   beforeEach(() => {

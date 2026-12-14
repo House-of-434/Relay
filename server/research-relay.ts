@@ -88,6 +88,14 @@ export function researchOutcomeFromTask(
   return { ok: false, reason: "the research run never completed", hasTerminal: false };
 }
 
+/** The confirmation record written into the asking conversation when the
+ * person confirms a card: a `text` message, because activity chips are not
+ * read as context. Without it a later wake reads the report as work the
+ * person never authorised. */
+export function researchConfirmationText(title: string): string {
+  return `[Deep research confirmed by the person: "${title.trim() || "deep research"}". The investigation is running; its cited report will be delivered here when it finishes.]`;
+}
+
 /** Stable at-most-once key for the relayed message, from the execution
  * task id: a crash between append and clear re-enters here, finds the
  * message, and skips the append while still waking and clearing. */

@@ -195,8 +195,13 @@ export interface DelegationWakeRecord {
   routineRunId?: string;
   budgetAcquired?: boolean;
   /** Originating Slack request message id captured at delegation creation,
-   * carried so the replayed wake turn posts to the right Slack request. */
+   * carried so the replayed wake turn posts to the right Slack request.
+   * Travels together with `prompt`: one wake, one request. */
   requestMessageId?: string;
+  /** A run-specific resume instruction (a finished deep research, say) that
+   * replaces the generic delegation-revival prompt. Sticky: a later generic
+   * wake on the same source thread may not clear it or move the request. */
+  prompt?: string;
   /** Artifacts from every pending child result for this source thread. */
   attachments?: DelegationAttachmentRef[];
 }
@@ -276,6 +281,7 @@ function cleanWakeRecord(value: unknown): DelegationWakeRecord | null {
     ...(typeof routineRunId === "string" && routineRunId ? { routineRunId } : {}),
     ...(budgetAcquired === true ? { budgetAcquired: true as const } : {}),
     ...(typeof value.requestMessageId === "string" && value.requestMessageId ? { requestMessageId: value.requestMessageId } : {}),
+    ...(typeof value.prompt === "string" && value.prompt ? { prompt: value.prompt } : {}),
     ...(attachments ? { attachments } : {}),
   };
 }
@@ -347,15 +353,33 @@ export function clearDelegationWatch(targetThreadId: string): void {
   });
 }
 
+/** Merge a new wake over one already parked for the same source thread.
+ * Attachments accumulate (a second child can settle before the source runs).
+ * The prompt and its request ride together: a research wake replaces a
+ * generic one including its request id; a later generic wake may not clear
+ * the research prompt or move the reply to another Slack request. */
+export function mergeDelegationWake(
+  existing: DelegationWakeRecord | undefined,
+  incoming: DelegationWakeRecord,
+): DelegationWakeRecord {
+  const base = !incoming.prompt && existing?.prompt
+    ? { ...incoming, prompt: existing.prompt, requestMessageId: existing.requestMessageId }
+    : incoming;
+  const attachments = cleanAttachments([
+    ...(existing?.attachments ?? []),
+    ...(incoming.attachments ?? []),
+  ]);
+  return {
+    ...base,
+    ...(base.requestMessageId ? { requestMessageId: base.requestMessageId } : {}),
+    ...(attachments ? { attachments } : {}),
+  };
+}
+
 export function recordDelegationWake(threadId: string, wake: DelegationWakeRecord): void {
   rewriteWatchesFile((_watches, wakes) => {
-    // A second child can settle before the source runs. Keep every pending
-    // artifact for this source turn instead of replacing the earlier wake.
-    const attachments = cleanAttachments([
-      ...(wakes[threadId]?.attachments ?? []),
-      ...(wake.attachments ?? []),
-    ]);
-    wakes[threadId] = { ...wake, ...(attachments ? { attachments } : {}) };
+    const existing = cleanWakeRecord(wakes[threadId]);
+    wakes[threadId] = mergeDelegationWake(existing ?? undefined, wake);
   });
 }
 
@@ -1234,6 +1258,34 @@ export function buildDelegationRevivalPrompt(targetName: string): string {
 /** Same wake for a failed delegated turn: the source must tell the user it
  * did not finish and decide the next step, instead of leaving the failure
  * as a silent chip nobody acts on. */
+/** The resume instruction for a finished (or failed) deep-research run. A
+ * confirmed research is not an unsolicited delegation reply: without this
+ * the source bot reads the report as work it never authorised and refuses
+ * to pass it on. The attachment sentence appears only when one exists. */
+export function buildResearchWakePrompt(input: {
+  title: string;
+  ok: boolean;
+  reason?: string;
+  hasAttachment: boolean;
+}): string {
+  const title = input.title.trim() || "deep research";
+  if (!input.ok) {
+    return [
+      "[The deep research the person confirmed did not finish]",
+      `The investigation "${title}" failed: ${input.reason?.trim() || "it ended without a result"}.`,
+      "Tell the person plainly what failed, in one or two sentences, and say what you did next. Do not claim a report exists and do not re-run it yourself.",
+    ].join("\n\n");
+  }
+  return [
+    "[The deep research the person confirmed has finished]",
+    `The person confirmed the card for "${title}", and the investigation has finished. Its full cited report is now in this conversation.`,
+    "Deliver it: lead with the key findings that answer what was asked, then say the report is available. It was authorised by their confirmation — do not say it ran without confirmation, and do not re-run the research.",
+    ...(input.hasAttachment
+      ? ["The report file is delivered with this reply; do not re-attach it."]
+      : []),
+  ].join("\n\n");
+}
+
 export function buildDelegationFailurePrompt(targetName: string, reason: string): string {
   return [
     "[A delegated task failed]",

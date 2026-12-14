@@ -13,6 +13,7 @@ import type { ModelSelection } from "./contracts.ts";
 import {
   buildDelegationFailurePrompt,
   buildDelegationRevivalPrompt,
+  buildResearchWakePrompt,
   busyHoldCapText,
   clearDelegationWake,
   clearDelegationWatch,
@@ -28,6 +29,7 @@ import {
   findDurableDelegationWatchByTaskId,
   formatDelegationElapsed,
   loadDelegationWatches,
+  mergeDelegationWake,
   pendingDelegationInfo,
   pendingDelegationSnapshot,
   queueDelegation,
@@ -877,6 +879,62 @@ describe("delegations survive a restart", () => {
     expect(loadDelegationWatches().watches).toHaveLength(1);
     clearDelegationWatch("target-1");
     expect(loadDelegationWatches().watches).toEqual([]);
+  });
+
+  it("keeps a research prompt and its request together when a generic wake follows", () => {
+    recordDelegationWake("source-1", {
+      botId: "bot-a", targetName: "Scout", prompt: "RESEARCH RESULT", requestMessageId: "slack-request-1",
+    });
+    // A later generic delegation wakes the same source thread: it must not
+    // clear the research instruction or move the reply to another request.
+    recordDelegationWake("source-1", {
+      botId: "bot-a", targetName: "Writer", requestMessageId: "slack-request-2",
+    });
+    expect(loadDelegationWatches().wakes).toEqual([{
+      threadId: "source-1",
+      botId: "bot-a",
+      targetName: "Writer",
+      prompt: "RESEARCH RESULT",
+      requestMessageId: "slack-request-1",
+    }]);
+  });
+
+  it("lets a research wake replace a generic one, prompt and request riding together", () => {
+    recordDelegationWake("source-1", {
+      botId: "bot-a", targetName: "Writer", requestMessageId: "slack-request-1",
+    });
+    recordDelegationWake("source-1", {
+      botId: "bot-a", targetName: "Scout", prompt: "RESEARCH RESULT", requestMessageId: "slack-request-2",
+    });
+    expect(loadDelegationWatches().wakes).toEqual([{
+      threadId: "source-1",
+      botId: "bot-a",
+      targetName: "Scout",
+      prompt: "RESEARCH RESULT",
+      requestMessageId: "slack-request-2",
+    }]);
+    // The merge rule is the same function both maps use.
+    expect(mergeDelegationWake(
+      { botId: "a", targetName: "Scout", prompt: "P", requestMessageId: "r1" },
+      { botId: "a", targetName: "Writer", requestMessageId: "r2" },
+    )).toMatchObject({ prompt: "P", requestMessageId: "r1" });
+  });
+
+  it("states a research result honestly, and mentions an attachment only when there is one", () => {
+    const bare = buildResearchWakePrompt({ title: "Robinhood founders", ok: true, hasAttachment: false });
+    expect(bare).toContain("confirmed");
+    expect(bare).toContain("Robinhood founders");
+    expect(bare).toContain("do not say it ran without confirmation");
+    expect(bare).not.toContain("attached");
+    expect(bare).not.toContain("delivered with this reply");
+
+    const withFile = buildResearchWakePrompt({ title: "Robinhood founders", ok: true, hasAttachment: true });
+    expect(withFile).toContain("delivered with this reply");
+
+    const failed = buildResearchWakePrompt({ title: "Robinhood founders", ok: false, reason: "provider failed", hasAttachment: false });
+    expect(failed).toContain("did not finish");
+    expect(failed).toContain("provider failed");
+    expect(failed).toContain("Do not claim a report exists");
   });
 
   it("merges pending child artifacts per source wake and persists receipt artifacts", () => {
