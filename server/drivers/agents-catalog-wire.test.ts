@@ -73,6 +73,15 @@ function profiles(): Record<string, Profile> {
       }
     }
   }
+  // A Drive-enabled Mercury turn is one more switch on top of any direct or
+  // room profile. Pin the fullest direct and room profiles with it so the
+  // Drive tool bytes are covered; the rest stay as the no-Drive baseline.
+  for (const base of ["direct+skills+shared+github-git", "room+own-thread+skills+shared"]) {
+    all[`${base}+drive`] = {
+      family: all[base]!.family,
+      env: { ...all[base]!.env, RELAY_GOOGLE_DRIVE: "1" },
+    };
+  }
   // A Cloud home is one more switch on top of any of these; its fullest
   // profiles are pinned, and differ from their family only where the test
   // below says they may.
@@ -99,7 +108,11 @@ const PROFILES = profiles();
 /** The profile of each family that mounts the most: checked in whole, as
  * readable JSON. Every other profile is a by-name subset of one of these and
  * is pinned by tool names, byte count and sha256 in profiles.json. */
-const FULL = { direct: "direct+skills+shared+github-git", room: "room+own-thread+skills+shared", external: "external" } as const;
+const FULL = {
+  direct: "direct+skills+shared+github-git+drive",
+  room: "room+own-thread+skills+shared+drive",
+  external: "external",
+} as const;
 
 /** Bytes measured when the budget was last set. A profile may not exceed this
  * by more than 2%, and may not undercut it by more than 2% either: a smaller
@@ -113,6 +126,7 @@ const BUDGET_BASELINE: Record<string, number> = {
   "direct+skills+github-git": 53469,
   "direct+skills+shared": 53236,
   "direct+skills+shared+github-git": 55214,
+  "direct+skills+shared+github-git+drive": 62380,
   "room": 45806,
   "room+shared": 47551,
   "room+skills": 47732,
@@ -121,6 +135,7 @@ const BUDGET_BASELINE: Record<string, number> = {
   "room+own-thread+shared": 49107,
   "room+own-thread+skills": 49288,
   "room+own-thread+skills+shared": 51033,
+  "room+own-thread+skills+shared+drive": 58199,
   "direct+skills+shared+cloud-home": 53236,
   "room+own-thread+skills+shared+cloud-home": 51033,
   "external": 3287,

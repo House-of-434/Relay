@@ -217,13 +217,13 @@ describe("notion connection", () => {
 describe("connectionViews", () => {
   it("offers every shipped service until one is authenticated", () => {
     const views = connectionViews(CONNECTION_SERVICES, []);
-    expect(views.available.map((service) => service.id)).toEqual(["gmail", "google-calendar"]);
+    expect(views.available.map((service) => service.id)).toEqual(["gmail", "google-calendar", "google-drive"]);
     expect(views.connected).toEqual([]);
   });
 
   it("moves a service to Connected once it has an account", () => {
     const views = connectionViews(CONNECTION_SERVICES, [gmail]);
-    expect(views.available.map((service) => service.id)).toEqual(["google-calendar"]);
+    expect(views.available.map((service) => service.id)).toEqual(["google-calendar", "google-drive"]);
     expect(views.connected.map((service) => service.id)).toEqual(["gmail"]);
     expect(views.accountsByService.get("gmail")).toEqual([gmail]);
   });
@@ -241,7 +241,7 @@ describe("connectionViews", () => {
     // account list, so they reach the same rows through this set.
     const views = connectionViews([...CONNECTION_SERVICES, GITHUB_SERVICE, NOTION_SERVICE], [], "", new Set(["github", "notion"]));
     expect(views.connected.map((service) => service.id)).toEqual(["github", "notion"]);
-    expect(views.available.map((service) => service.id)).toEqual(["gmail", "google-calendar"]);
+    expect(views.available.map((service) => service.id)).toEqual(["gmail", "google-calendar", "google-drive"]);
   });
 
   it("narrows both views by the search text", () => {

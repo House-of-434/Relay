@@ -20,6 +20,17 @@ export const GOOGLE_SERVICE_SCOPES = {
     // widened without the owner reconnecting.
     "https://www.googleapis.com/auth/calendar.events",
   ],
+  "google-drive": [
+    "openid",
+    "https://www.googleapis.com/auth/userinfo.email",
+    // Full Drive is intentional: Relay reads the company Drive and uploads
+    // finished renders into existing folders and shared drives. Google fixes
+    // the consented scope set for the life of the grant, so asking for a
+    // narrower scope now would force every user to reconnect when uploads
+    // ship. The BFF exposes a much narrower operation set than this token
+    // allows; see services/bff/drive-internal.ts.
+    "https://www.googleapis.com/auth/drive",
+  ],
 } as const;
 
 export type GoogleService = keyof typeof GOOGLE_SERVICE_SCOPES;
@@ -44,6 +55,11 @@ export const GOOGLE_SERVICE_REGISTRY = {
     clientSecretEnvironmentVariable: "RELAY_CONN_CALENDAR_CLIENT_SECRET",
     scopes: GOOGLE_SERVICE_SCOPES["google-calendar"],
   },
+  "google-drive": {
+    clientIdEnvironmentVariable: "RELAY_CONN_DRIVE_CLIENT_ID",
+    clientSecretEnvironmentVariable: "RELAY_CONN_DRIVE_CLIENT_SECRET",
+    scopes: GOOGLE_SERVICE_SCOPES["google-drive"],
+  },
 } as const satisfies Record<GoogleService, {
   clientIdEnvironmentVariable: string;
   clientSecretEnvironmentVariable: string;
@@ -56,6 +72,7 @@ export function createGoogleServiceRegistry(
   return {
     gmail: { ...clients.gmail, scopes: GOOGLE_SERVICE_REGISTRY.gmail.scopes },
     "google-calendar": { ...clients["google-calendar"], scopes: GOOGLE_SERVICE_REGISTRY["google-calendar"].scopes },
+    "google-drive": { ...clients["google-drive"], scopes: GOOGLE_SERVICE_REGISTRY["google-drive"].scopes },
   };
 }
 

@@ -79,6 +79,57 @@ async function readJson(req: IncomingMessage, maxBodyBytes: number): Promise<unk
 }
 
 /**
+ * Validate everything except the body. Streaming routes call this so they can
+ * start reading a large octet-stream request without the JSON helper first
+ * draining it into memory.
+ */
+export async function verifyInternalHeaders(
+  req: IncomingMessage,
+  res: ServerResponse,
+  pathname: string,
+  options: InternalRequestOptions,
+  expectedPath: string,
+  contentType: "json" | "binary" = "json",
+): Promise<{ actor: RelayActor } | undefined> {
+  if (pathname !== expectedPath) {
+    req.resume();
+    jsonResponse(res, 404, { error: "not found" });
+    return undefined;
+  }
+  if (!capabilityMatches(req, hash(options.capability))) {
+    req.resume();
+    jsonResponse(res, 401, { error: "unauthorized" });
+    return undefined;
+  }
+  if (req.method !== "POST") {
+    req.resume();
+    res.setHeader("allow", "POST");
+    jsonResponse(res, 405, { error: "method not allowed" });
+    return undefined;
+  }
+  const actualType = headerString(req.headers["content-type"]) ?? "";
+  if (contentType === "json" ? !/^application\/json\b/i.test(actualType) : !/^application\/octet-stream\b/i.test(actualType)) {
+    req.resume();
+    jsonResponse(res, 415, { error: contentType === "json" ? "send the request as JSON" : "send the file as octet-stream" });
+    return undefined;
+  }
+
+  let actor: RelayActor;
+  try {
+    actor = verifyActorAssertion(
+      headerString(req.headers["x-relay-actor-user"]),
+      options.actorSecret,
+      options.now?.() ?? Date.now(),
+    );
+  } catch {
+    req.resume();
+    jsonResponse(res, 401, { error: "unauthorized" });
+    return undefined;
+  }
+  return { actor };
+}
+
+/**
  * Validate an internal request end to end. On any failure the response is
  * written here and `undefined` is returned, so a handler cannot accidentally
  * continue past a failed check. On success the verified actor and parsed body
@@ -91,37 +142,8 @@ export async function verifyInternalRequest(
   options: InternalRequestOptions,
   expectedPath: string,
 ): Promise<VerifiedInternalRequest | undefined> {
-  // Drain so the socket is reusable even when the request is refused.
-  req.resume();
-  if (pathname !== expectedPath) {
-    jsonResponse(res, 404, { error: "not found" });
-    return undefined;
-  }
-  if (!capabilityMatches(req, hash(options.capability))) {
-    jsonResponse(res, 401, { error: "unauthorized" });
-    return undefined;
-  }
-  if (req.method !== "POST") {
-    res.setHeader("allow", "POST");
-    jsonResponse(res, 405, { error: "method not allowed" });
-    return undefined;
-  }
-  if (!/^application\/json\b/i.test(headerString(req.headers["content-type"]) ?? "")) {
-    jsonResponse(res, 415, { error: "send the request as JSON" });
-    return undefined;
-  }
-
-  let actor: RelayActor;
-  try {
-    actor = verifyActorAssertion(
-      headerString(req.headers["x-relay-actor-user"]),
-      options.actorSecret,
-      options.now?.() ?? Date.now(),
-    );
-  } catch {
-    jsonResponse(res, 401, { error: "unauthorized" });
-    return undefined;
-  }
+  const verified = await verifyInternalHeaders(req, res, pathname, options, expectedPath, "json");
+  if (!verified) return undefined;
 
   let body: unknown;
   try {
@@ -131,5 +153,5 @@ export async function verifyInternalRequest(
     return undefined;
   }
 
-  return { actor, body };
+  return { actor: verified.actor, body };
 }
