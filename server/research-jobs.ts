@@ -129,10 +129,19 @@ export class PendingResearchJobs {
 
     this.evictExpired();
     const live = [...this.jobs.values()].filter((job) => job.threadId === args.threadId);
-    // An idempotent resubmit is not new work: return the live job.
+    // An idempotent resubmit is not new work — but only within the same
+    // asking conversation. A proposal made from Slack thread A must not be
+    // reused from thread B: B's card would be invisible and unconfirmable
+    // there, and its confirm would relay the report back to A. Searching
+    // the (key, source thread) pair lets B's retry find B's own card. With
+    // no Slack context there is no source thread to compare, so the
+    // original key-only behaviour stands.
     if (key) {
+      const sourceThreadId = args.sourceThreadId;
       const existing = live.find((job) =>
-        job.idempotencyKey === key && ["proposed", "confirmed", "running"].includes(job.status));
+        job.idempotencyKey === key &&
+        ["proposed", "confirmed", "running"].includes(job.status) &&
+        (sourceThreadId === undefined || job.sourceThreadId === sourceThreadId));
       if (existing) return existing;
     }
     if (live.filter((job) => job.status === "proposed").length >= MAX_PENDING_PER_THREAD) {

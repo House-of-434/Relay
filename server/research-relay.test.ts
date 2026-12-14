@@ -136,6 +136,33 @@ describe("relayResearchResult", () => {
     expect(f.gone).toEqual([]);
   });
 
+  it("relays to the confirming thread only: B gets one report, A gets nothing", () => {
+    const f = fixture();
+    // Two asking conversations for the same research topic (Slack threads A
+    // and B). B confirmed; its execution task carries B as the route.
+    const threadA = f.sourceThreadId; // fixture's asking conversation
+    const threadB = f.store.createTask(f.chief.id, "Slack B", false)!.threadId;
+    const execB = f.store.createTask(f.scout.id, "Deep research: Robinhood founders", false, undefined, {
+      botId: f.scout.id, name: "Scout", sourceThreadId: threadB, sourceBotId: f.chief.id, sourceRequestId: "req-B", at: Date.now(),
+    })!;
+    f.store.appendMessage(execB.threadId, {
+      role: "bot", kind: "text", text: "REPORT B", turnId: "turn-b", turnTerminal: true, turnSucceeded: true,
+    });
+    const relayedIn = (threadId: string) => f.store.messagesFor(threadId)
+      .filter((message) => message.sendId === researchRelayKey(execB.threadId));
+
+    expect(relayResearchResult(f.deps, f.store.taskByThread(f.scout.id, execB.threadId)!, researchOutcomeFromTask(f.store, execB.threadId, ATTACHMENTS_DIR))).toBe(true);
+    expect(relayedIn(threadB)).toHaveLength(1);
+    expect(relayedIn(threadB)[0]?.text).toBe("REPORT B");
+    expect(relayedIn(threadA)).toEqual([]);
+    expect(f.wakes).toEqual([{
+      sourceBotId: f.chief.id, sourceThreadId: threadB, targetName: "Scout", failureReason: undefined, requestMessageId: "req-B",
+    }]);
+    // A second completion/retry in B does not post again.
+    expect(relayResearchResult(f.deps, f.store.taskByThread(f.scout.id, execB.threadId)!, { ok: true, text: "REPORT B", attachments: [] })).toBe(false);
+    expect(relayedIn(threadB)).toHaveLength(1);
+  });
+
   it("a follow-up turn does not relay again", () => {
     const f = fixture();
     f.terminal("REPORT", true);
