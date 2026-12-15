@@ -1086,6 +1086,11 @@ describe("harness HTTP API", () => {
     managedBoatDeleteGate = null;
     const deadline = Date.now() + 15_000;
     let stuck = { bots: [] as string[], groups: [] as string[], computers: [] as string[] };
+    // A clean listing is not proof of quiet: a failed run reports to the
+    // Chief as an incident turn started fire-and-forget (reportIncident),
+    // which registers busy a beat after the settle that raised it. Require
+    // a second clean poll a beat later before calling the drain done.
+    let quietPolls = 0;
     while (Date.now() < deadline) {
       const state = (await api("GET", "/api/bots?messages=0")).body;
       // bot.busy aggregates every task, but a bare interrupt reaches only the
@@ -1104,7 +1109,13 @@ describe("harness HTTP API", () => {
         computers: Object.entries((state.computerControl ?? {}) as Record<string, { held?: boolean }>)
           .filter(([, snapshot]) => snapshot?.held).map(([id]) => id),
       };
-      if (!stuck.bots.length && !stuck.groups.length && !stuck.computers.length) break;
+      if (!stuck.bots.length && !stuck.groups.length && !stuck.computers.length) {
+        quietPolls += 1;
+        if (quietPolls >= 3) break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        continue;
+      }
+      quietPolls = 0;
       for (const id of stuck.groups) await api("POST", `/api/groups/${id}/interrupt`, {}).catch(() => undefined);
       for (const id of stuck.bots) {
         const busyThreads = bots.find((bot) => bot.id === id)?.tasks
@@ -8050,6 +8061,20 @@ describe("instance CLI override API", () => {
   });
 
   it("updates only the configured Claude instance and verifies its version", async () => {
+    // The update refuses while any Claude task runs; a background incident
+    // turn on the Chief (hanging fake engine) can still be settling from an
+    // earlier test, so drain busy threads first and wait for a quiet store.
+    await expect.poll(async () => {
+      const state = (await api("GET", "/api/bots?messages=0")).body;
+      const busy = (state.bots as Array<{ id: string; busy?: boolean; tasks?: Array<{ threadId: string; busy?: boolean }> }>)
+        .filter((bot) => bot.busy);
+      for (const bot of busy) {
+        for (const task of bot.tasks?.filter((candidate) => candidate.busy) ?? []) {
+          await api("POST", `/api/bots/${bot.id}/interrupt`, { threadId: task.threadId }).catch(() => undefined);
+        }
+      }
+      return busy.length;
+    }, { timeout: 10_000 }).toBe(0);
     const res = await api("POST", "/api/instances/claude/claude-update", {});
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ ok: true, version: "2.1.232 (Claude Code)" });

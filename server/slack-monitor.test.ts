@@ -380,6 +380,77 @@ describe("Slack monitor", () => {
     expect(postMessage).not.toHaveBeenCalled();
   });
 
+  it("posts a wake-turn reply with its delegated file exactly once", async () => {
+    const { monitor, uploadFile, postMessage } = makeMonitor();
+    mkdirSync(join(DATA_DIR, "attachments"), { recursive: true });
+    const path = join(DATA_DIR, "attachments", "report.md");
+    writeFileSync(path, "# Report\n");
+    const origin = {
+      teamId: "T1",
+      channelId: "C1",
+      rootTs: "100.1",
+      requestTs: "100.1",
+      userId: OWNER,
+      email: "bob@example.test",
+      slackUserId: "U1",
+    };
+    const reply = {
+      turnId: "wake-turn-1",
+      text: "Research is done — report attached.",
+      origin,
+      attachments: [{
+        kind: "file" as const,
+        path,
+        name: "report.md",
+        mime: "text/markdown",
+        source: { kind: "delegation" as const, delegationId: "research:exec-1", botId: "scout-1", botName: "Scout" },
+      }],
+    };
+    await monitor.enqueueReply(reply);
+    // A replayed settle for the same turn dedupes on the outbox key.
+    await monitor.enqueueReply(reply);
+
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      channel: "C1",
+      threadTs: "100.1",
+      text: expect.stringContaining("Research is done"),
+    }));
+    expect(uploadFile).toHaveBeenCalledTimes(1);
+    expect(uploadFile).toHaveBeenCalledWith(expect.objectContaining({
+      channel: "C1",
+      threadTs: "100.1",
+      filename: "report.md",
+    }));
+  });
+
+  it("posts a later resume turn after a file reply without uploading the file again", async () => {
+    const { monitor, uploadFile, postMessage } = makeMonitor();
+    mkdirSync(join(DATA_DIR, "attachments"), { recursive: true });
+    const path = join(DATA_DIR, "attachments", "report.md");
+    writeFileSync(path, "# Report\n");
+    const origin = {
+      teamId: "T1", channelId: "C1", rootTs: "100.1", requestTs: "100.1",
+      userId: OWNER, email: "bob@example.test", slackUserId: "U1",
+    };
+    // The deliverable turn: text + the report file.
+    await monitor.enqueueReply({
+      turnId: "attach-turn",
+      text: "Report attached.",
+      origin,
+      attachments: [{ kind: "file", path, name: "report.md", mime: "text/markdown", source: { kind: "delegation" } }],
+    });
+    // The resumed turn for the same request carries only its final text; the
+    // fold already dropped the already-delivered receipt, so no files ride it.
+    await monitor.enqueueReply({ turnId: "resume-turn", text: "That run was authorised by your confirmation.", origin });
+
+    expect(postMessage).toHaveBeenCalledTimes(2);
+    expect(uploadFile).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+      text: expect.stringContaining("authorised by your confirmation"),
+    }));
+  });
+
   it("renders a fenced OpenUI program as a Block Kit card", async () => {
     const { monitor, postMessage } = makeMonitor();
 

@@ -72,6 +72,14 @@ export interface TaskOpenedBy {
    * durable conversation between two bots; "work" closes itself once its
    * result has been reported. */
   kind?: "pair" | "work";
+  /** Conversation that proposed a deep-research run opened in this task:
+   * where the result is relayed back (and its owner woken) on completion.
+   * Cleared once relayed, so it happens exactly once. */
+  sourceThreadId?: string;
+  sourceBotId?: string;
+  /** Originating Slack request message id for a relayed research result:
+   * threaded into the completion wake so its reply posts to Slack. */
+  sourceRequestId?: string;
   at: number;
 }
 

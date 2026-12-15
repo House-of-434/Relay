@@ -37,6 +37,25 @@ describe("research job proposals", () => {
     expect(first.status).toBe("proposed");
   });
 
+  it("reuses a live job only when the idempotency key and source thread both match", () => {
+    const pending = jobs();
+    const a = pending.submit({ ...PROPOSAL, idempotencyKey: "key-1", botId: BOT, threadId: THREAD, sourceThreadId: "thread-A" });
+    // Asking again from a different Slack thread must be its own card: the
+    // old job stays where it is, and B's retry finds B.
+    const b = pending.submit({ ...PROPOSAL, idempotencyKey: "key-1", botId: BOT, threadId: THREAD, sourceThreadId: "thread-B" });
+    expect(b.researchId).not.toBe(a.researchId);
+    expect(b.sourceThreadId).toBe("thread-B");
+    expect(a.status).toBe("proposed");
+    // Retrying in B returns B's job, never A's.
+    const retry = pending.submit({ ...PROPOSAL, idempotencyKey: "key-1", botId: BOT, threadId: THREAD, sourceThreadId: "thread-B" });
+    expect(retry.researchId).toBe(b.researchId);
+    expect(retry.researchId).not.toBe(a.researchId);
+    // Without Slack context there is no source thread to compare: the
+    // original key-only behaviour is unchanged.
+    const noContext = pending.submit({ ...PROPOSAL, idempotencyKey: "key-1", botId: BOT, threadId: THREAD });
+    expect(noContext.researchId).toBe(a.researchId);
+  });
+
   it("caps pending proposals per thread", () => {
     const pending = jobs();
     for (let i = 0; i < 10; i++) {

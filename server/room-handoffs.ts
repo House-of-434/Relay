@@ -13,10 +13,13 @@ const nodeSchema = z.object({
   executions: z.number().int().nonnegative().default(0), startedAt: z.number().optional(),
   lastProgressAt: z.number().optional(),
   approvalGranted: z.boolean().default(false),
+  /** Originating Slack request message id, captured at creation on the
+   * root node and carried to its resume turn so the reply posts back. */
+  sourceRequestId: z.string().optional(),
   kind: z.enum(["work", "assignment"]).default("work"),
 });
 export type RoomHandoff = z.infer<typeof nodeSchema>;
-export type RoomAddress = Pick<RoomHandoff, "groupId" | "threadId" | "botId">;
+export type RoomAddress = Pick<RoomHandoff, "groupId" | "threadId" | "botId" | "sourceRequestId">;
 export const ROOM_HANDOFF_LIMITS = { depth: 4, requests: 24, executions: 48, lifetimeMs: 30 * 60_000, minRunwayMs: 10 * 60_000, queueMs: 60 * 60_000, hardCapMs: 4 * 60 * 60_000 };
 /** Renders elapsed milliseconds as whole minutes, or seconds under one minute. */
 const duration = (ms: number) => ms >= 60_000 ? `${Math.floor(ms / 60_000)}m` : `${Math.floor(ms / 1000)}s`;

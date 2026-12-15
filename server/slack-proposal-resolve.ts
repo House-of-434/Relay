@@ -9,9 +9,10 @@
  * Consume-once, explicitly:
  *   - The conversation the card belongs to is read from the mirror receipt
  *     written when the card was posted (a teammate's proposal lives in the
- *     teammate's thread, not the Slack-routed one). Without a receipt the
- *     Slack root is resolved the old way. Nothing on the wire names a thread
- *     or an owner.
+ *     teammate's thread, not the Slack-routed one). A card with no receipt
+ *     (posted before receipts existed, or aged out) is no longer open:
+ *     there is no legacy thread derivation to locate it by. Nothing on the
+ *     wire names a thread or an owner.
  *   - The receipt must match the click's workspace, conversation, root and
  *     person, or the click is refused.
  *   - The card must still be open (`proposalCardView` returns undefined for
@@ -25,7 +26,6 @@
  */
 import { proposalCardView, type ProposalKind } from "../shared/proposal-card.ts";
 import type { OptionCardData } from "../shared/wire.ts";
-import { slackThreadId, type SlackOrigin } from "./slack-routed.ts";
 import type { SlackProposalReceipt } from "./slack-proposal-receipts.ts";
 
 /** What a proposal resolver reports once it has claimed (or refused) the
@@ -47,9 +47,9 @@ export interface SlackProposalDecision {
 
 export interface SlackProposalResolutionDeps {
   botByThread(threadId: string): { id: string; name: string } | undefined;
-  slackRouted(botId: string, threadId: string): SlackOrigin | undefined;
   /** Where the card was mirrored. Undefined for a card posted before the
-   * receipt existed (or one whose receipt aged out). */
+   * receipt existed (or one whose receipt aged out): the click is then
+   * reported no longer open. */
   proposalFor(kind: ProposalKind, requestId: string): SlackProposalReceipt | undefined;
   cardFor(threadId: string, requestId: string, kind: ProposalKind): OptionCardData | undefined;
   /** Claim the proposal. Must not await before claiming. `actorUserId` is the
@@ -101,23 +101,9 @@ function locate(
     return { ok: true, threadId: receipt.threadId, bot };
   }
 
-  // No receipt (an older card): the card was posted in the Slack-routed
-  // conversation itself, so the deterministic thread id is the right one.
-  const threadId = slackThreadId(decision.teamId, decision.channelId, decision.rootTs, decision.relayUserId);
-  const bot = deps.botByThread(threadId);
-  if (!bot) return { ok: false, outcome: { state: "forbidden", label: FORBIDDEN } };
-  const routed = deps.slackRouted(bot.id, threadId);
-  if (
-    !routed ||
-    routed.teamId !== decision.teamId ||
-    routed.channelId !== decision.channelId ||
-    routed.rootTs !== decision.rootTs ||
-    routed.userId !== decision.relayUserId ||
-    routed.slackUserId !== decision.slackUserId
-  ) {
-    return { ok: false, outcome: { state: "forbidden", label: FORBIDDEN } };
-  }
-  return { ok: true, threadId, bot };
+  // No receipt (a pre-receipt card, or one whose receipt aged out): there
+  // is no legacy derivation to locate it by, so the card is no longer open.
+  return { ok: false, outcome: { state: "unavailable", label: NO_LONGER_OPEN } };
 }
 
 export async function resolveSlackProposal(

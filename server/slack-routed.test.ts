@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { commandReceipt } from "./commands.ts";
 import { DATA_DIR } from "./config.ts";
 import { closeMessageDb } from "./message-db.ts";
-import { claimSlackThreadOwner, hasRoutedSlackConversation, readSlackThreadOwner, recordSlackOrigin, reserveSlackThread, resolveSlackOrigin, slackArtifactCutoff, slackThreadId } from "./slack-routed.ts";
+import { claimSlackThreadOwner, hasRoutedSlackConversation, originatingSlackRequestId, readSlackThreadOwner, recordSlackOrigin, reserveSlackThread, resolveSlackOrigin, slackArtifactCutoff, slackThreadId } from "./slack-routed.ts";
 import { Store } from "./store.ts";
 import type { ModelSelection } from "./contracts.ts";
 
@@ -33,11 +33,14 @@ describe("Slack routed conversation", () => {
     mkdirSync(DATA_DIR, { recursive: true });
   });
 
-  it("derives a stable UUID per Slack thread and user", () => {
-    const first = slackThreadId("T1", "C1", "100.1", "u1");
-    expect(first).toBe(slackThreadId("T1", "C1", "100.1", "u1"));
-    expect(first).not.toBe(slackThreadId("T1", "C1", "100.2", "u1"));
-    expect(first).not.toBe(slackThreadId("T1", "C1", "100.1", "u2"));
+  it("derives a stable UUID per Slack thread, user and work bot", () => {
+    const first = slackThreadId("T1", "C1", "100.1", "u1", "bot-1");
+    expect(first).toBe(slackThreadId("T1", "C1", "100.1", "u1", "bot-1"));
+    expect(first).not.toBe(slackThreadId("T1", "C1", "100.2", "u1", "bot-1"));
+    expect(first).not.toBe(slackThreadId("T1", "C1", "100.1", "u2", "bot-1"));
+    // The work bot is part of the identity: the same Slack thread routed to
+    // a different bot is a different Relay conversation.
+    expect(first).not.toBe(slackThreadId("T1", "C1", "100.1", "u1", "bot-2"));
     expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
 
@@ -55,8 +58,28 @@ describe("Slack routed conversation", () => {
       requestTs: "101.1",
       slackUserId: "U1",
     });
-    expect(commandReceipt("slack.thread", "T1:C1:100.1:22222222-2222-4222-8222-222222222222")?.result)
+    expect(commandReceipt("slack.thread", `T1:C1:100.1:22222222-2222-4222-8222-222222222222:${bot.id}`)?.result)
       .toEqual({ threadId: first });
+    // A receipt written for another bot must not claim this conversation.
+    expect(commandReceipt("slack.thread", "T1:C1:100.1:22222222-2222-4222-8222-222222222222:another-bot")).toBeNull();
+  });
+
+  it("gives the same Slack thread a distinct conversation per work bot", () => {
+    const store = new Store(selection);
+    const mercury = store.createBot({ name: "Mercury" });
+    const chief = store.createBot({ name: "Chief" });
+    const mercuryThread = reserve(store, mercury.id);
+    const chiefThread = reserve(store, chief.id);
+
+    expect(chiefThread).not.toBe(mercuryThread);
+    expect(store.taskByThread(mercury.id, mercuryThread)?.slackRouted).toBeDefined();
+    expect(store.taskByThread(chief.id, chiefThread)?.slackRouted).toBeDefined();
+    // The old bot's task is untouched by the new bot's reservation, and a
+    // same-bot retry still resolves to its own original thread.
+    expect(reserve(store, chief.id, { requestTs: "102.1" })).toBe(chiefThread);
+    expect(reserve(store, mercury.id, { requestTs: "102.1" })).toBe(mercuryThread);
+    expect(store.tasks(mercury.id).filter((task) => task.slackRouted)).toHaveLength(1);
+    expect(store.tasks(chief.id).filter((task) => task.slackRouted)).toHaveLength(1);
   });
 
   it("claims one durable owner per Slack channel thread", () => {
@@ -107,6 +130,8 @@ describe("Slack routed conversation", () => {
     expect(hasRoutedSlackConversation(input)).toBe(false);
     store.appendMessage(threadId, { role: "user", kind: "text", text: "education?" });
     expect(hasRoutedSlackConversation(input)).toBe(true);
+    // Another bot's conversation under the same Slack thread does not count.
+    expect(hasRoutedSlackConversation({ ...input, workBotId: "another-bot" })).toBe(false);
     expect(hasRoutedSlackConversation({ ...input, relayUserId: "another-user" })).toBe(false);
     expect(hasRoutedSlackConversation({ ...input, channelId: "C2" })).toBe(false);
   });
@@ -118,6 +143,31 @@ describe("Slack routed conversation", () => {
 
     expect(() => reserve(store, bot.id, { slackUserId: "U2" }))
       .toThrow(/different person/);
+  });
+
+  it("captures the originating Slack request at creation time, never an app message", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Chief" });
+    const threadId = reserve(store, bot.id);
+    const origin = {
+      teamId: "T1", channelId: "C1", rootTs: "100.1", requestTs: "100.1",
+      userId: "22222222-2222-4222-8222-222222222222", email: "bob@example.test", slackUserId: "U1",
+    };
+    // App-originated first (no Slack receipt): nothing captured.
+    const appMessage = store.appendMessage(threadId, { role: "user", kind: "text", text: "typed in the app" });
+    expect(originatingSlackRequestId(store, threadId)).toBeUndefined();
+    // The Slack request (receipted) becomes the capturable origin.
+    const slackMessage = store.appendMessage(threadId, { role: "user", kind: "text", text: "via Slack" });
+    recordSlackOrigin(slackMessage.id, origin);
+    const captured = originatingSlackRequestId(store, threadId);
+    expect(captured).toBe(slackMessage.id);
+    // A newer Slack message mid-run must not steal the captured routing:
+    // the snapshot taken at creation is what the wake carries.
+    const newer = store.appendMessage(threadId, { role: "user", kind: "text", text: "newer" });
+    recordSlackOrigin(newer.id, { ...origin, requestTs: "101.1" });
+    expect(captured).toBe(slackMessage.id);
+    expect(originatingSlackRequestId(store, threadId)).toBe(newer.id);
+    expect(appMessage.id).not.toBe(captured);
   });
 
   it("resolves an origin from the message or its durable queue id", () => {

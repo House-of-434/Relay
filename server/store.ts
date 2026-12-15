@@ -1753,6 +1753,10 @@ export class Store {
       seedMessages?: boolean;
       /** Server-only Relay role, assigned only by the first-run roster seed. */
       relayAgent?: RelayAgentRole;
+      /** The shipped base soul for a seeded bot that binds no Relay role
+       * (the default Chief): profile.soul is the read-only base the release
+       * owns, exactly as for a Relay agent, and the spirit starts empty. */
+      seededSoul?: boolean;
       /** The owning account's Supabase UUID, from the verified session. */
       ownerUserId?: string;
     } = {},
@@ -1760,11 +1764,12 @@ export class Store {
     this.rememberSections([profile.section]);
     const name = profile.name?.trim() || pickBotName(this.bots.map((b) => b.name));
     const section = sectionKey(profile.section);
-    // A Relay agent gets the shipped soul as its read-only base; a bot a
-    // person creates has no base and their text is the spirit.
-    const relay = Boolean(opts.relayAgent);
-    const soul = relay ? (profile.soul ?? "") : "";
-    const spirit = profile.spirit ?? (relay ? "" : (profile.soul ?? ""));
+    // A Relay agent (or another seeded bot with a shipped soul) gets the
+    // shipped soul as its read-only base; a bot a person creates has no
+    // base and their text is the spirit.
+    const shipped = Boolean(opts.relayAgent || opts.seededSoul);
+    const soul = shipped ? (profile.soul ?? "") : "";
+    const spirit = profile.spirit ?? (shipped ? "" : (profile.soul ?? ""));
     const bot: BotRecord = {
       id: newId(),
       threadId: newId(),
@@ -2885,6 +2890,67 @@ export class Store {
       present.set(seed.role, bot);
     }
     return created;
+  }
+
+  /** Seed the default Chief of Staff for one account. Idempotent and
+   * race-safe by construction: check, create and elect run synchronously
+   * with no await between them, so concurrent callers on this event loop
+   * cannot interleave into two chiefs. The guard is existence only — an
+   * owner who already has a General chief keeps it (capability is the
+   * Slack resolver's question, never a reason to seed a second chief), and
+   * an existing chief is never demoted here: the new bot is elected by
+   * patching it alone, not through setChiefOfStaff's section-wide demotion.
+   * A seeded chief demoted since (an election churn, a load normalization
+   * that kept another chief) is re-elected rather than duplicated — it is
+   * recognizable by its shipped base soul, which a person-created bot
+   * never carries (their text is the spirit, the base stays empty).
+   * An omitted ownerUserId seeds ownerless records (tests and legacy
+   * callers). Returns the owner's General chief. */
+  seedChiefForOwner(ownerUserId: string | undefined, profile: {
+    name: string;
+    title: string;
+    description: string;
+    soul: string;
+    color: MausColor;
+  }): BotRecord {
+    const owned = (bot: BotRecord) => ownerUserId === undefined || bot.ownerUserId === ownerUserId;
+    const existing = this.bots.find((bot) =>
+      owned(bot) && bot.chiefOfStaff && sectionKey(bot.section) === "");
+    if (existing) {
+      // The shipped base follows the current release; the spirit stays. A
+      // person-elected chief has no shipped base (empty soul, text in the
+      // spirit) and is left exactly as it is.
+      if (existing.soul && existing.soul !== profile.soul) {
+        existing.soul = profile.soul;
+        existing.spirit ??= "";
+        existing.soulHash = soulHash(existing.spirit);
+        this.saveBots();
+      }
+      return existing;
+    }
+    // No sitting chief: a demoted seeded chief (shipped base soul intact)
+    // takes the seat back instead of a second "Chief" bot being minted.
+    const demoted = this.bots.find((bot) =>
+      owned(bot) && sectionKey(bot.section) === "" && bot.soul === profile.soul);
+    if (demoted) {
+      this.patchBot(demoted.id, { chiefOfStaff: true });
+      return demoted;
+    }
+    const taken = new Set(this.bots.filter(owned).map((bot) => bot.name.trim().toLocaleLowerCase()));
+    let name = profile.name;
+    if (taken.has(name.toLocaleLowerCase())) {
+      name = `${profile.name} (Relay)`;
+      for (let suffix = 2; taken.has(name.toLocaleLowerCase()); suffix++) {
+        name = `${profile.name} (Relay ${suffix})`;
+      }
+    }
+    const bot = this.createBot({ ...profile, name }, { seededSoul: true, ownerUserId });
+    this.patchBot(bot.id, {
+      composio: false,
+      approvalMode: "auto",
+      chiefOfStaff: true,
+    });
+    return bot;
   }
 
   /** Record a shipped skill seed after a successful install or a deliberate

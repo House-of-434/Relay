@@ -102,12 +102,17 @@ posixOnly("per-user workspace isolation", () => {
     await removeTempDir(home);
   });
 
-  it("seeds exactly three agents per account, all owned by that account", async () => {
+  it("seeds exactly three agents plus a Chief per account, all owned by that account", async () => {
     for (const who of ["A", "B"] as const) {
       const list = await api("GET", "/api/bots", undefined, who);
       expect(list.status, JSON.stringify(list.body)).toBe(200);
-      expect(botNames(list.body)).toEqual(["Curator", "Mercury", "Scout"]);
-      expect(list.body.bots.map((bot: any) => bot.relayAgent).sort()).toEqual(["curator", "mercury", "scout"]);
+      expect(botNames(list.body)).toEqual(["Chief", "Curator", "Mercury", "Scout"]);
+      expect(list.body.bots.map((bot: any) => bot.relayAgent).filter(Boolean).sort()).toEqual(["curator", "mercury", "scout"]);
+      // Exactly one seeded Chief of Staff per account, and it is not a Relay role.
+      const chiefs = list.body.bots.filter((bot: any) => bot.chiefOfStaff);
+      expect(chiefs).toHaveLength(1);
+      expect(chiefs[0].name).toBe("Chief");
+      expect(chiefs[0].relayAgent).toBeUndefined();
       expect(list.body.bots.every((bot: any) => bot.composio === false)).toBe(true);
       expect(new Set(list.body.bots.map((bot: any) => `${bot.modelSelection.instanceId}:${bot.modelSelection.model}`)).size).toBe(1);
       // The owner key is private wire state, never sent to a client.

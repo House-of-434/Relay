@@ -48,6 +48,15 @@ export interface ResearchJob {
   brief: string;
   botId: string;
   threadId: string;
+  /** Conversation the proposal was made in (the person's Slack thread when
+   * the card was mirrored there): the result is relayed back and its owner
+   * woken on completion. Captured at submit time, while the delegating
+   * turn — and its slackMirrorVia — is still live. */
+  sourceThreadId: string | undefined;
+  sourceBotId: string | undefined;
+  /** Originating Slack request message id captured at proposal creation;
+   * threaded into the completion wake so its reply posts to Slack. */
+  sourceRequestId: string | undefined;
   timeoutMinutes: number | undefined;
   /** What the run is configured to use. The executed report must record
    * the actual provider (and any fallback) in its methodology section. */
@@ -104,6 +113,9 @@ export class PendingResearchJobs {
     idempotencyKey?: unknown;
     botId: string;
     threadId: string;
+    sourceThreadId?: string;
+    sourceBotId?: string;
+    sourceRequestId?: string;
   }): ResearchJob {
     const parsed = researchProposalSchema.safeParse({
       title: args.title,
@@ -117,10 +129,19 @@ export class PendingResearchJobs {
 
     this.evictExpired();
     const live = [...this.jobs.values()].filter((job) => job.threadId === args.threadId);
-    // An idempotent resubmit is not new work: return the live job.
+    // An idempotent resubmit is not new work — but only within the same
+    // asking conversation. A proposal made from Slack thread A must not be
+    // reused from thread B: B's card would be invisible and unconfirmable
+    // there, and its confirm would relay the report back to A. Searching
+    // the (key, source thread) pair lets B's retry find B's own card. With
+    // no Slack context there is no source thread to compare, so the
+    // original key-only behaviour stands.
     if (key) {
+      const sourceThreadId = args.sourceThreadId;
       const existing = live.find((job) =>
-        job.idempotencyKey === key && ["proposed", "confirmed", "running"].includes(job.status));
+        job.idempotencyKey === key &&
+        ["proposed", "confirmed", "running"].includes(job.status) &&
+        (sourceThreadId === undefined || job.sourceThreadId === sourceThreadId));
       if (existing) return existing;
     }
     if (live.filter((job) => job.status === "proposed").length >= MAX_PENDING_PER_THREAD) {
@@ -134,6 +155,9 @@ export class PendingResearchJobs {
       brief: parsed.data.brief,
       botId: args.botId,
       threadId: args.threadId,
+      sourceThreadId: args.sourceThreadId,
+      sourceBotId: args.sourceBotId,
+      sourceRequestId: args.sourceRequestId,
       timeoutMinutes: parsed.data.timeoutMinutes,
       requestedProvider: "tinyfish",
       status: "proposed",
