@@ -1,12 +1,42 @@
 // Render one EDL to one MP4: resolve sources, build the single-pass
 // filtergraph, stage fonts/text/logo under safe names, and encode.
 
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { normalizeEdl } from "./edl.mjs";
 import { buildRenderPlan } from "./filtergraph.mjs";
-import { defaultFont, FFMPEG, probeMedia, ReelError, requireFilters, run } from "./ffmpeg.mjs";
+import { defaultFont, FFMPEG, measureLoudness, probeMedia, ReelError, requireFilters, run } from "./ffmpeg.mjs";
+
+/** Dynamic loudnorm is a few LU off on short or mostly silent timelines.
+ * Trim the error with an audio-only pass; the video stream is copied. */
+function correctLoudness(outAbs, stageDir, target, truePeakTarget, duration) {
+  const levels = measureLoudness(outAbs);
+  if (levels.silent || levels.integrated === null) return null;
+  let gain = target - levels.integrated;
+  if (Math.abs(gain) <= 0.4) return null;
+  if (gain > 0 && levels.truePeak !== null) {
+    gain = Math.min(gain, Math.max(0, truePeakTarget - levels.truePeak));
+  }
+  if (Math.abs(gain) <= 0.05) return null;
+  const corrected = `${outAbs}.loudness.mp4`;
+  try {
+    run(FFMPEG, [
+      "-hide_banner", "-nostdin", "-loglevel", "error",
+      "-i", outAbs,
+      "-map", "0:v:0", "-map", "0:a:0",
+      "-c:v", "copy",
+      "-af", `volume=${gain.toFixed(2)}dB`,
+      "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+      "-movflags", "+faststart", "-t", String(Math.round(duration * 1000) / 1000),
+      "-y", corrected,
+    ], { cwd: stageDir });
+    renameSync(corrected, outAbs);
+    return Math.round(gain * 100) / 100;
+  } finally {
+    rmSync(corrected, { force: true });
+  }
+}
 
 export function resolveEdlForRender(cwd, edlPath) {
   const edlAbs = resolve(cwd, edlPath);
@@ -94,15 +124,18 @@ export function renderReel({ cwd, edlPath, outPath }) {
       "-y", outAbs,
     ];
     run(FFMPEG, args, { cwd: stageDir });
+    const loudnessAdjustedDb = correctLoudness(
+      outAbs, stageDir, edl.audio.loudnessTarget, edl.audio.truePeak, plan.duration,
+    );
+    return {
+      out: outPath,
+      bytes: statSync(outAbs).size,
+      duration: plan.duration,
+      scenes: edl.scenes.length,
+      engine: "ffmpeg",
+      ...(loudnessAdjustedDb !== null ? { loudnessAdjustedDb } : {}),
+    };
   } finally {
     rmSync(stageDir, { recursive: true, force: true });
   }
-
-  return {
-    out: outPath,
-    bytes: statSync(outAbs).size,
-    duration: plan.duration,
-    scenes: edl.scenes.length,
-    engine: "ffmpeg",
-  };
 }

@@ -5,7 +5,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } fro
 import { resolve } from "node:path";
 
 import { normalizeEdl, timelineOf, totalDuration } from "./edl.mjs";
-import { FFMPEG, ffprobeJson, ReelError, run } from "./ffmpeg.mjs";
+import { FFMPEG, ffprobeJson, measureLoudness, ReelError, run } from "./ffmpeg.mjs";
 
 export function parseBlackIntervals(stderr) {
   const intervals = [];
@@ -151,13 +151,8 @@ export function verifyOutput({ cwd, edlPath, outPath }) {
   add("no unexpected freeze", unexpectedFreeze.length === 0,
     freezes.length ? `freeze spans ${freezes.map((span) => `${span.start.toFixed(2)}-${span.end.toFixed(2)}`).join(", ")}` : "none");
 
-  const volumeRun = run(FFMPEG, ["-hide_banner", "-nostdin", "-i", outAbs, "-af", "volumedetect", "-vn", "-f", "null", "-"]);
-  const maxVolumeMatch = /max_volume:\s*(-?[\d.]+) dB/.exec(volumeRun.stderr);
-  const maxVolume = maxVolumeMatch ? Number(maxVolumeMatch[1]) : null;
-  const silent = maxVolume === null || maxVolume <= -60;
-  const loudnessRun = run(FFMPEG, ["-hide_banner", "-nostdin", "-i", outAbs, "-af", "ebur128=peak=true", "-vn", "-f", "null", "-"]);
-  const loudness = parseLoudness(loudnessRun.stderr);
-  if (silent) {
+  const loudness = measureLoudness(outAbs);
+  if (loudness.silent) {
     add("loudness", true, "audio is silent; loudness not evaluated");
   } else {
     add("loudness", loudness.integrated !== null && Math.abs(loudness.integrated - edl.audio.loudnessTarget) <= 2,
@@ -176,8 +171,8 @@ export function verifyOutput({ cwd, edlPath, outPath }) {
       width: video?.width,
       height: video?.height,
       fps: Math.round(measuredFps * 1000) / 1000,
-      integratedLufs: silent ? null : loudness.integrated,
-      truePeakDbfs: silent ? null : loudness.truePeak,
+      integratedLufs: loudness.silent ? null : loudness.integrated,
+      truePeakDbfs: loudness.silent ? null : loudness.truePeak,
     },
   };
 }

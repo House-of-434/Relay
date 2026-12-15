@@ -131,6 +131,24 @@ export function defaultFont() {
   return FONT_CANDIDATES.find((candidate) => existsSync(candidate)) ?? null;
 }
 
+/** Measure an encoded file's audio: silent flag, integrated loudness (LUFS)
+ * and true peak (dBFS). Two ffmpeg passes, audio only. */
+export function measureLoudness(file) {
+  const volumeRun = run(FFMPEG, ["-hide_banner", "-nostdin", "-i", file, "-af", "volumedetect", "-vn", "-f", "null", "-"]);
+  const maxMatch = /max_volume:\s*(-?[\d.]+) dB/.exec(volumeRun.stderr);
+  const maxVolume = maxMatch ? Number(maxMatch[1]) : null;
+  if (maxVolume === null || maxVolume <= -60) return { silent: true, integrated: null, truePeak: null, maxVolume };
+  const loudnessRun = run(FFMPEG, ["-hide_banner", "-nostdin", "-i", file, "-af", "ebur128=peak=true", "-vn", "-f", "null", "-"]);
+  const integrated = [...loudnessRun.stderr.matchAll(/I:\s+(-?[\d.]+)\s+LUFS/g)].map((match) => Number(match[1]));
+  const peaks = [...loudnessRun.stderr.matchAll(/Peak:\s+(-?[\d.]+)\s+dBFS/g)].map((match) => Number(match[1]));
+  return {
+    silent: false,
+    integrated: integrated.length ? integrated[integrated.length - 1] : null,
+    truePeak: peaks.length ? peaks[peaks.length - 1] : null,
+    maxVolume,
+  };
+}
+
 export function ffColor(hex, alpha) {
   if (typeof hex !== "string" || !/^#[0-9a-fA-F]{6}$/.test(hex)) throw new ReelError(`invalid colour ${hex}`);
   return `0x${hex.slice(1).toUpperCase()}${alpha === undefined ? "" : `@${alpha}`}`;
