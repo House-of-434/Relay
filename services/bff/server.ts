@@ -10,6 +10,8 @@ import { createRemoteJWKSet, customFetch, jwtVerify, type JWTPayload } from "jos
 import { GOOGLE_API_SCOPE_CATALOG, GoogleApiGateway } from "./google-api.ts";
 import { handleInternalGmail, isInternalGmailPath, fetchGmailAttachment } from "./gmail-internal.ts";
 import { handleInternalCalendar, isInternalCalendarPath } from "./calendar-internal.ts";
+import { handleInternalDrive, isInternalDrivePath } from "./drive-internal.ts";
+import { DriveUploadStore } from "./drive-uploads.ts";
 import { handleInternalScribeJoin, isInternalScribeJoinPath } from "./scribe-join.ts";
 import { handleInternalBrowserTakeover, isInternalBrowserTakeoverPath } from "./browser-takeover.ts";
 import { handleInternalGitHub, isInternalGitHubPath } from "./github-internal.ts";
@@ -93,6 +95,13 @@ export interface RelayBffConfig {
   googleOAuthClients?: Partial<Record<GoogleService, GoogleOAuthClientSettings>>;
   googleRedirectUri?: string;
   googleTokenEncryptionKey?: string;
+  /** Drive is read + upload; these bound the streaming paths and document
+   * extraction independently of the OAuth scope. */
+  driveMaxFileBytes?: number;
+  driveDocMaxChars?: number;
+  /** Optional default destination for uploads. It is validated per user on
+   * first use, never trusted at startup. */
+  driveUploadFolderId?: string;
   relayToolActorSecret?: string;
   /** Harness-only capability for the trusted mailbox reply route. The Tool
    * Layer never receives it; missing means /reply fails closed. */
@@ -171,6 +180,14 @@ function parsePort(value: string | undefined, fallback: number, name: string): n
   return port;
 }
 
+function parseOptionalPositiveInteger(value: string | undefined, name: string): number | undefined {
+  if (value === undefined || value.trim() === "") return undefined;
+  if (!/^\d+$/.test(value)) throw new Error(`${name} must be a positive integer`);
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number < 1) throw new Error(`${name} must be a positive integer`);
+  return number;
+}
+
 export function configFromEnvironment(env: NodeJS.ProcessEnv = process.env): RelayBffConfig {
   const missing = ["SUPABASE_PROJECT_URL", "SUPABASE_ANON_KEY", "RELAY_BFF_CAPABILITY"]
     .filter((name) => !env[name]?.trim());
@@ -199,6 +216,9 @@ export function configFromEnvironment(env: NodeJS.ProcessEnv = process.env): Rel
   // Notion and Slack together instead of leaving a connector on a stale key.
   const slackTokenEncryptionKey = env.RELAY_TOKEN_ENCRYPTION_KEY?.trim();
   const slackRedirectUri = env.RELAY_SLACK_REDIRECT_URI?.trim();
+  const driveMaxFileBytes = parseOptionalPositiveInteger(env.RELAY_DRIVE_MAX_FILE_BYTES, "RELAY_DRIVE_MAX_FILE_BYTES");
+  const driveDocMaxChars = parseOptionalPositiveInteger(env.RELAY_DRIVE_DOC_MAX_CHARS, "RELAY_DRIVE_DOC_MAX_CHARS");
+  const driveUploadFolderId = env.RELAY_DRIVE_UPLOAD_FOLDER_ID?.trim();
   return validateConfig({
     supabaseProjectUrl: env.SUPABASE_PROJECT_URL!,
     supabaseAnonKey: env.SUPABASE_ANON_KEY!,
@@ -220,9 +240,16 @@ export function configFromEnvironment(env: NodeJS.ProcessEnv = process.env): Rel
         clientId: env[GOOGLE_SERVICE_REGISTRY["google-calendar"].clientIdEnvironmentVariable]?.trim(),
         clientSecret: env[GOOGLE_SERVICE_REGISTRY["google-calendar"].clientSecretEnvironmentVariable]?.trim(),
       },
+      "google-drive": {
+        clientId: env[GOOGLE_SERVICE_REGISTRY["google-drive"].clientIdEnvironmentVariable]?.trim(),
+        clientSecret: env[GOOGLE_SERVICE_REGISTRY["google-drive"].clientSecretEnvironmentVariable]?.trim(),
+      },
     },
     googleRedirectUri: env.RELAY_GOOGLE_REDIRECT_URI?.trim(),
     googleTokenEncryptionKey: env.RELAY_TOKEN_ENCRYPTION_KEY,
+    ...(driveMaxFileBytes !== undefined ? { driveMaxFileBytes } : {}),
+    ...(driveDocMaxChars !== undefined ? { driveDocMaxChars } : {}),
+    ...(driveUploadFolderId ? { driveUploadFolderId } : {}),
     dataDir: env.RELAY_DATA_DIR?.trim() || join(homedir(), ".relay"),
     ...(githubAppId ? { githubAppId } : {}),
     ...(githubAppPrivateKey ? { githubAppPrivateKey } : {}),
@@ -860,6 +887,7 @@ function googleServiceStatus(
   return {
     gmail: googleServiceConfigured("gmail", registry, config, publicUrl),
     "google-calendar": googleServiceConfigured("google-calendar", registry, config, publicUrl),
+    "google-drive": googleServiceConfigured("google-drive", registry, config, publicUrl),
   };
 }
 
@@ -956,6 +984,7 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
     dataDir: config.dataDir,
     encryptionKey: config.googleTokenEncryptionKey,
   });
+  const driveUploads = new DriveUploadStore({ dataDir: config.dataDir ?? join(homedir(), ".relay"), now });
   const googleApi = options.googleApi ?? new GoogleApiGateway({
     connectionStore: googleStore,
     clients: googleRegistry,
@@ -2009,7 +2038,7 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
         const connections = await googleStore.list(session.subject);
         json(res, 200, {
           accounts: connections,
-          configured: services.gmail || services["google-calendar"],
+          configured: services.gmail || services["google-calendar"] || services["google-drive"],
           services,
         });
         return;
@@ -2172,6 +2201,23 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
       return;
     }
 
+    if (isInternalDrivePath(url.pathname)) {
+      await handleInternalDrive(req, res, url.pathname, {
+        googleApi,
+        listAccounts: (userId) => googleStore.list(userId),
+        capability: config.relayBffCapability,
+        actorSecret: config.relayToolActorSecret,
+        uploads: driveUploads,
+        now,
+        fetcher,
+        ...(config.driveMaxFileBytes !== undefined ? { maxFileBytes: config.driveMaxFileBytes } : {}),
+        ...(config.driveDocMaxChars !== undefined ? { docMaxChars: config.driveDocMaxChars } : {}),
+        ...(config.driveUploadFolderId ? { defaultUploadFolderId: config.driveUploadFolderId } : {}),
+        configured: googleServiceConfigured("google-drive", googleRegistry, config, publicUrl),
+      });
+      return;
+    }
+
     if (url.pathname === "/api/internal/connectors/state") {
       const verified = await verifyInternalRequest(req, res, url.pathname, {
         capability: config.relayBffCapability,
@@ -2189,12 +2235,14 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
       const googleAccounts = await googleStore.list(verified.actor.userId);
       const gmailConnected = googleAccounts.some((account) => account.service === "gmail");
       const calendarConnected = googleAccounts.some((account) => account.service === "google-calendar");
+      const driveConnected = googleAccounts.some((account) => account.service === "google-drive");
       jsonResponse(res, 200, {
         github: { connected: githubConnected, reauthorizationRequired: githubUser?.reauthRequired === true },
         notion: { connected: notionConnected },
         slack: { connected: slackConnected },
         gmail: { connected: gmailConnected },
         calendar: { connected: calendarConnected },
+        drive: { connected: driveConnected },
       });
       return;
     }

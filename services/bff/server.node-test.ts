@@ -543,6 +543,7 @@ test("requires BFF capability and Supabase configuration instead of starting a d
   assert.deepEqual(googleOAuthClients, {
     gmail: { clientId: undefined, clientSecret: undefined },
     "google-calendar": { clientId: undefined, clientSecret: undefined },
+    "google-drive": { clientId: undefined, clientSecret: undefined },
   });
   assert.equal(googleRedirectUri, undefined);
   assert.equal(googleTokenEncryptionKey, undefined);
@@ -896,6 +897,8 @@ test("keeps Gmail and Calendar clients and baseline scopes independent", async (
   assert.equal(GOOGLE_SERVICE_REGISTRY.gmail.clientSecretEnvironmentVariable, "RELAY_CONN_GMAIL_CLIENT_SECRET");
   assert.equal(GOOGLE_SERVICE_REGISTRY["google-calendar"].clientIdEnvironmentVariable, "RELAY_CONN_CALENDAR_CLIENT_ID");
   assert.equal(GOOGLE_SERVICE_REGISTRY["google-calendar"].clientSecretEnvironmentVariable, "RELAY_CONN_CALENDAR_CLIENT_SECRET");
+  assert.equal(GOOGLE_SERVICE_REGISTRY["google-drive"].clientIdEnvironmentVariable, "RELAY_CONN_DRIVE_CLIENT_ID");
+  assert.equal(GOOGLE_SERVICE_REGISTRY["google-drive"].clientSecretEnvironmentVariable, "RELAY_CONN_DRIVE_CLIENT_SECRET");
   assert.deepEqual(GOOGLE_SERVICE_SCOPES.gmail, [
     "openid",
     "https://www.googleapis.com/auth/userinfo.email",
@@ -907,6 +910,11 @@ test("keeps Gmail and Calendar clients and baseline scopes independent", async (
     "https://www.googleapis.com/auth/userinfo.email",
     "https://www.googleapis.com/auth/calendar.readonly",
     "https://www.googleapis.com/auth/calendar.events",
+  ]);
+  assert.deepEqual(GOOGLE_SERVICE_SCOPES["google-drive"], [
+    "openid",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/drive",
   ]);
   assert.equal(GOOGLE_SERVICE_SCOPES.gmail.some((scope) => scope.endsWith("gmail.send")), false);
 
@@ -924,7 +932,7 @@ test("keeps Gmail and Calendar clients and baseline scopes independent", async (
   assert.deepEqual(await status.json(), {
     accounts: [],
     configured: true,
-    services: { gmail: true, "google-calendar": false },
+    services: { gmail: true, "google-calendar": false, "google-drive": false },
   });
 
   const gmail = await beginGoogleConnect(fixture, cookie, "gmail");
@@ -1625,6 +1633,7 @@ test("reports each Google connector from its own grant and scopes state to the a
     return await response.json() as {
       gmail: { connected: boolean };
       calendar: { connected: boolean };
+      drive: { connected: boolean };
     };
   };
 
@@ -1642,6 +1651,7 @@ test("reports each Google connector from its own grant and scopes state to the a
     slack: { connected: false },
     gmail: { connected: true },
     calendar: { connected: false },
+    drive: { connected: false },
   });
 
   await store.save({
@@ -1657,6 +1667,7 @@ test("reports each Google connector from its own grant and scopes state to the a
     slack: { connected: false },
     gmail: { connected: false },
     calendar: { connected: true },
+    drive: { connected: false },
   });
 });
 
@@ -1670,7 +1681,7 @@ test("missing Google config leaves connectors unavailable and never reports conn
   assert.deepEqual(await listing.json(), {
     accounts: [],
     configured: false,
-    services: { gmail: false, "google-calendar": false },
+    services: { gmail: false, "google-calendar": false, "google-drive": false },
   });
   const connect = await beginGoogleConnect(fixture, cookie, "gmail");
   assert.equal(connect.response.status, 503);

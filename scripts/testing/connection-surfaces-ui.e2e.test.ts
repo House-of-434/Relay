@@ -117,15 +117,16 @@ describe("Connections marketplace and the Servers settings card", () => {
 
     await expect.poll(snapshot, { timeout: 20_000 }).toContain("New or share");
 
-    // Nothing connected: both Google services are offered, and each detail
+    // Nothing connected: the Google services are offered, and each detail
     // page states the permission boundary its grant actually carries.
     await openPanel();
     await expect.poll(panel, { timeout: 10_000 }).toContain("Gmail");
     expect(await panel()).toContain("Google Calendar");
+    expect(await panel()).toContain("Google Drive");
     // Each row offers its one action: Connect, or the honest reason it is not
     // available yet on a machine with no Google client configured.
-    expect((await rows()).filter((label) => /^(Connect|Coming soon)$/.test(label)).length).toBe(2);
-    expect(await evaluate(`Array.from(document.querySelectorAll('[data-tour="apps-panel"] svg path')).filter((p) => /#EA4335|#4285F4/.test(p.getAttribute('fill') || '')).length`)).toBe(2);
+    expect((await rows()).filter((label) => /^(Connect|Coming soon)$/.test(label)).length).toBe(3);
+    expect(await evaluate(`Array.from(document.querySelectorAll('[data-tour="apps-panel"] svg path')).filter((p) => /#EA4335|#4285F4/.test(p.getAttribute('fill') || '')).length`)).toBe(3);
     await openService("Gmail");
     await expect.poll(panel, { timeout: 10_000 }).toContain("Search, read, and summarize mail");
     await clickText("Back");

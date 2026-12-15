@@ -11,7 +11,7 @@ import { normalizeCronSchedule } from "../../shared/routine-schedule.ts";
 
 import { peerName } from "../peer-roster.ts";
 import { renderPeerDeliveryReceipts, type PeerDeliveryOutcome, type PeerDeliveryReceipt } from "../peer-delivery.ts";
-import { catalogProfileFromEnv, SHARED_COMPUTER_TOOL_NAMES, WEEKDAYS } from "./agents-catalog.ts";
+import { catalogProfileFromEnv, DRIVE_TOOL_NAMES, SHARED_COMPUTER_TOOL_NAMES, WEEKDAYS } from "./agents-catalog.ts";
 import { harnessClientFromEnv } from "./agents-client.ts";
 import type { HarnessClient, Json } from "./agents-client.ts";
 import { boundedAgentResult } from "./agents-result.ts";
@@ -429,7 +429,161 @@ function recallWhen(at: unknown, dateOnly: boolean): string {
   return dateOnly ? day : `${day} ${pad(said.getHours())}:${pad(said.getMinutes())}`;
 }
 
+function stringArg(args: Json, name: string): string | undefined {
+  const value = args[name];
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function namedFiles(files: unknown): string {
+  const list = Array.isArray(files) ? files.filter(jsonRecord) : [];
+  if (!list.length) return "No files matched.";
+  const lines = list.map((file) => {
+    const name = String(file.name ?? "untitled");
+    const id = String(file.id ?? "");
+    const mime = String(file.mimeType ?? "");
+    const size = typeof file.size === "number" ? `, ${file.size} bytes` : "";
+    return `- ${name} (${id}) ${mime}${size}`;
+  });
+  return lines.join("\n");
+}
+
+/** Drive tools are all metadata over the harness bridge; the harness owns the
+ * workspace paths, streamed transfers and Google credentials. */
+async function driveToolCall(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+  const { api } = context.client;
+  if (name === "drive_search") {
+    const r = await api("/api/internal/drive-search", {
+      method: "POST",
+      body: JSON.stringify({
+        ...(stringArg(args, "query") ? { query: stringArg(args, "query") } : {}),
+        ...(stringArg(args, "folderId") ? { folderId: stringArg(args, "folderId") } : {}),
+        ...(stringArg(args, "driveId") ? { driveId: stringArg(args, "driveId") } : {}),
+        ...(stringArg(args, "mimeType") ? { mimeType: stringArg(args, "mimeType") } : {}),
+        ...(stringArg(args, "modifiedAfter") ? { modifiedAfter: stringArg(args, "modifiedAfter") } : {}),
+        ...(stringArg(args, "modifiedBefore") ? { modifiedBefore: stringArg(args, "modifiedBefore") } : {}),
+        ...(stringArg(args, "owner") ? { owner: stringArg(args, "owner") } : {}),
+        ...(typeof args.starred === "boolean" ? { starred: args.starred } : {}),
+        ...(typeof args.sharedWithMe === "boolean" ? { sharedWithMe: args.sharedWithMe } : {}),
+        ...(typeof args.trashed === "boolean" ? { trashed: args.trashed } : {}),
+        ...(typeof args.maxResults === "number" ? { maxResults: args.maxResults } : {}),
+        ...(stringArg(args, "pageToken") ? { pageToken: stringArg(args, "pageToken") } : {}),
+        ...(stringArg(args, "scope") ? { scope: stringArg(args, "scope") } : {}),
+      }),
+    });
+    const note = r.incompleteSearch === true ? "\nGoogle reported incompleteSearch: these results may be missing files." : "";
+    const next = typeof r.nextPageToken === "string" ? `\nMore results: pass pageToken ${r.nextPageToken}.` : "";
+    return { text: namedFiles(r.files) + note + next };
+  }
+  if (name === "drive_list_folder") {
+    const r = await api("/api/internal/drive-list-folder", {
+      method: "POST",
+      body: JSON.stringify({
+        ...(stringArg(args, "folderId") ? { folderId: stringArg(args, "folderId") } : {}),
+        ...(stringArg(args, "driveId") ? { driveId: stringArg(args, "driveId") } : {}),
+        ...(typeof args.maxResults === "number" ? { maxResults: args.maxResults } : {}),
+        ...(stringArg(args, "pageToken") ? { pageToken: stringArg(args, "pageToken") } : {}),
+      }),
+    });
+    const note = r.incompleteSearch === true ? "\nGoogle reported incompleteSearch: this listing may be missing files." : "";
+    const next = typeof r.nextPageToken === "string" ? `\nMore results: pass pageToken ${r.nextPageToken}.` : "";
+    return { text: `Folder ${String(r.folderId ?? "")}:\n` + namedFiles(r.files) + note + next };
+  }
+  if (name === "drive_list_drives") {
+    const r = await api("/api/internal/drive-list-drives", {
+      method: "POST",
+      body: JSON.stringify({
+        ...(typeof args.maxResults === "number" ? { maxResults: args.maxResults } : {}),
+        ...(stringArg(args, "pageToken") ? { pageToken: stringArg(args, "pageToken") } : {}),
+      }),
+    });
+    const drives = Array.isArray(r.drives) ? r.drives.filter(jsonRecord) : [];
+    const text = drives.length
+      ? drives.map((drive) => `- ${String(drive.name ?? "shared drive")} (${String(drive.id ?? "")})`).join("\n")
+      : "No shared drives are accessible.";
+    const next = typeof r.nextPageToken === "string" ? `\nMore results: pass pageToken ${r.nextPageToken}.` : "";
+    return { text: text + next };
+  }
+  if (name === "drive_file_info") {
+    const r = await api("/api/internal/drive-file-info", {
+      method: "POST",
+      body: JSON.stringify({ fileId: stringArg(args, "fileId") ?? "" }),
+    });
+    return { text: JSON.stringify(r.file ?? r) };
+  }
+  if (name === "drive_read_document") {
+    const r = await api("/api/internal/drive-read-document", {
+      method: "POST",
+      body: JSON.stringify({
+        fileId: stringArg(args, "fileId") ?? "",
+        ...(typeof args.maxChars === "number" ? { maxChars: args.maxChars } : {}),
+      }),
+    });
+    const meta = [
+      `File: ${String((r.file as Json | undefined)?.name ?? "document")}`,
+      ...(r.truncated === true ? ["Truncated: only the beginning is shown."] : []),
+      ...(r.unsupported === true ? ["This file could not be read as text."] : []),
+      ...(r.noText === true ? ["No extractable text was found."] : []),
+      ...(Array.isArray(r.warnings) && r.warnings.length ? [`Warnings: ${r.warnings.join("; ")}`] : []),
+    ].join("\n");
+    return { text: meta + "\n\n" + String(r.text ?? "") };
+  }
+  if (name === "drive_download") {
+    const r = await api("/api/internal/drive-download", {
+      method: "POST",
+      body: JSON.stringify({
+        fileId: stringArg(args, "fileId") ?? "",
+        ...(stringArg(args, "path") ? { path: stringArg(args, "path") } : {}),
+      }),
+    });
+    return {
+      text: `Downloaded ${String(r.name ?? "the file")} (${Number(r.size ?? 0)} bytes, ${String(r.mimeType ?? "unknown type")}) to ${String(r.path ?? "")}.`,
+    };
+  }
+  if (name === "drive_upload") {
+    const response = await context.client.apiResponse("/api/internal/drive-upload", {
+      method: "POST",
+      body: JSON.stringify({
+        path: stringArg(args, "path") ?? "",
+        ...(stringArg(args, "folderId") ? { folderId: stringArg(args, "folderId") } : {}),
+        ...(stringArg(args, "name") ? { name: stringArg(args, "name") } : {}),
+        ...(stringArg(args, "mimeType") ? { mimeType: stringArg(args, "mimeType") } : {}),
+        ...(stringArg(args, "mode") ? { mode: stringArg(args, "mode") } : {}),
+        ...(stringArg(args, "fileId") ? { fileId: stringArg(args, "fileId") } : {}),
+        ...(stringArg(args, "idempotencyKey") ? { idempotencyKey: stringArg(args, "idempotencyKey") } : {}),
+      }),
+    });
+    if (!response.ok) {
+      const retryKey = typeof response.body.idempotencyKey === "string" ? response.body.idempotencyKey : "";
+      return {
+        text: String(response.body.error ?? "Google Drive upload failed")
+          + (retryKey ? ` Retry the same upload with idempotencyKey "${retryKey}" so it cannot duplicate.` : ""),
+        isError: true,
+      };
+    }
+    const r = response.body;
+    const result = (r.result ?? {}) as Json;
+    return {
+      text: `${r.replay === true ? "Already uploaded" : r.replaced === true ? "Replaced" : "Uploaded"} ${String(result.mimeType ?? "file")} (${Number(result.size ?? 0)} bytes). File id ${String(result.fileId ?? "")}.`
+        + (typeof result.webViewLink === "string" ? ` Link: ${result.webViewLink}` : "")
+        + (typeof result.md5Checksum === "string" ? ` md5 ${result.md5Checksum}.` : ""),
+    };
+  }
+  if (name === "drive_create_folder") {
+    const r = await api("/api/internal/drive-create-folder", {
+      method: "POST",
+      body: JSON.stringify({
+        name: stringArg(args, "name") ?? "",
+        ...(stringArg(args, "parentId") ? { parentId: stringArg(args, "parentId") } : {}),
+      }),
+    });
+    const folder = (r.folder ?? {}) as Json;
+    return { text: `Created folder ${String(folder.name ?? "")} (${String(folder.id ?? "")}).` };
+  }
+  return { text: `Unknown Drive tool: ${name}`, isError: true };
+}
+
 export async function callTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+  if (DRIVE_TOOL_NAMES.has(name)) return driveToolCall(name, args, context);
   // The names this body has always used, so it reads (and diffs) as it did
   // when these were the proxy's module-level constants.
   const { botId: BOT_ID, threadId: THREAD_ID, depth: DEPTH, externalRuntime: EXTERNAL_RUNTIME, coordinating: COORDINATING, turn } = context;

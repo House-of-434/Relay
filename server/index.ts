@@ -4,8 +4,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { copyFileSync, existsSync, readFileSync, realpathSync, rmSync, mkdirSync, statSync } from "node:fs";
+import { constants as fsConstants, copyFileSync, createWriteStream, existsSync, readFileSync, realpathSync, rmSync, mkdirSync, statSync } from "node:fs";
+import { open, rename as renameFile, stat as statFile, unlink } from "node:fs/promises";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { writeFileAtomic } from "./atomic.ts";
+import { deriveDriveUploadKey, driveMimeForFile, insideFolder, safeDriveName, uniqueDestination } from "./drive-paths.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { ToolResults, TOOL_RESULT_MAX_CHARS } from "./tool-results.ts";
 import { basename, extname, isAbsolute, join, relative as relativePath, resolve as resolvePath, sep } from "node:path";
@@ -450,7 +454,7 @@ import {
   routedMailTitle,
   type MailboxMessage,
 } from "./mailbox-monitor.ts";
-import { mailboxBffCall, type MailboxActor } from "./mailbox-bff.ts";
+import { mailboxBffBase, mailboxBffCall, type MailboxActor } from "./mailbox-bff.ts";
 import { reserveRoutedThread, resolveMailOrigin } from "./routed-thread.ts";
 import { holdHarnessCapabilities } from "./boot-capabilities.ts";
 import { ScribeMonitor, createDegradedTracker, meetingCodeFor, scribeMonitorConfig } from "./scribe-monitor.ts";
@@ -2070,6 +2074,71 @@ const phoneProxyPath = SPAWNED_PROXIES.phone;
 // in the packaged app process.execPath is Electron — run the proxy as node
 const AGENTS_NODE_FLAG = { ELECTRON_RUN_AS_NODE: "1" };
 
+/** Drive is a Mercury capability. The harness checks the per-turn connection
+ * once so the catalog never advertises tools that cannot run; the BFF checks
+ * the signed agent again on every call. */
+async function driveConnectedForTurn(
+  bot: { id: string; ownerUserId?: string; relayAgent?: string },
+  threadId: string,
+): Promise<boolean> {
+  if (!relayBffCapability || bot.relayAgent !== "mercury" || !bot.ownerUserId) return false;
+  try {
+    const assertion = signedActorContext(
+      { userId: bot.ownerUserId, botId: bot.id, threadId, agent: "mercury" },
+      process.env.RELAY_TOOL_ACTOR_SECRET,
+    );
+    const response = await fetch(new URL("/api/internal/drive/status", mailboxBffBase()), {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(3_000),
+      headers: {
+        authorization: `Bearer ${relayBffCapability}`,
+        "x-relay-actor-user": assertion,
+        "content-type": "application/json",
+      },
+      body: "{}",
+    });
+    if (!response.ok) return false;
+    const body = await response.json() as { connected?: unknown };
+    return body.connected === true;
+  } catch {
+    return false;
+  }
+}
+
+async function driveBffJson(
+  path: string,
+  assertion: string,
+  payload: unknown,
+): Promise<{ ok: boolean; status: number; body: Record<string, unknown> }> {
+  if (!relayBffCapability) return { ok: false, status: 503, body: { error: "Google Drive is not configured on this server" } };
+  let response: Response;
+  try {
+    response = await fetch(new URL(path, mailboxBffBase()), {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        authorization: `Bearer ${relayBffCapability}`,
+        "x-relay-actor-user": assertion,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    return { ok: false, status: 502, body: { error: "the Google Drive service is unreachable" } };
+  }
+  const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  return { ok: response.ok, status: response.status, body };
+}
+
+function conversationWorkingFolder(botId: string, threadId: string): string | null {
+  const bot = store.bot(botId);
+  if (!bot) return null;
+  const task = store.taskByThread(botId, threadId);
+  const cwd = task?.cwd !== undefined ? task.cwd : bot.cwd;
+  return cwd ?? ensureTaskWorkspace(botId, threadId);
+}
+
 function agentsIntegration(
   botId: string,
   threadId: string,
@@ -2080,6 +2149,7 @@ function agentsIntegration(
   roomCoordination = false,
   ownThreadCreation = false,
   githubGit = false,
+  drive = false,
 ) {
   const token = mintInternalCapability({
     botId,
@@ -2117,6 +2187,9 @@ function agentsIntegration(
       // Only Scout is shown propose_deep_research; the route refuses it for
       // every other role regardless.
       RELAY_AGENT_ROLE: store.bot(botId)?.relayAgent ?? "",
+      // Drive tools are advertised only while the per-turn BFF check says the
+      // user's Drive connection is live; the routes below refuse regardless.
+      RELAY_GOOGLE_DRIVE: drive ? "1" : "0",
       // Voice notes are stripped from server core: never advertise the tool.
       RELAY_VOICE_NOTES: "0",
     },
@@ -7966,8 +8039,9 @@ async function startTurn(
           ? store.activePath(threadId).findLast(message => message.role === "user" && message.kind === "text")
           : userMessage;
         const ownThreadCreation = boundedCoordination && !opts?.coordination && Boolean(origin && !origin.peerAsk);
+        const drive = await driveConnectedForTurn(bot, threadId);
         integrations.agents = agentsIntegration(bot.id, threadId, commsDepth, skillAuthoring, dispatchClaimId, opts?.coordination?.id, boundedCoordination, ownThreadCreation,
-          bot.relayAgent === "scout" && Boolean(privateWorkspace) && !CLOUD_HOME);
+          bot.relayAgent === "scout" && Boolean(privateWorkspace) && !CLOUD_HOME, drive);
       }
       if (instance.adapter.capabilities.hooks === true && hooksEnabled()) {
         integrations.hooks = hooksIntegration(bot.id, threadId, dispatchClaimId);
@@ -10470,7 +10544,8 @@ async function runGroupMemberTurn(
     !cardContinuation &&
     instance.adapter.capabilities.agentsMcp === true;
   if ((hop < MAX_COMMS_DEPTH || orchestration?.roomHandoffId) && instance.adapter.capabilities.agentsMcp === true) {
-    integrations.agents = agentsIntegration(bot.id, threadId, hop, skillAuthoring, internalGeneration, orchestration?.roomHandoffId, !orchestration || Boolean(orchestration.roomHandoffId));
+    const drive = await driveConnectedForTurn(bot, threadId);
+    integrations.agents = agentsIntegration(bot.id, threadId, hop, skillAuthoring, internalGeneration, orchestration?.roomHandoffId, !orchestration || Boolean(orchestration.roomHandoffId), false, false, drive);
   }
   if (instance.adapter.capabilities.hooks === true && hooksEnabled()) {
     integrations.hooks = hooksIntegration(bot.id, threadId, internalGeneration);
@@ -14741,6 +14816,243 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             : error instanceof Error ? error.message : "could not attach that file";
           return json(res, status, { error: message });
         }
+      }
+
+      if (path.startsWith("/api/internal/drive-")) {
+        if (internalSender.relayAgent !== "mercury") {
+          return json(res, 403, { error: "Google Drive access is limited to Mercury" });
+        }
+        if (!connectorThread(internalSender.id, internalCapability.threadId)) {
+          return json(res, 403, { error: "source conversation does not belong to sender" });
+        }
+        const threadOwner = store.botByThread(internalCapability.threadId)?.ownerUserId
+          ?? store.groupByThread(internalCapability.threadId)?.ownerUserId;
+        const ownerUserId = relaySigningOwner(internalSender, threadOwner);
+        if (!ownerUserId) return json(res, 403, { error: "this conversation has no signed owner for Google Drive" });
+        let assertion: string;
+        try {
+          assertion = signedActorContext(
+            { userId: ownerUserId, botId: internalSender.id, threadId: internalCapability.threadId, agent: "mercury", turnId: internalCapability.generation },
+            process.env.RELAY_TOOL_ACTOR_SECRET,
+          );
+        } catch {
+          return json(res, 500, { error: "the Google Drive call could not be signed" });
+        }
+
+        const body = await readInternalBody();
+        const reject = (result: { status: number; body: Record<string, unknown> }) =>
+          json(res, result.status, { error: String(result.body.error ?? "Google Drive request failed") });
+
+        if (path === "/api/internal/drive-search"
+          || path === "/api/internal/drive-list-folder"
+          || path === "/api/internal/drive-list-drives"
+          || path === "/api/internal/drive-file-info"
+          || path === "/api/internal/drive-read-document"
+          || path === "/api/internal/drive-create-folder") {
+          const remotePath = path === "/api/internal/drive-search" ? "/api/internal/drive/search"
+            : path === "/api/internal/drive-list-folder" ? "/api/internal/drive/list-folder"
+              : path === "/api/internal/drive-list-drives" ? "/api/internal/drive/list-drives"
+                : path === "/api/internal/drive-file-info" ? "/api/internal/drive/file-info"
+                  : path === "/api/internal/drive-read-document" ? "/api/internal/drive/read-document"
+                    : "/api/internal/drive/create-folder";
+          const result = await driveBffJson(remotePath, assertion, body);
+          return result.ok ? json(res, 200, result.body) : reject(result);
+        }
+
+        if (path === "/api/internal/drive-download") {
+          const fileId = typeof body.fileId === "string" ? body.fileId.trim() : "";
+          if (!fileId) return json(res, 400, { error: "fileId is required" });
+          const requested = typeof body.path === "string" ? body.path.trim() : "";
+          if (requested && (isAbsolute(requested) || /[\\/]/.test(requested) || requested === ".." || requested.startsWith("../"))) {
+            return json(res, 400, { error: "path must be a file name inside the conversation folder" });
+          }
+          const cwd = conversationWorkingFolder(internalSender.id, internalCapability.threadId);
+          if (!cwd) return json(res, 409, { error: "this conversation has no working folder" });
+          const root = resolvePath(cwd);
+          mkdirSync(root, { recursive: true, mode: 0o700 });
+          const abort = new AbortController();
+          req.once("aborted", () => abort.abort());
+          let response: Response;
+          try {
+            response = await fetch(new URL("/api/internal/drive/download", mailboxBffBase()), {
+              method: "POST",
+              redirect: "error",
+              signal: abort.signal,
+              headers: {
+                authorization: `Bearer ${relayBffCapability}`,
+                "x-relay-actor-user": assertion,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({ fileId }),
+            });
+          } catch {
+            return json(res, 502, { error: "the Google Drive service is unreachable" });
+          }
+          if (!response.ok || !response.body) {
+            const failure = await response.json().catch(() => ({})) as Record<string, unknown>;
+            return json(res, response.ok ? 502 : response.status, { error: String(failure.error ?? "Google Drive download failed") });
+          }
+          const encodedName = response.headers.get("x-relay-drive-name");
+          const driveName = encodedName ? decodeURIComponent(encodedName) : "drive-file";
+          const preferred = safeDriveName(requested || driveName);
+          const destination = uniqueDestination(root, preferred);
+          const temporary = `${destination}.part-${randomUUID()}`;
+          try {
+            await pipeline(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream), createWriteStream(temporary, { mode: 0o600 }));
+            const written = (await statFile(temporary)).size;
+            const lengthHeader = response.headers.get("content-length");
+            const expectedHeader = lengthHeader === null ? NaN : Number(lengthHeader);
+            if (Number.isFinite(expectedHeader) && expectedHeader >= 0 && written !== expectedHeader) {
+              await unlink(temporary).catch(() => undefined);
+              return json(res, 502, { error: "Google Drive download ended early" });
+            }
+            if (written === 0) {
+              await unlink(temporary).catch(() => undefined);
+              return json(res, 502, { error: "Google Drive returned an empty file" });
+            }
+            if (res.destroyed) {
+              await unlink(temporary).catch(() => undefined);
+              return;
+            }
+            await renameFile(temporary, destination);
+            return json(res, 200, {
+              path: relativePath(root, destination),
+              name: basename(destination),
+              size: written,
+              mimeType: response.headers.get("x-relay-drive-mime") ?? driveMimeForFile(destination),
+            });
+          } catch {
+            await unlink(temporary).catch(() => undefined);
+            return json(res, 502, { error: "Google Drive download was interrupted" });
+          }
+        }
+
+        if (path === "/api/internal/drive-upload") {
+          const requested = typeof body.path === "string" ? body.path.trim() : "";
+          if (!requested) return json(res, 400, { error: "path is required" });
+          const cwd = conversationWorkingFolder(internalSender.id, internalCapability.threadId);
+          if (!cwd) return json(res, 409, { error: "this conversation has no working folder" });
+          const root = resolvePath(cwd);
+          mkdirSync(root, { recursive: true, mode: 0o700 });
+          const candidate = isAbsolute(requested) ? resolvePath(requested) : resolvePath(root, requested);
+          let real: string;
+          let realRoot: string;
+          try {
+            real = realpathSync(candidate);
+            realRoot = realpathSync(root);
+          } catch {
+            return json(res, 404, { error: "that file does not exist in this conversation's working folder" });
+          }
+          if (!insideFolder(realRoot, real)) {
+            return json(res, 403, { error: "the source file is outside this conversation's working folder" });
+          }
+          let handle: Awaited<ReturnType<typeof open>>;
+          try {
+            handle = await open(real, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+          } catch {
+            return json(res, 400, { error: "the source file could not be opened" });
+          }
+          try {
+            const info = await handle.stat();
+            if (!info.isFile()) return json(res, 400, { error: "the source path is not a regular file" });
+            const name = typeof body.name === "string" && body.name.trim()
+              ? safeDriveName(body.name.trim())
+              : safeDriveName(basename(real));
+            const mimeType = typeof body.mimeType === "string" && body.mimeType.trim()
+              ? body.mimeType.trim()
+              : driveMimeForFile(real);
+            const mode = body.mode === "replace" ? "replace" : "create";
+            const folderId = typeof body.folderId === "string" && body.folderId.trim() ? body.folderId.trim() : undefined;
+            const fileId = typeof body.fileId === "string" && body.fileId.trim() ? body.fileId.trim() : undefined;
+            if (mode === "replace" && !fileId) return json(res, 400, { error: "replace needs fileId" });
+            const suppliedKey = typeof body.idempotencyKey === "string" ? body.idempotencyKey.trim() : "";
+            if (suppliedKey && !/^[A-Za-z0-9_-]{16,128}$/.test(suppliedKey)) {
+              return json(res, 400, { error: "idempotencyKey is invalid" });
+            }
+            const key = suppliedKey || deriveDriveUploadKey({
+              threadId: internalCapability.threadId,
+              path: relativePath(realRoot, real),
+              size: info.size,
+              mtimeMs: info.mtimeMs,
+              ...(folderId ? { folderId } : {}),
+              name,
+              mode,
+              ...(fileId ? { fileId } : {}),
+            });
+            const prepared = await driveBffJson("/api/internal/drive/upload/prepare", assertion, {
+              key,
+              name,
+              mimeType,
+              size: info.size,
+              mode,
+              ...(folderId ? { folderId } : {}),
+              ...(fileId ? { fileId } : {}),
+            });
+            if (!prepared.ok) {
+              return json(res, prepared.status, {
+                error: String(prepared.body.error ?? "Google Drive upload could not be prepared"),
+                idempotencyKey: key,
+              });
+            }
+            if (prepared.body.action === "replay") {
+              return json(res, 200, { ok: true, replay: true, idempotencyKey: key, result: prepared.body.result ?? {} });
+            }
+            try {
+              for (let attempt = 0; attempt < 2; attempt += 1) {
+                const stream = handle.createReadStream({ autoClose: false, start: 0 });
+                const response = await fetch(new URL("/api/internal/drive/upload", mailboxBffBase()), {
+                  method: "POST",
+                  redirect: "error",
+                  signal: AbortSignal.timeout(60 * 60_000),
+                  headers: {
+                    authorization: `Bearer ${relayBffCapability}`,
+                    "x-relay-actor-user": assertion,
+                    "content-type": "application/octet-stream",
+                    "content-length": String(info.size),
+                    "x-relay-drive-key": key,
+                    "x-relay-drive-name": name,
+                    "x-relay-drive-mime": mimeType,
+                    "x-relay-drive-size": String(info.size),
+                    "x-relay-drive-mode": mode,
+                    ...(folderId ? { "x-relay-drive-folder": folderId } : {}),
+                    ...(fileId ? { "x-relay-drive-file-id": fileId } : {}),
+                  },
+                  body: stream as unknown as RequestInit["body"],
+                  duplex: "half",
+                } as RequestInit & { duplex: "half" });
+                const result = await response.json().catch(() => ({})) as Record<string, unknown>;
+                if (response.ok) {
+                  return json(res, 200, {
+                    ok: true,
+                    replay: false,
+                    replaced: result.replaced === true,
+                    idempotencyKey: key,
+                    result: result.result ?? {},
+                  });
+                }
+                if (response.status === 409 && result.resumable === true && attempt === 0) continue;
+                if ((response.status === 429 || response.status >= 500) && attempt === 0) {
+                  await new Promise((resolve) => setTimeout(resolve, 500));
+                  continue;
+                }
+                return json(res, response.status, {
+                  error: String(result.error ?? "Google Drive upload failed"),
+                  idempotencyKey: key,
+                });
+              }
+              return json(res, 502, { error: "Google Drive upload could not be completed", idempotencyKey: key });
+            } catch {
+              return json(res, 502, { error: "Google Drive upload was interrupted", idempotencyKey: key });
+            }
+          } catch {
+            if (!res.headersSent) return json(res, 500, { error: "the upload could not be prepared" });
+            return;
+          } finally {
+            await handle.close().catch(() => undefined);
+          }
+        }
+
+        return json(res, 404, { error: "not found" });
       }
 
       if (method === "POST" && path === "/api/internal/github-clone") {

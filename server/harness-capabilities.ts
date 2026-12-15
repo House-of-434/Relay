@@ -30,6 +30,7 @@ const ENVELOPE: CatalogProfile = {
   cloudHome: false,
   githubGit: false,
   researchProposals: true,
+  drive: false,
   botId: "",
 };
 

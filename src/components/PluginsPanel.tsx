@@ -18,10 +18,10 @@ import { ChevronLeft, Loader2, X } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 import { useStore } from "@/state/store";
-import { GithubMark, GmailMark, GoogleCalendarMark, NotionMark, SlackMark } from "./ProviderIcons";
+import { GithubMark, GmailMark, GoogleCalendarMark, DriveMark, NotionMark, SlackMark } from "./ProviderIcons";
 
 export interface ConnectionService {
-  id: "gmail" | "google-calendar" | "github" | "notion" | "slack";
+  id: "gmail" | "google-calendar" | "google-drive" | "github" | "notion" | "slack";
   /** Product names, not copy: these are never translated. */
   label: string;
   detail: string;
@@ -55,6 +55,15 @@ export const CONNECTION_SERVICES: readonly ConnectionService[] = [
     about: "Your primary calendar, readable and manageable by your bots. See what is coming up, and create, reschedule, or cancel events when you ask.",
     usage: ["Ask what your day looks like", "Book a follow-up or move a meeting", "Find a free slot across your week"],
     icon: <GoogleCalendarMark size={22} />,
+  },
+  {
+    id: "google-drive",
+    label: "Google Drive",
+    detail: "Company files, event footage",
+    category: "Productivity",
+    about: "Relay requests broad Google Drive authorization so it can read company files and support uploads without requiring another consent later. Relay's interface restricts this to reading files, creating folders, uploading new files, and replacing file contents. Relay does not expose operations to move, rename, delete, or share files or change permissions.",
+    usage: ["Find event footage and download clips", "Read briefs, shot lists, and documents", "Upload or replace a finished video"],
+    icon: <DriveMark size={22} />,
   },
 ];
 

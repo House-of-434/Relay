@@ -87,6 +87,20 @@ function profiles(): Record<string, Profile> {
       RELAY_AGENT_ROLE: "scout",
     },
   };
+  // A Drive-enabled Mercury turn is one more switch on top of any direct or
+  // room profile. Pin the fullest direct and room profiles with it so the
+  // Drive tool bytes are covered; the rest stay as the no-Drive baseline.
+  for (const base of ["direct+skills+shared+github-git", "room+own-thread+skills+shared"]) {
+    all[`${base}+drive`] = {
+      family: all[base]!.family,
+      env: { ...all[base]!.env, RELAY_GOOGLE_DRIVE: "1" },
+    };
+  }
+  // The fullest room profile: Drive and Scout research together.
+  all["room+own-thread+skills+shared+scout+drive"] = {
+    family: "room",
+    env: { ...all["room+own-thread+skills+shared+scout"]!.env, RELAY_GOOGLE_DRIVE: "1" },
+  };
   // A Cloud home is one more switch on top of any of these; its fullest
   // profiles are pinned, and differ from their family only where the test
   // below says they may.
@@ -113,22 +127,24 @@ const PROFILES = profiles();
 /** The profile of each family that mounts the most: checked in whole, as
  * readable JSON. Every other profile is a by-name subset of one of these and
  * is pinned by tool names, byte count and sha256 in profiles.json. */
-const FULL = { direct: "direct+skills+shared+github-git", room: "room+own-thread+skills+shared+scout", external: "external" } as const;
+const FULL = {
+  direct: "direct+skills+shared+github-git+drive",
+  room: "room+own-thread+skills+shared+scout+drive",
+  external: "external",
+} as const;
 
 /** Bytes measured when the budget was last set. A profile may not exceed this
  * by more than 2%, and may not undercut it by more than 2% either: a smaller
  * catalog is the goal, so lock the win in by lowering the number. */
-// Non-Scout profiles dropped by propose_deep_research's tool bytes when
-// only Scout is shown it; their baselines are lowered to lock the win in.
 const BUDGET_BASELINE: Record<string, number> = {
   "direct": 47688,
-  "direct+github-git": 51543,
+  "direct+github-git": 51604,
   "direct+shared": 49433,
-  "direct+shared+github-git": 53288,
+  "direct+shared+github-git": 53349,
   "direct+skills": 49614,
-  "direct+skills+github-git": 53469,
+  "direct+skills+github-git": 53530,
   "direct+skills+shared": 51359,
-  "direct+skills+shared+github-git": 55214,
+  "direct+skills+shared+github-git": 55275,
   "room": 43929,
   "room+shared": 45674,
   "room+skills": 45855,
@@ -138,6 +154,9 @@ const BUDGET_BASELINE: Record<string, number> = {
   "room+own-thread+skills": 47411,
   "room+own-thread+skills+shared": 49156,
   "room+own-thread+skills+shared+scout": 51094,
+  "direct+skills+shared+github-git+drive": 62441,
+  "room+own-thread+skills+shared+drive": 56322,
+  "room+own-thread+skills+shared+scout+drive": 58260,
   "direct+skills+shared+cloud-home": 51359,
   "room+own-thread+skills+shared+cloud-home": 49156,
   "external": 3287,
