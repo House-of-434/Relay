@@ -7960,11 +7960,15 @@ async function startTurn(
       if (dispatchContext.handoff) handoffs.begin(threadId, dispatchClaimId, dispatchContext.handoff);
 
       const integrations: NonNullable<Parameters<typeof instance.adapter.sendTurn>[0]["integrations"]> = {};
+      // Drive is advertised only on a Mercury turn whose connection is live;
+      // the bundled social-reel skill rides with that same condition.
+      const drive = agentsMounted ? await driveConnectedForTurn(bot, threadId) : false;
       const selectedSkills = selectBundledSkills(
         providerText,
         [
       ...(instance.adapter.capabilities.phoneMcp === true ? ["phoneMcp"] : []),
           ...(skillAuthoring ? ["skillAuthoring"] : []),
+          ...(drive ? ["drive"] : []),
         ],
         availableSkills(bot.id),
       );
@@ -8039,7 +8043,6 @@ async function startTurn(
           ? store.activePath(threadId).findLast(message => message.role === "user" && message.kind === "text")
           : userMessage;
         const ownThreadCreation = boundedCoordination && !opts?.coordination && Boolean(origin && !origin.peerAsk);
-        const drive = await driveConnectedForTurn(bot, threadId);
         integrations.agents = agentsIntegration(bot.id, threadId, commsDepth, skillAuthoring, dispatchClaimId, opts?.coordination?.id, boundedCoordination, ownThreadCreation,
           bot.relayAgent === "scout" && Boolean(privateWorkspace) && !CLOUD_HOME, drive);
       }
@@ -10540,8 +10543,9 @@ async function runGroupMemberTurn(
     !skillAuthoringClaim.claimed &&
     !cardContinuation &&
     instance.adapter.capabilities.agentsMcp === true;
-  if ((hop < MAX_COMMS_DEPTH || orchestration?.roomHandoffId) && instance.adapter.capabilities.agentsMcp === true) {
-    const drive = await driveConnectedForTurn(bot, threadId);
+  const agentsAdvertised = (hop < MAX_COMMS_DEPTH || Boolean(orchestration?.roomHandoffId)) && instance.adapter.capabilities.agentsMcp === true;
+  const drive = agentsAdvertised ? await driveConnectedForTurn(bot, threadId) : false;
+  if (agentsAdvertised) {
     integrations.agents = agentsIntegration(bot.id, threadId, hop, skillAuthoring, internalGeneration, orchestration?.roomHandoffId, !orchestration || Boolean(orchestration.roomHandoffId), false, false, drive);
   }
   if (instance.adapter.capabilities.hooks === true && hooksEnabled()) {
@@ -10590,12 +10594,18 @@ async function runGroupMemberTurn(
   const selectedSkills = mergeSkills(
     selectBundledSkills(
       roomContext,
-      instance.adapter.capabilities.phoneMcp === true ? ["phoneMcp"] : [],
+      [
+        ...(instance.adapter.capabilities.phoneMcp === true ? ["phoneMcp"] : []),
+        ...(drive ? ["drive"] : []),
+      ],
       skills,
     ),
     selectBundledSkills(
       latestUser?.text ?? "",
-      skillAuthoring ? ["skillAuthoring"] : [],
+      [
+        ...(skillAuthoring ? ["skillAuthoring"] : []),
+        ...(drive ? ["drive"] : []),
+      ],
       skills,
     ),
   );

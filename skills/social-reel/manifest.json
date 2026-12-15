@@ -1,0 +1,22 @@
+{
+  "id": "social-reel",
+  "name": "Social reel",
+  "version": "0.1.0",
+  "description": "Find photos and videos in Google Drive, look at them, and cut a finished vertical social video with ffmpeg.",
+  "defaultEnabled": true,
+  "triggerTerms": [
+    "reel",
+    "social media",
+    "social post",
+    "video edit",
+    "edit this video",
+    "edit the video",
+    "event recap",
+    "instagram",
+    "tiktok",
+    "youtube short",
+    "launch video",
+    "promo video"
+  ],
+  "requiredCapabilities": ["drive"]
+}
