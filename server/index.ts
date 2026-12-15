@@ -2074,14 +2074,15 @@ const phoneProxyPath = SPAWNED_PROXIES.phone;
 // in the packaged app process.execPath is Electron — run the proxy as node
 const AGENTS_NODE_FLAG = { ELECTRON_RUN_AS_NODE: "1" };
 
-/** Drive is a Mercury capability. The harness checks the per-turn connection
- * once so the catalog never advertises tools that cannot run; the BFF checks
- * the signed agent again on every call. */
+/** Drive is a per-user connection: any bot the user owns may use it once the
+ * user has connected Google Drive. The harness checks the connection once per
+ * turn so the catalog never advertises tools that cannot run; the BFF checks
+ * the signed owner again on every call. */
 async function driveConnectedForTurn(
-  bot: { id: string; ownerUserId?: string; relayAgent?: string },
+  bot: { id: string; ownerUserId?: string },
   threadId: string,
 ): Promise<boolean> {
-  if (!relayBffCapability || bot.relayAgent !== "mercury" || !bot.ownerUserId) return false;
+  if (!relayBffCapability || !bot.ownerUserId) return false;
   try {
     const assertion = signedActorContext(
       { userId: bot.ownerUserId, botId: bot.id, threadId, agent: "mercury" },
@@ -14826,9 +14827,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
 
       if (path.startsWith("/api/internal/drive-")) {
-        if (internalSender.relayAgent !== "mercury") {
-          return json(res, 403, { error: "Google Drive access is limited to Mercury" });
-        }
+        // Drive follows the signed owner's connection, not a bot role: Chief,
+        // Mercury and any other bot the user owns share the same grant.
         if (!connectorThread(internalSender.id, internalCapability.threadId)) {
           return json(res, 403, { error: "source conversation does not belong to sender" });
         }
