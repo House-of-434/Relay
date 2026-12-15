@@ -2184,9 +2184,6 @@ function agentsIntegration(
       // Scout with an initialized workspace may use the read-only Git broker
       // and propose an approval-bound publish.
       RELAY_GITHUB_GIT: githubGit ? "1" : "0",
-      // Only Scout is shown propose_deep_research; the route refuses it for
-      // every other role regardless.
-      RELAY_AGENT_ROLE: store.bot(botId)?.relayAgent ?? "",
       // Drive tools are advertised only while the per-turn BFF check says the
       // user's Drive connection is live; the routes below refuse regardless.
       RELAY_GOOGLE_DRIVE: drive ? "1" : "0",
@@ -6454,9 +6451,7 @@ bus.subscribe((event: RuntimeEvent) => {
         // parked wake — so only the final answer relays, exactly once.
         if (settledTask?.openedBy?.sourceThreadId && bot && !awaitingTeammates &&
           !hasQueuedSteeredMessages(bot.id, event.threadId) && !pendingDelegationWakes.has(event.threadId)) {
-          const decided = researchOutcomeFromTask(store, event.threadId, ATTACHMENTS_DIR);
-          relayResultForTask(settledTask, decided.ok ? decided
-            : { ok: false, reason: event.stopReason?.trim() || decided.reason });
+          relayResultForTask(settledTask, { failureReason: event.stopReason?.trim() || undefined });
         }
         void digestSettled.finally(() => settleDirectTurn(true));
       } else if (group && speaker) {
@@ -6664,7 +6659,16 @@ function wakeDelegationSource(source: BotRecord, threadId: string, targetName: s
  * for it (research-relay.ts): append into that thread and wake its bot
  * through the normal delegation wake, so a Slack-routed source thread
  * answers the person exactly once. */
-function relayResultForTask(task: Parameters<typeof relayResearchResult>[1], outcome: ResearchOutcome): boolean {
+/** Decide the outcome from the run itself, then relay it. `failureReason`
+ * replaces the decided failure reason (the turn stopped, the run never
+ * started); with `requireTerminal` it applies only when no turn ever
+ * terminated, so an earlier terminal result still relays as decided. */
+function relayResultForTask(task: Parameters<typeof relayResearchResult>[1], opts?: { failureReason?: string; requireTerminal?: boolean }): boolean {
+  const decided = researchOutcomeFromTask(store, task.threadId, ATTACHMENTS_DIR);
+  const outcome: ResearchOutcome = decided.ok ? decided
+    : opts?.failureReason !== undefined && !(opts.requireTerminal && decided.hasTerminal)
+      ? { ok: false, reason: opts.failureReason }
+      : decided;
   return relayResearchResult({
     store,
     wake: (sourceBotId, sourceThreadId, targetName, failureReason, requestMessageId) => {
@@ -7313,9 +7317,7 @@ function drainQueuedSends() {
         // return its (decided) outcome to the asking conversation here.
         const failedTask = store.taskByThread(botId, threadId);
         if (failedTask?.openedBy?.sourceThreadId) {
-          const decided = researchOutcomeFromTask(store, threadId, ATTACHMENTS_DIR);
-          relayResultForTask(failedTask, decided.ok ? decided
-            : { ok: false, reason: `could not start: ${(err instanceof Error ? err.message : String(err)).slice(0, 160)}` });
+          relayResultForTask(failedTask, { failureReason: `could not start: ${(err instanceof Error ? err.message : String(err)).slice(0, 160)}` });
         }
         resolve();
         // M2: only this group left the queue, and a turn that never
@@ -7456,9 +7458,7 @@ async function startOrQueueOpenedThread(
     // first turn was refused still owes its asker an answer.
     const failedTask = store.taskByThread(botId, threadId);
     if (failedTask?.openedBy?.sourceThreadId) {
-      const decided = researchOutcomeFromTask(store, threadId, ATTACHMENTS_DIR);
-      relayResultForTask(failedTask, decided.ok ? decided
-        : { ok: false, reason: `could not start: ${why.slice(0, 160)}` });
+      relayResultForTask(failedTask, { failureReason: `could not start: ${why.slice(0, 160)}` });
     }
     return { state: "failed", error: why };
   }
@@ -8291,9 +8291,7 @@ async function startTurn(
         if (ownsLatestGeneration && !hasQueuedSteeredMessages(bot.id, threadId)) {
           const cancelledTask = store.taskByThread(bot.id, threadId);
           if (cancelledTask?.openedBy?.sourceThreadId) {
-            const decided = researchOutcomeFromTask(store, threadId, ATTACHMENTS_DIR);
-            relayResultForTask(cancelledTask, decided.ok ? decided
-              : { ok: false, reason: "turn stopped during setup" });
+            relayResultForTask(cancelledTask, { failureReason: "turn stopped during setup" });
           }
         }
         if (ownsLatestGeneration && threadBusy(bot.id, threadId)) {
@@ -9184,7 +9182,6 @@ const slackProposalDeps: SlackProposalResolutionDeps = {
     const bot = store.botByThread(threadId);
     return bot ? { id: bot.id, name: bot.name } : undefined;
   },
-  slackRouted: (botId, threadId) => store.taskByThread(botId, threadId)?.slackRouted,
   proposalFor: (kind, requestId) => readSlackProposalReceipt(kind, requestId),
   cardFor: (threadId, requestId, kind) => store.messagesFor(threadId)
     .find((message) => message.card?.requestId === requestId && message.card.proposal === kind)?.card,
@@ -15465,7 +15462,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         // Only a Relay agent with the Scout research role may propose deep
         // research: the resolve step executes the brief as that bot.
         const role = from.relayAgent;
-        if (role !== "scout") return json(res, 403, { error: "only Scout may propose deep research" });
+        if (role !== "scout") return json(res, 403, { error: "only Scout may propose deep research: delegate this research request to Scout instead of proposing it yourself (find Scout with list_bots, then delegate_bot)" });
         if (!researchJobs) return json(res, 503, { error: "research proposals are unavailable" });
         // A claimed research execution thread is the confirmed run itself.
         // Proposing another deep-research job from inside it would nest a
@@ -20330,7 +20327,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       // relays the report) before anything else can claim the route.
       const cancelledTask = store.taskByThread(bot.id, bot.threadId);
       if (cancelledTask?.openedBy?.sourceThreadId && !hasQueuedSteeredMessages(bot.id, bot.threadId)) {
-        relayResultForTask(cancelledTask, researchOutcomeFromTask(store, bot.threadId, ATTACHMENTS_DIR));
+        relayResultForTask(cancelledTask);
       }
       return json(res, 200, { ok: true });
     }
@@ -22045,9 +22042,7 @@ server.listen(PORT, "127.0.0.1", () => {
         wakeTargetsExecution: pendingDelegationWakes.has(task.threadId) ||
           records.wakes.some((wake) => wake.threadId === task.threadId),
       })) continue;
-      const decided = researchOutcomeFromTask(store, task.threadId, ATTACHMENTS_DIR);
-      relayResultForTask(task, decided.ok || decided.hasTerminal ? decided
-        : { ok: false, reason: "interrupted by a server restart before a result arrived" });
+      relayResultForTask(task, { failureReason: "interrupted by a server restart before a result arrived", requireTerminal: true });
     }
   }
   setInterval(expireDelegationsNow, DELEGATION_SWEEP_MS).unref();

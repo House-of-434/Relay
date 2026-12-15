@@ -13,7 +13,6 @@ function profile(overrides: Partial<CatalogProfile> = {}): CatalogProfile {
     sharedComputers: false,
     cloudHome: false,
     githubGit: false,
-    researchProposals: false,
     drive: false,
     botId: WATCHER_OPTIONS_CARD_BOT_ID,
     ...overrides,

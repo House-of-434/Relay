@@ -29,7 +29,6 @@ const ENVELOPE: CatalogProfile = {
   sharedComputers: true,
   cloudHome: false,
   githubGit: false,
-  researchProposals: true,
   drive: false,
   botId: "",
 };

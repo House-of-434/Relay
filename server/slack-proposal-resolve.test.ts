@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { resolveSlackProposal, type ProposalResolution, type SlackProposalResolutionDeps } from "./slack-proposal-resolve.ts";
 import type { SlackProposalReceipt } from "./slack-proposal-receipts.ts";
-import { legacySlackThreadId, type SlackOrigin } from "./slack-routed.ts";
+import type { SlackOrigin } from "./slack-routed.ts";
 import type { OptionCardData } from "../shared/wire.ts";
 
 const OWNER = "22222222-2222-4222-8222-222222222222";
@@ -16,8 +16,8 @@ const ORIGIN: SlackOrigin = {
   email: "bob@example.test",
   slackUserId: "U1",
 };
-// The receipt-less fallback locates cards by the pre-front-door thread id.
-const THREAD = legacySlackThreadId(ORIGIN.teamId, ORIGIN.channelId, ORIGIN.rootTs, OWNER);
+// The mirror receipt names the thread the card lives in.
+const THREAD = "thread-1";
 
 function proposalCard(overrides: Partial<OptionCardData> = {}): OptionCardData {
   return {
@@ -52,10 +52,21 @@ function makeDeps(overrides: Partial<SlackProposalResolutionDeps> & {
 } = {}) {
   const resolve = vi.fn(async () => overrides.resolution ?? { state: "resolved" as const, verdict: "applied" as const });
   const settleProposal = vi.fn();
+  const receipt: SlackProposalReceipt = {
+    kind: "research",
+    requestId: "req-1",
+    threadId: THREAD,
+    botId: "bot-1",
+    teamId: ORIGIN.teamId,
+    channelId: ORIGIN.channelId,
+    rootTs: ORIGIN.rootTs,
+    slackUserId: "U1",
+    relayUserId: OWNER,
+    createdAt: 1,
+  };
   const deps: SlackProposalResolutionDeps = {
     botByThread: () => ({ id: "bot-1", name: "Scout" }),
-    slackRouted: () => ORIGIN,
-    proposalFor: () => overrides.receipt,
+    proposalFor: () => overrides.receipt ?? receipt,
     cardFor: () => ("card" in overrides ? overrides.card : proposalCard()),
     resolve,
     settleProposal,
@@ -95,15 +106,17 @@ describe("resolveSlackProposal", () => {
     expect(resolve).not.toHaveBeenCalled();
   });
 
-  it("refuses when the routed conversation was rewritten under the card", async () => {
-    const { deps, resolve } = makeDeps({ slackRouted: () => ({ ...ORIGIN, rootTs: "999.9" }) });
-    expect((await resolveSlackProposal(decision(), deps)).state).toBe("forbidden");
+  it("reports a receipt whose thread has no bot as no longer open", async () => {
+    const { deps, resolve } = makeDeps({ botByThread: () => undefined });
+    expect(await resolveSlackProposal(decision(), deps))
+      .toEqual({ state: "unavailable", label: "This proposal is no longer open." });
     expect(resolve).not.toHaveBeenCalled();
   });
 
-  it("refuses when no routed conversation owns the root", async () => {
-    const { deps, resolve } = makeDeps({ botByThread: () => undefined });
-    expect((await resolveSlackProposal(decision(), deps)).state).toBe("forbidden");
+  it("reports a card with no receipt as no longer open", async () => {
+    const { deps, resolve } = makeDeps({ proposalFor: () => undefined });
+    expect(await resolveSlackProposal(decision(), deps))
+      .toEqual({ state: "unavailable", label: "This proposal is no longer open." });
     expect(resolve).not.toHaveBeenCalled();
   });
 
@@ -123,8 +136,7 @@ describe("resolveSlackProposal", () => {
     const built = makeDeps({
       receipt,
       botByThread: (threadId) => threadId === "scout-thread" ? { id: "bot-scout", name: "Scout" } : undefined,
-      // The teammate's thread is not Slack-routed; the receipt is the route.
-      slackRouted: () => undefined,
+      // The teammate's thread is located by the receipt alone.
       cardFor: (threadId) => threadId === "scout-thread" ? proposalCard() : undefined,
     });
 

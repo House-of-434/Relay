@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { commandReceipt } from "./commands.ts";
 import { DATA_DIR } from "./config.ts";
 import { closeMessageDb } from "./message-db.ts";
-import { claimSlackThreadOwner, hasRoutedSlackConversation, legacySlackThreadId, originatingSlackRequestId, readSlackThreadOwner, recordSlackOrigin, reserveSlackThread, resolveSlackOrigin, slackArtifactCutoff, slackThreadId } from "./slack-routed.ts";
+import { claimSlackThreadOwner, hasRoutedSlackConversation, originatingSlackRequestId, readSlackThreadOwner, recordSlackOrigin, reserveSlackThread, resolveSlackOrigin, slackArtifactCutoff, slackThreadId } from "./slack-routed.ts";
 import { Store } from "./store.ts";
 import type { ModelSelection } from "./contracts.ts";
 
@@ -42,10 +42,6 @@ describe("Slack routed conversation", () => {
     // a different bot is a different Relay conversation.
     expect(first).not.toBe(slackThreadId("T1", "C1", "100.1", "u1", "bot-2"));
     expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    // The legacy id (no bot) stays stable and distinct, for old cards only.
-    const legacy = legacySlackThreadId("T1", "C1", "100.1", "u1");
-    expect(legacy).toBe(legacySlackThreadId("T1", "C1", "100.1", "u1"));
-    expect(legacy).not.toBe(first);
   });
 
   it("reserves one parent per Slack thread and advances the latest request", () => {
@@ -84,10 +80,6 @@ describe("Slack routed conversation", () => {
     expect(reserve(store, mercury.id, { requestTs: "102.1" })).toBe(mercuryThread);
     expect(store.tasks(mercury.id).filter((task) => task.slackRouted)).toHaveLength(1);
     expect(store.tasks(chief.id).filter((task) => task.slackRouted)).toHaveLength(1);
-    // The legacy (pre-front-door) id never resolves into either new thread.
-    const legacy = legacySlackThreadId("T1", "C1", "100.1", "22222222-2222-4222-8222-222222222222");
-    expect(store.taskByThread(mercury.id, legacy)).toBeUndefined();
-    expect(store.taskByThread(chief.id, legacy)).toBeUndefined();
   });
 
   it("claims one durable owner per Slack channel thread", () => {

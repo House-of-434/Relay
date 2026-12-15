@@ -91,14 +91,6 @@ export class RoutedSlackParentError extends Error {
   }
 }
 
-function threadIdFromDigest(input: string): string {
-  const bytes = createHash("sha1").update(input).digest();
-  bytes[6] = (bytes[6]! & 0x0f) | 0x50;
-  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
-  const hex = bytes.subarray(0, 16).toString("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
-}
-
 /** Stable Relay thread id for a Slack conversation under one work bot.
  * The bot is part of the identity: the same Slack thread routed to a
  * different bot (the Chief front door replacing Mercury) is a different
@@ -106,15 +98,13 @@ function threadIdFromDigest(input: string): string {
  * stamped onto the new bot. UUIDv5-shaped so a retry or a crash between
  * task creation and the receipt converges. */
 export function slackThreadId(teamId: string, channelId: string, rootTs: string, relayUserId: string, workBotId: string): string {
-  return threadIdFromDigest(`relay-routed-slack:${teamId}:${channelId}:${rootTs}:${relayUserId}:${workBotId}`);
-}
-
-/** The pre-front-door thread id, which named only the Slack conversation
- * and its person. Kept solely so a proposal card posted before receipts
- * existed can still locate the thread it was posted in (see
- * slack-proposal-resolve.ts); new conversations never derive it. */
-export function legacySlackThreadId(teamId: string, channelId: string, rootTs: string, relayUserId: string): string {
-  return threadIdFromDigest(`relay-routed-slack:${teamId}:${channelId}:${rootTs}:${relayUserId}`);
+  const bytes = createHash("sha1")
+    .update(`relay-routed-slack:${teamId}:${channelId}:${rootTs}:${relayUserId}:${workBotId}`)
+    .digest();
+  bytes[6] = (bytes[6]! & 0x0f) | 0x50;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.subarray(0, 16).toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
 export interface ReserveSlackThreadInput {
