@@ -186,6 +186,7 @@ describe("thread control placement", () => {
     // In a narrow column it folds to the crown, so the name keeps the room;
     // the label stays for screen readers and as the tooltip.
     expect(badge[2].split(" ")).toContain("@max-4xl/chathead:sr-only");
+    expect(markup.indexOf("Chief of Staff</span>")).toBeLessThan(markup.indexOf("data-test-thread-switcher"));
   });
 
   it("keeps the selected thread's model in the header and permissions out of the composer pill", () => {
@@ -196,6 +197,7 @@ describe("thread control placement", () => {
     expect(markup).not.toContain("data-test-approval-control");
     expect(markup).not.toContain('aria-label="Thread settings"');
     expect(fixture.model).toMatchObject({ threadId: "selected", claudeOnly: true, bot: { busy: false, modelSelection: { model: "thread-model" } } });
+    expect(markup.indexOf("data-test-model-control")).toBeLessThan(markup.indexOf('aria-label="Files"'));
   });
 
   it("keeps the model picker visible for remote clients alongside shared workspaces", () => {

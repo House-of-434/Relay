@@ -1067,6 +1067,15 @@ export function ChatView({ bot: profile }: {
             header wraps: name line on top, chips underneath on the right. */}
         <div data-chathead-row className="flex items-center justify-between @max-[30rem]/chathead:flex-wrap @max-[30rem]/chathead:gap-y-1">
         <div data-chathead-identity className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1 @max-[30rem]/chathead:basis-full" style={headerNoDragStyle}>
+          {bot.chiefOfStaff && (
+            // One line, never shrinking with the name (it wrapped "Chief / of /
+            // Staff", #1871); folds to the crown like the chips beside it do,
+            // so the name keeps the room. It marks the bot, not the thread,
+            // so it stays beside the identity before the thread dropdown.
+            <span title={t("chat.chiefOfStaff")} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-accent/12 px-2 py-0.5 text-[11px] font-medium text-accent @max-4xl/chathead:px-1.5">
+              <Crown size={11} aria-hidden="true" /> <span className="@max-4xl/chathead:sr-only">{t("chat.chiefOfStaff")}</span>
+            </span>
+          )}
           <ThreadSwitcher
             currentThreadId={bot.threadId}
             currentTitle={bot.tasks?.find((task) => task.threadId === bot.threadId)?.title ?? bot.name}
@@ -1082,14 +1091,6 @@ export function ChatView({ bot: profile }: {
             onSelect={(threadId) => dispatch({ type: "switchTask", botId: bot.id, threadId })}
             onDelete={(threadId) => dispatch({ type: "deleteTask", botId: bot.id, threadId })}
           />
-          {bot.chiefOfStaff && (
-            // One line, never shrinking with the name (it wrapped "Chief / of /
-            // Staff", #1871); folds to the crown like the chips beside it do,
-            // so the name keeps the room.
-            <span title={t("chat.chiefOfStaff")} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-accent/12 px-2 py-0.5 text-[11px] font-medium text-accent @max-4xl/chathead:px-1.5">
-              <Crown size={11} aria-hidden="true" /> <span className="@max-4xl/chathead:sr-only">{t("chat.chiefOfStaff")}</span>
-            </span>
-          )}
           {!bot.busy && bot.waitingForTeammates && <span className="truncate text-[12px] text-ink-secondary" role="status">Teammates working</span>}
         </div>
         <div
@@ -1101,6 +1102,7 @@ export function ChatView({ bot: profile }: {
           style={controlsShiftStyle}
         >
           <UsageChip bot={bot} />
+          <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} claudeOnly />
           {!remoteClient && (
             <button
               type="button"
@@ -1116,7 +1118,6 @@ export function ChatView({ bot: profile }: {
               <ThreadFilesIcon size={18} />
             </button>
           )}
-          <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} claudeOnly />
         </div>
         </div>
       </div>

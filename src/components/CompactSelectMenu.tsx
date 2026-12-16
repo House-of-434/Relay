@@ -1,7 +1,7 @@
 // A small non-native select for compact control rows. It reuses the popover
 // menu the sidebar rows use: same trigger gesture, keyboard close, outside
 // click and item styling, without the browser's native select chrome.
-import { ChevronDown } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { SidebarPopoverMenu } from "./SidebarPopoverMenu";
@@ -31,11 +31,13 @@ export function CompactSelectMenu({
     <SidebarPopoverMenu
       ariaLabel={ariaLabel}
       menuWidthClass={menuWidthClass}
+      menuAlignmentClass="right-0"
       menuClassName="thread-menu-scroll max-h-[148px] overflow-y-auto p-1 [&_button]:min-h-0 [&_button]:px-2 [&_button]:py-1.5 [&_button]:text-[11px] [&_button]:leading-4"
       items={options.map((option) => ({
         key: option.value,
         label: option.label,
         active: option.value === value,
+        trailing: option.value === value ? <Check size={13} className="shrink-0 text-accent" aria-hidden="true" /> : undefined,
         onSelect: () => onChange(option.value),
       }))}
       renderTrigger={({ open }) => (
