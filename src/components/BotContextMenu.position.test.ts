@@ -6,6 +6,7 @@ import type { Bot } from "@/state/store";
 const fixture = vi.hoisted(() => ({
   effects: [] as Array<() => void | (() => void)>,
   portal: null as { node: ReactElement<{ ref: RefObject<HTMLDivElement | null> }>; target: unknown } | null,
+  dispatch: vi.fn(),
 }));
 vi.mock("react", async (importOriginal) => {
   const original = await importOriginal<typeof import("react")>();
@@ -21,18 +22,23 @@ vi.mock("react-dom", async (importOriginal) => {
 vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({}) }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
-  return { ...original, useStore: () => ({ state: { ...original.initialState, bots: [bot, { ...bot, id: "other" }] }, dispatch: vi.fn() }) };
+  return { ...original, useStore: () => ({ state: { ...original.initialState, bots: [bot, { ...bot, id: "other" }] }, dispatch: fixture.dispatch }) };
 });
 
 const { BotContextMenu } = await import("./Sidebar");
 const bot: Bot = {
   id: "dumpling", threadId: "thread", name: "Dumpling", title: "", description: "", notifications: true,
-  color: "green", unread: false, messages: [], modelSelection: { instanceId: "test", model: "test" },
+  color: "green", unread: true, messages: [], modelSelection: { instanceId: "test", model: "test" },
+  tasks: [
+    { threadId: "thread", title: "Current", createdAt: 1, unread: true },
+    { threadId: "older", title: "Older", createdAt: 0, unread: true },
+  ],
 };
 const listeners = new Map<string, () => void>();
 beforeEach(() => {
   fixture.effects = [];
   fixture.portal = null;
+  fixture.dispatch.mockClear();
   listeners.clear();
   vi.stubGlobal("document", { body: {} });
   vi.stubGlobal("window", {
@@ -87,6 +93,26 @@ describe("bot actions menu viewport placement", () => {
     expect(html).toContain("overflow-y-auto");
     expect(html).toContain("overscroll-contain");
     expect(html).not.toContain("overflow-hidden");
+  });
+
+  it("offers per-bot mark as read and disables it once every thread is read", () => {
+    const unreadMarkup = render();
+    const readButton = unreadMarkup.match(/<button[^>]*>[^]*?Mark as read<\/button>/)?.[0]?.split("<button").at(-1);
+    expect(readButton).toBeDefined();
+    expect(readButton?.includes('disabled=""')).toBe(false);
+
+    const tasks = bot.tasks;
+    bot.tasks = tasks?.map((task) => ({ ...task, unread: false }));
+    bot.unread = false;
+    try {
+      const readMarkup = render();
+      const disabledButton = readMarkup.match(/<button[^>]*>[^]*?Mark as read<\/button>/)?.[0]?.split("<button").at(-1);
+      expect(disabledButton).toBeDefined();
+      expect(disabledButton?.includes('disabled=""')).toBe(true);
+    } finally {
+      bot.tasks = tasks;
+      bot.unread = true;
+    }
   });
 
   it("repositions after resizing and clamps negative context-menu anchors", () => {

@@ -6,6 +6,7 @@ import {
   Bot as BotIcon,
   CalendarDays,
   Check,
+  CheckCheck,
   Copy,
   Crown,
   FolderMinus,
@@ -73,6 +74,7 @@ import {
   type SectionDropPlace,
 } from "@/lib/sidebar-layout";
 import { sidebarSectionAttention } from "@/lib/sidebar-attention";
+import { botUnreadThreadIds } from "@/lib/thread-read";
 import { botListItemPointerIntent } from "@/lib/sidebar-selection";
 import { DesktopWorkspaceSwitcher } from "./DesktopWorkspaceSwitcher";
 import { useCloudOwner } from "./CloudOwner";
@@ -685,6 +687,12 @@ export function BotContextMenu({
     </button>
   );
   const divider = (key: string) => <div key={key} className="mx-2 my-1 border-t border-hairline/40" />;
+  const markRead = item(
+    <CheckCheck size={15} className="text-ink-secondary" />,
+    t("sidebar.bot.markRead"),
+    () => dispatch({ type: "markBotRead", botId: bot.id }),
+    { disabled: botUnreadThreadIds(bot).length === 0 },
+  );
 
   return createPortal(
     <div
@@ -702,6 +710,7 @@ export function BotContextMenu({
           onClose();
           onMoveToSection(bot.id);
         }),
+        markRead,
         item(<Pencil size={15} className="text-ink-secondary" />, t("sidebar.bot.editProfile"), () => {
           dispatch({ type: "select", id: bot.id });
           dispatch({ type: "toggleSettings", open: true });
@@ -716,6 +725,7 @@ export function BotContextMenu({
           onClose();
           onMoveToSection(bot.id);
         }),
+        markRead,
         divider("d1"),
         item(<Pencil size={15} className="text-ink-secondary" />, t("sidebar.bot.editProfile"), () => {
           dispatch({ type: "select", id: bot.id });

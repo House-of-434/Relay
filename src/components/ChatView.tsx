@@ -1081,6 +1081,8 @@ export function ChatView({ bot: profile }: {
             }))}
             onSelect={(threadId) => dispatch({ type: "switchTask", botId: bot.id, threadId })}
             onDelete={(threadId) => dispatch({ type: "deleteTask", botId: bot.id, threadId })}
+            onMarkRead={(threadId) => dispatch({ type: "markBotRead", botId: bot.id, threadIds: [threadId] })}
+            onMarkAllRead={() => dispatch({ type: "markBotRead", botId: bot.id })}
           />
           {bot.chiefOfStaff && (
             // One line, never shrinking with the name (it wrapped "Chief / of /
