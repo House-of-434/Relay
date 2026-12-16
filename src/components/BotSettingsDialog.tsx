@@ -19,7 +19,6 @@ import { SkillsSection } from "./bot-settings/SkillsSection";
 import { MemorySection } from "./bot-settings/MemorySection";
 import { RoutinesSection } from "./bot-settings/RoutinesSection";
 import { AccessSection } from "./bot-settings/AccessSection";
-import { ModelSection } from "./bot-settings/ModelSection";
 import { PermissionsSection } from "./bot-settings/PermissionsSection";
 import { HistorySection, type HistoryRow } from "./bot-settings/HistorySection";
 import { UsageSection } from "./bot-settings/UsageSection";
@@ -55,7 +54,9 @@ export function BotSettingsDialog({ bot }: { bot: Bot }) {
   const ownerOrAdmin = useOwnerOrAdmin();
   const sections = BOT_SECTIONS
     .filter((entry) => entry.id !== "slack" || slackUrl !== null)
-    .filter((entry) => !state.config?.sharedWorkspace || entry.id !== "model")
+    // Model selection lives in the chat header; showing it here too is the
+    // same control twice in one workflow.
+    .filter((entry) => entry.id !== "model")
     .filter((entry) => entry.id !== "visibility" || (!window.ogb && ownerOrAdmin === true));
   const visibleSections = sections.filter((entry) => sectionMatches(entry, q));
 
@@ -178,7 +179,7 @@ export function BotSettingsDialog({ bot }: { bot: Bot }) {
       case "access":
         return <AccessSection bot={bot} />;
       case "model":
-        return !state.config?.sharedWorkspace ? <ModelSection bot={bot} /> : null;
+        return null;
       case "permissions":
         return <PermissionsSection bot={bot} derived={derived} />;
       case "visibility":

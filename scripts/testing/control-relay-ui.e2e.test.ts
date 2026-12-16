@@ -239,8 +239,8 @@ describe("control-relay ui drives the real renderer", () => {
 
     // The header defaults to the conversation. Updating the bot default is
     // explicit, and same-provider model changes preserve permissions.
-    // The header model picker is hidden under sharedWorkspace (always on
-    // now), so the switch below drives the picker's own API directly:
+    // The header model picker is Claude-only; the switch below drives its own
+    // API directly so the same-provider scope contract stays explicit:
     // PATCH /api/bots/:id/tasks/:taskId with updateBotDefault true/false
     // for the "Thread + bot default" / "Only this thread" scopes.
     const savedBot = async () => (await fetch(`${info.url}/api/bots`).then((response) => response.json())).bots.find((bot: any) => bot.id === info.botId);

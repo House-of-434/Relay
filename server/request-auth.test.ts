@@ -106,7 +106,7 @@ describe("scopes", () => {
       ["PATCH", "/api/calendar-calls/c1"], ["DELETE", "/api/calendar-calls/c1"],
       ["POST", "/api/calendar-calls/c1/room"],
       ["GET", "/api/bots"], ["GET", "/api/threads/t/messages"], ["GET", "/api/search"], ["GET", "/api/events"],
-      ["GET", "/api/config"], ["GET", "/api/webhooks"],
+      ["GET", "/api/config"], ["GET", "/api/instances"], ["GET", "/api/webhooks"],
       ["GET", "/api/auth/session"], ["POST", "/api/auth/stream-ticket"], ["POST", "/api/auth/logout"],
       ["GET", "/api/bots/x/slack-management"], // a link to Admin, read-only
       ["GET", "/api/users/me/skills"], ["POST", "/api/users/me/skills"], ["PUT", "/api/users/me/skills/x"],
@@ -119,7 +119,7 @@ describe("scopes", () => {
     ] as const) expect(requiredScope(method, path), `${method} ${path}`).toBe("client");
     expect(requiredScope("GET", "/api/bots/x/system-prompt")).toBe("admin"); // assembled prompt stays admin-only
     for (const [method, path] of [
-      ["POST", "/api/cli-test"], ["GET", "/api/cli-candidates"], ["GET", "/api/instances"], ["PATCH", "/api/instances/claude"],
+      ["POST", "/api/cli-test"], ["GET", "/api/cli-candidates"], ["PATCH", "/api/instances/claude"],
       ["POST", "/api/bots/x/computer/exec"], ["POST", "/api/bots/x/computer/join"], ["POST", "/api/local-computer/run"],
       ["GET", "/api/computers/boxes"], ["POST", "/api/computers/boxes/bx_23456789/delete"],
       ["POST", "/api/webhooks"], ["POST", "/api/webhooks/w/rotate"],
@@ -506,7 +506,7 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
     ["POST", "/api/webhooks"], ["GET", "/api/webhooks"],
     ["GET", "/api/auth/sessions"], ["DELETE", "/api/auth/sessions/sess-admin"], ["POST", "/api/auth/pairing"],
     ["POST", "/api/bots"], ["PATCH", "/api/bots/bot-1"], ["DELETE", "/api/bots/bot-1"],
-    ["POST", "/api/instances"], ["GET", "/api/instances"], ["POST", "/api/mcp-servers"],
+    ["POST", "/api/instances"], ["POST", "/api/mcp-servers"],
     ["POST", "/api/keys/test"], ["GET", "/api/usage"], ["GET", "/api/decisions"], ["GET", "/api/decisions.csv"],
     ["POST", "/api/fleet/workspaces"], ["POST", "/api/settings/custom-domain"], ["POST", "/api/workspace-backup/export"],
     // data reads and ordinary sends and answers go through a person's session

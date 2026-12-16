@@ -9,7 +9,7 @@ import { useStore, type Bot } from "@/state/store";
 import { useBotEditor } from "./BotEditorContext";
 import { ProposalStatus } from "./ProposalStatus";
 
-export function ModelSection({ bot }: { bot: Bot }) {
+export function ModelSection({ bot, claudeOnly = false }: { bot: Bot; claudeOnly?: boolean }) {
   const { state } = useStore();
   const { draft } = useBotEditor();
   const modelVariants = state.instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId)?.capabilities?.modelVariants;
@@ -19,6 +19,7 @@ export function ModelSection({ bot }: { bot: Bot }) {
         <ModelPicker
           bot={bot}
           contained
+          claudeOnly={claudeOnly}
           label={
             <div>
               <div className="text-[15px] font-medium text-ink">Default model</div>

@@ -11,11 +11,12 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, RefreshCw, Sear
 import { useStore, currentTaskBot, type Bot, type InstanceInfo, type ModelSelection } from "@/state/store";
 import type { EffortLevel } from "../../shared/wire";
 import type { ModelVariantOption } from "../../shared/runtime-events";
-import { filterCustomModels, partitionCustomModels, suggestedModels } from "@/lib/custom-models";
+import { filterCustomModels, latestClaudeModels, partitionCustomModels, suggestedModels } from "@/lib/custom-models";
 import { configuredModelInstances, isCustomOnly, splitEngineRail } from "@/lib/engine-rail";
 import { InstanceProviderMark } from "./ProviderIcons";
 import { EngineSetup, EngineUpdateNotice, needsCli, needsSignIn } from "./EngineSetup";
 import { EngineGroupLabel } from "./EngineGroupLabel";
+import { CompactSelectMenu } from "./CompactSelectMenu";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ChatGptPlanStatus } from "./ChatGptPlanStatus";
 import { approvalModeFor, modelSwitchNeedsAsk } from "../../shared/approval-mode";
@@ -355,16 +356,15 @@ export function ModelEngineRail({ instances, selectedInstance, claudeInstance, o
         aria-label={managedBy ? `${label} · ${managedBy}` : label}
         aria-pressed={selected}
         title={`${label} · ${managedBy ?? engineStatus(target)}`}
-        className={cn("relative flex size-9 items-center justify-center rounded-lg", selected ? "bg-control ring-1 ring-hairline/50" : "hover:bg-control/60", managedBy && "opacity-40")}
+        className={cn("relative flex size-8 items-center justify-center rounded-lg", selected ? "bg-control ring-1 ring-hairline/50" : "hover:bg-control/60", managedBy && "opacity-40")}
       >
-        <InstanceProviderMark instance={target} size={18} />
+        <InstanceProviderMark instance={target} size={16} />
         {attention && <span className="absolute bottom-0.5 right-0.5 size-1.5 rounded-full bg-warning ring-2 ring-panel" />}
       </button>
     );
   };
   return (
-    <div className="flex w-14 shrink-0 flex-col gap-1 overflow-y-auto border-r border-hairline/40 bg-panel p-2">
-      {subscription.length > 0 && <EngineGroupLabel className="px-0 pb-0.5 pt-0.5 text-center text-[9px]">Cloud</EngineGroupLabel>}
+    <div className="flex w-11 shrink-0 flex-col gap-1 border-r border-hairline/40 bg-panel p-1.5">
       {subscription.map(railButton)}
       {local.length > 0 && <EngineGroupLabel className="px-0 pb-0.5 pt-2 text-center text-[9px]">Local</EngineGroupLabel>}
       {local.map(railButton)}
@@ -401,6 +401,8 @@ export function ModelPicker({
   className,
   contained = false,
   label,
+  claudeOnly = false,
+  minimal = false,
 }: {
   bot: Bot;
   threadId?: string;
@@ -409,6 +411,10 @@ export function ModelPicker({
    * narrow parent (the Agent profile sidebar). */
   contained?: boolean;
   label?: ReactNode;
+  /** Show only Claude engines/models (the header picker's current scope). */
+  claudeOnly?: boolean;
+  /** Collapse the trigger to the provider mark while the Files panel is open. */
+  minimal?: boolean;
 }) {
   const { state, dispatch, refreshInstances, refreshModels: refreshInstanceModels } = useStore();
   const [open, setOpen] = useState(false);
@@ -419,7 +425,7 @@ export function ModelPicker({
   const [showAll, setShowAll] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [probingLocal, setProbingLocal] = useState<string | null>(null);
-  const [scope, setScope] = useState<"bot" | "thread">("thread");
+  const [scope, setScope] = useState<"bot" | "thread">(claudeOnly ? "bot" : "thread");
   const [pendingSwitch, setPendingSwitch] = useState<{ botId: string; threadId: string;
     selection: ModelSelection; updateBotDefault: boolean; name: string } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -432,24 +438,27 @@ export function ModelPicker({
     const place = () => {
       const rect = rootRef.current?.getBoundingClientRect();
       if (!rect) return;
-      const width = Math.min(420, window.innerWidth - 32);
+      const width = Math.min(claudeOnly ? 340 : 420, window.innerWidth - 32);
       setPlacement({ left: Math.max(16, Math.min(rect.right - width, window.innerWidth - width - 16)) - rect.left,
-        maxHeight: Math.max(0, Math.min(600, window.innerHeight - rect.bottom - 24)) });
+        maxHeight: Math.max(0, Math.min(claudeOnly ? 460 : 600, window.innerHeight - rect.bottom - 24)) });
     };
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [open, contained]);
+  }, [open, contained, claudeOnly]);
 
   const selection = bot.modelSelection;
+  const catalogInstances = claudeOnly
+    ? state.instances.filter((instance) => instance.driverKind === "claudeAgent")
+    : state.instances;
   const active = state.instances.find((instance) => instance.instanceId === selection.instanceId);
-  const pickerInstances = configuredModelInstances(state.instances, selection.instanceId);
+  const pickerInstances = configuredModelInstances(catalogInstances, selection.instanceId);
   const selectedVariantLabel = selection.variant === undefined ? undefined : variantLabel(
     active?.models.options.find((option) => option.id === selection.model)?.variants?.find((option) => option.id === selection.variant)
       ?? { id: selection.variant, label: selection.variant },
   );
   const claudeAccounts = pickerInstances.filter((instance) => instance.driverKind === "claudeAgent");
-  const multipleClaudeAccounts = state.instances.filter((instance) => instance.driverKind === "claudeAgent").length > 1;
+  const multipleClaudeAccounts = catalogInstances.filter((instance) => instance.driverKind === "claudeAgent").length > 1;
   const showActiveAccount = (multipleClaudeAccounts && active?.driverKind === "claudeAgent") || Boolean(active?.snapshot.chatgptPlan);
   const claudeRailInstance = claudeAccounts.find((instance) => instance.instanceId === lastClaudeIdRef.current)
     ?? claudeAccounts.find((instance) => instance.instanceId === selection.instanceId) ?? claudeAccounts[0];
@@ -461,6 +470,10 @@ export function ModelPicker({
   const hasOfficialModels = Boolean(railInstance?.snapshot.chatgptPlan || railInstance?.models.options.some((option) => !option.custom));
   const customOnly = isCustomOnly(railInstance);
   useEffect(() => {
+    if (claudeOnly) {
+      setPane("main");
+      return;
+    }
     if (railId !== null && railId !== displayedInstanceId) {
       // A refresh can remove the provider being browsed. Reset its list, not
       // the saved model selection or the pane chosen when reopening the menu.
@@ -470,7 +483,7 @@ export function ModelPicker({
     } else if (customOnly || !hasOfficialModels) {
       setPane("custom");
     }
-  }, [railId, displayedInstanceId, hasOfficialModels, customOnly]);
+  }, [claudeOnly, railId, displayedInstanceId, hasOfficialModels, customOnly]);
 
   const refreshLocalInstances = useCallback(() => {
     if (refreshingRef.current) return;
@@ -536,12 +549,16 @@ export function ModelPicker({
   };
 
   const openFor = (instance: InstanceInfo | undefined) => {
+    resetList();
+    if (claudeOnly) {
+      setPane("main");
+      return;
+    }
     const official = instance?.models.options.filter((option) => !option.custom) ?? [];
     const selectedIsCustom = instance?.models.options.some(
       (option) => option.id === selection.model && option.custom,
     );
     setPane(selectedIsCustom || isCustomOnly(instance) || (official.length === 0 && !instance?.snapshot.chatgptPlan) ? "custom" : "main");
-    resetList();
   };
 
   const openLocalModels = (instance: InstanceInfo) => {
@@ -556,9 +573,13 @@ export function ModelPicker({
   const selectRail = (instance: InstanceInfo) => {
     if (instance.driverKind === "claudeAgent") lastClaudeIdRef.current = instance.instanceId;
     setRailId(instance.instanceId);
+    resetList();
+    if (claudeOnly) {
+      setPane("main");
+      return;
+    }
     const official = instance.models.options.filter((option) => !option.custom);
     setPane(isCustomOnly(instance) || (official.length === 0 && !instance.snapshot.chatgptPlan) ? "custom" : "main");
-    resetList();
   };
 
   const pick = (instance: InstanceInfo, model: string) => {
@@ -586,13 +607,14 @@ export function ModelPicker({
   };
 
   const official = railInstance?.models.options.filter((option) => !option.custom) ?? [];
+  const listedOfficial = claudeOnly ? latestClaudeModels(official) : official;
   const custom = railInstance?.models.options.filter((option) => option.custom) ?? [];
   const currentModel = selection.instanceId === railInstance?.instanceId ? selection.model : undefined;
-  const filteredOfficial = filterCustomModels(official, query);
+  const filteredOfficial = filterCustomModels(listedOfficial, query);
   const compactOfficial = railInstance
-    ? suggestedModels(official, railInstance.models.default, currentModel, COMPACT_MODEL_COUNT)
+    ? suggestedModels(listedOfficial, railInstance.models.default, currentModel, COMPACT_MODEL_COUNT)
     : [];
-  const shownOfficial = query ? filteredOfficial : showAll ? official : compactOfficial;
+  const shownOfficial = query ? filteredOfficial : showAll ? listedOfficial : compactOfficial;
   const filteredCustom = filterCustomModels(custom, query);
   const { pinned, rest } = partitionCustomModels(filteredCustom);
   const blocked = railInstance
@@ -601,7 +623,7 @@ export function ModelPicker({
       : needsCli(railInstance) || needsSignIn(railInstance)
     : false;
   const canOpenCustom = Boolean(railInstance && !needsCli(railInstance));
-  const canReturnToOfficial = official.length > 0 && !isCustomOnly(railInstance);
+  const canReturnToOfficial = listedOfficial.length > 0 && !isCustomOnly(railInstance);
   const lookingForLocal = Boolean(railInstance && probingLocal === railInstance.instanceId);
   const lookingForLocalStatus = (
     <span role="status" className="flex items-center justify-center gap-2">
@@ -644,6 +666,7 @@ export function ModelPicker({
         // resolved engine keeps its label — the mark is what would hide it).
         // Multiple Claude accounts keep their name even in the compact chip.
         !contained && active && !showActiveAccount && COMPACT_SQUARE,
+        !contained && minimal && "size-[30px] justify-center gap-0 rounded-md p-0",
       )}
       title={
         bot.busy
@@ -656,10 +679,10 @@ export function ModelPicker({
       }
     >
       {active && <InstanceProviderMark instance={active} size={14} />}
-      {!contained && active && showActiveAccount && (
+      {!contained && active && showActiveAccount && !minimal && (
         <span data-model-account-compact className="hidden max-w-20 truncate @max-4xl/chathead:inline">{active.displayName}</span>
       )}
-      <span className={cn("flex min-w-0 items-center gap-1", !contained && active && "@max-4xl/chathead:hidden")}>
+      <span className={cn("flex min-w-0 items-center gap-1", !contained && active && "@max-4xl/chathead:hidden", minimal && "hidden")}>
         <span className="max-w-[160px] truncate">
           {active && showActiveAccount && (
             <span data-model-account className="text-ink-secondary">{active.displayName} · </span>
@@ -685,6 +708,7 @@ export function ModelPicker({
           "text-ink-secondary transition-transform",
           open && "rotate-180",
           !contained && active && "@max-4xl/chathead:hidden",
+          minimal && "hidden",
         )}
       />
     </button>
@@ -712,20 +736,22 @@ export function ModelPicker({
             "tactile-menu flex overflow-hidden p-0",
             contained
               ? "relative mt-3 w-full max-h-[min(420px,50dvh)]"
-              : "absolute right-0 top-full z-30 mt-2 w-[420px] max-w-[calc(100vw-2rem)] max-h-[min(600px,calc(100dvh-7rem))]",
+              : claudeOnly
+                ? "absolute right-0 top-full z-30 mt-2 w-[340px] max-w-[calc(100vw-2rem)] max-h-[min(460px,calc(100dvh-7rem))]"
+                : "absolute right-0 top-full z-30 mt-2 w-[420px] max-w-[calc(100vw-2rem)] max-h-[min(600px,calc(100dvh-7rem))]",
             motion.className,
           )}
         >
           {pickerInstances.length > 0 && <ModelEngineRail instances={pickerInstances} selectedInstance={railInstance} claudeInstance={claudeRailInstance} onSelect={selectRail} />}
 
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
-            {threadId && (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
+            {threadId && !claudeOnly && (
               <div className="shrink-0 border-b border-hairline/40 px-3 py-2">
                 <div role="group" aria-label="Apply model changes to" className="flex gap-1">
                   {(["thread", "bot"] as const).map((value) => (
                     <button key={value} type="button" aria-pressed={scope === value} onClick={() => setScope(value)}
                       className={cn("rounded-lg px-2 py-1 text-[12px]", scope === value ? "bg-control text-ink" : "text-ink-secondary hover:bg-control/60")}>
-                      {value === "bot" ? "Thread + bot default" : "Only this thread"}
+                      {value === "bot" ? "This thread + new bot threads" : "This thread only"}
                     </button>
                   ))}
                 </div>
@@ -736,52 +762,59 @@ export function ModelPicker({
             )}
             {railInstance ? (
               <>
-                <div className="shrink-0 px-4 pb-2 pt-3.5">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="truncate text-[14px] font-semibold text-ink">{railInstance.driverKind === "claudeAgent" ? "Claude" : railInstance.displayName}</div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        data-model-refresh
-                        disabled={refreshing}
-                        onClick={refreshModels}
-                        aria-label={
-                          refreshing
-                            ? t("model.refreshing", { name: railInstance.displayName })
-                            : t("model.refresh", { name: railInstance.displayName })
-                        }
-                        title={t("model.refreshTitle")}
-                        className="flex size-6 items-center justify-center rounded-md text-ink-secondary hover:bg-control hover:text-ink disabled:cursor-wait disabled:opacity-70"
-                      >
-                        {refreshing ? (
-                          <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-                        ) : (
-                          <RefreshCw size={12} aria-hidden="true" />
-                        )}
-                      </button>
-                      <span
-                        className={cn(
-                          "shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium",
-                          blocked ? "bg-warning/10 text-warning" : "bg-success/10 text-success",
-                        )}
-                      >
-                        {pane === "custom" && !blocked ? t("model.localModels") : engineStatus(railInstance)}
-                      </span>
+                {!claudeOnly && (
+                  <div className="shrink-0 px-4 pb-2 pt-3.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="truncate text-[14px] font-semibold text-ink">{railInstance.driverKind === "claudeAgent" ? "Claude" : railInstance.displayName}</div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          data-model-refresh
+                          disabled={refreshing}
+                          onClick={refreshModels}
+                          aria-label={
+                            refreshing
+                              ? t("model.refreshing", { name: railInstance.displayName })
+                              : t("model.refresh", { name: railInstance.displayName })
+                          }
+                          title={t("model.refreshTitle")}
+                          className="flex size-6 items-center justify-center rounded-md text-ink-secondary hover:bg-control hover:text-ink disabled:cursor-wait disabled:opacity-70"
+                        >
+                          {refreshing ? (
+                            <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                          ) : (
+                            <RefreshCw size={12} aria-hidden="true" />
+                          )}
+                        </button>
+                        <span
+                          className={cn(
+                            "shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium",
+                            blocked ? "bg-warning/10 text-warning" : "bg-success/10 text-success",
+                          )}
+                        >
+                          {pane === "custom" && !blocked ? t("model.localModels") : engineStatus(railInstance)}
+                        </span>
+                      </div>
                     </div>
+                    {railInstance.driverKind === "claudeAgent" && claudeAccounts.length > 1 && (
+                      <ClaudeAccountSelect accounts={claudeAccounts} selectedId={railInstance.instanceId} onSelect={selectRail} />
+                    )}
+                    {railInstance.snapshot.authenticated && railInstance.snapshot.account && (
+                      <p className="mt-1 truncate text-[11px] text-ink-secondary" title={[railInstance.snapshot.account.email, railInstance.snapshot.account.organization].filter(Boolean).join(" · ")}>
+                        {[railInstance.snapshot.account.email, railInstance.snapshot.account.organization].filter(Boolean).join(" · ")}
+                      </p>
+                    )}
+                    {railInstance.snapshot.chatgptPlan && railInstance.snapshot.authenticated && (
+                      <ChatGptPlanStatus key={railInstance.instanceId} instanceId={railInstance.instanceId} />
+                    )}
+                    {pane === "custom" && <div className="mt-0.5 text-[11.5px] text-ink-secondary">{t("model.localHint")}</div>}
                   </div>
-                  {railInstance.driverKind === "claudeAgent" && claudeAccounts.length > 1 && (
+                )}
+                {claudeOnly && railInstance.driverKind === "claudeAgent" && claudeAccounts.length > 1 && (
+                  <div className="shrink-0 px-3 pt-3">
                     <ClaudeAccountSelect accounts={claudeAccounts} selectedId={railInstance.instanceId} onSelect={selectRail} />
-                  )}
-                  {railInstance.snapshot.authenticated && railInstance.snapshot.account && (
-                    <p className="mt-1 truncate text-[11px] text-ink-secondary" title={[railInstance.snapshot.account.email, railInstance.snapshot.account.organization].filter(Boolean).join(" · ")}>
-                      {[railInstance.snapshot.account.email, railInstance.snapshot.account.organization].filter(Boolean).join(" · ")}
-                    </p>
-                  )}
-                  {railInstance.snapshot.chatgptPlan && railInstance.snapshot.authenticated && (
-                    <ChatGptPlanStatus key={railInstance.instanceId} instanceId={railInstance.instanceId} />
-                  )}
-                  {pane === "custom" && <div className="mt-0.5 text-[11.5px] text-ink-secondary">{t("model.localHint")}</div>}
-                </div>
+                  </div>
+                )}
 
                 {pane === "custom" && canReturnToOfficial && (
                   <button
@@ -803,7 +836,7 @@ export function ModelPicker({
                     <p className="mt-1">{t("policy.modelBlocked", { organization: railInstance.policy.organizationName })}</p>
                   </div>
                 ) : blocked ? (
-                  <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-1">
+                  <div className={cn("min-h-0 flex-1 overflow-y-auto px-3 pb-3", claudeOnly ? "pt-3" : "pt-1")}>
                     <EngineSetup instance={railInstance} intent={pane === "custom" ? "inject" : "cloud"} />
                     {railInstance.claudeAccount && needsSignIn(railInstance) && pane !== "custom" && (
                       <p className="mt-2 text-[11.5px] leading-relaxed text-ink-secondary">
@@ -812,16 +845,16 @@ export function ModelPicker({
                       </p>
                     )}
                     <p className="mt-2 text-center text-[11.5px] text-ink-tertiary">
-                      {railInstance.snapshot.chatgptPlan ? t("engineSetup.chatgpt.modelsAfterSignIn") : pane === "main" && official.length > 0
-                        ? official.length === 1
+                      {railInstance.snapshot.chatgptPlan ? t("engineSetup.chatgpt.modelsAfterSignIn") : pane === "main" && listedOfficial.length > 0
+                        ? listedOfficial.length === 1
                           ? t("model.afterSetupOne")
-                          : t("model.afterSetupMany", { count: official.length })
+                          : t("model.afterSetupMany", { count: listedOfficial.length })
                         : t("model.localSoon")}
                     </p>
                   </div>
                 ) : (
                   <>
-                    {((pane === "main" && official.length > COMPACT_MODEL_COUNT) ||
+                    {((pane === "main" && listedOfficial.length > COMPACT_MODEL_COUNT) ||
                       (pane === "custom" && custom.length > COMPACT_MODEL_COUNT)) && (
                       <ModelSearch
                         value={query}
@@ -837,35 +870,37 @@ export function ModelPicker({
                       />
                     )}
 
-                    <div data-model-list className="min-h-[min(180px,30dvh)] flex-1 overflow-y-auto px-2 pb-2">
+                    <div data-model-list className={cn("thread-menu-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-2", claudeOnly ? "pt-2" : "min-h-[min(180px,30dvh)]")}>
                       {pane === "main" ? (
                         <>
-                          {railInstance.snapshot.update && (
+                          {!claudeOnly && railInstance.snapshot.update && (
                             <EngineUpdateNotice update={railInstance.snapshot.update} instance={railInstance} className="mx-1 mb-2" />
                           )}
-                          <EngineGroupLabel className="px-2 pb-1 pt-0.5">
-                            {query
-                              ? t("model.results", { count: filteredOfficial.length })
-                              : showAll
-                                ? t("model.allModels", { count: official.length })
-                                : t("model.suggested")}
-                          </EngineGroupLabel>
+                          {!claudeOnly && (
+                            <EngineGroupLabel className="px-2 pb-1 pt-0.5">
+                              {query
+                                ? t("model.results", { count: filteredOfficial.length })
+                                : showAll
+                                  ? t("model.allModels", { count: listedOfficial.length })
+                                  : t("model.suggested")}
+                            </EngineGroupLabel>
+                          )}
                           {shownOfficial.map(renderRow)}
                           {shownOfficial.length === 0 && (
                             <div className="px-2 py-5 text-center text-[12.5px] text-ink-secondary">
                               {t("model.noMatch", { query: query.trim() })}
                             </div>
                           )}
-                          {!query && !showAll && official.length > compactOfficial.length && (
+                          {!query && !showAll && listedOfficial.length > compactOfficial.length && (
                             <button
                               type="button"
                               onClick={() => setShowAll(true)}
                               className="mt-1 flex w-full items-center justify-between rounded-lg border-t border-hairline/40 px-2.5 py-2 text-[12.5px] font-medium text-ink-secondary hover:bg-control/60 hover:text-ink"
                             >
-                              {t("model.showAll", { count: official.length })} <ChevronDown size={13} />
+                              {t("model.showAll", { count: listedOfficial.length })} <ChevronDown size={13} />
                             </button>
                           )}
-                          {!query && showAll && official.length > COMPACT_MODEL_COUNT && (
+                          {!query && showAll && listedOfficial.length > COMPACT_MODEL_COUNT && (
                             <button
                               type="button"
                               onClick={() => setShowAll(false)}
@@ -913,6 +948,39 @@ export function ModelPicker({
                   </>
                 )}
 
+                {!contained && claudeOnly && threadId && (
+                  <div className="grid shrink-0 grid-cols-2 gap-2 border-t border-hairline/40 px-3 py-2.5">
+                    <label className="flex min-w-0 flex-col gap-1">
+                      <span className="text-[11px] font-medium text-ink">Apply to</span>
+                      <CompactSelectMenu
+                        ariaLabel="Apply model changes to"
+                        value={scope}
+                        options={[
+                          { value: "thread", label: "This thread only" },
+                          { value: "bot", label: "+ new bot threads" },
+                        ]}
+                        onChange={(value) => setScope(value === "bot" ? "bot" : "thread")}
+                      />
+                    </label>
+                    {Boolean(active?.capabilities?.effortLevels?.length) && (
+                      <label className="flex min-w-0 flex-col gap-1">
+                        <span className="text-[11px] font-medium text-ink">Effort</span>
+                        <CompactSelectMenu
+                          ariaLabel="Reasoning effort"
+                          value={selection.effort ?? ""}
+                          options={[
+                            { value: "", label: "Default" },
+                            ...(active?.capabilities?.effortLevels ?? []).map((level) => ({ value: level, label: effortLabel(level) })),
+                          ]}
+                          onChange={(value) => dispatch({ type: "setModel", botId: bot.id, threadId,
+                            ...(scope === "bot" ? { updateBotDefault: true } : {}),
+                            selection: { ...selection, effort: active?.capabilities?.effortLevels?.find((level) => level === value) } })}
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
+
                 {/* The header has nowhere else to put effort, so the popover
                     carries it. `contained` callers (the settings dialog) render
                     their own EffortRow card, and two copies of one control in
@@ -920,7 +988,7 @@ export function ModelPicker({
                     the rail being browsed: effort applies to the model this bot
                     runs on now, and picking a model on another rail closes the
                     popover. */}
-                {!contained && (
+                {!contained && !(claudeOnly && threadId) && (
                   <EffortRow
                     compact
                     bot={bot}
@@ -931,7 +999,7 @@ export function ModelPicker({
                   />
                 )}
 
-                {pane === "main" && offersLocalModels(railInstance, custom.length) && (
+                {!claudeOnly && pane === "main" && offersLocalModels(railInstance, custom.length) && (
                   <button
                     type="button"
                     data-model-local-entry
@@ -959,12 +1027,14 @@ export function ModelPicker({
             ) : (
               <div className="px-4 py-5 text-[13px] text-ink-secondary">{t("model.noProviders")}</div>
             )}
-            <button type="button" onClick={() => {
-              setOpen(false);
-              dispatch({ type: "toggleAppSettings", open: true, section: "engines" });
-            }} className="shrink-0 border-t border-hairline/40 px-4 py-2 text-left text-[12px] text-ink-secondary hover:bg-control/60 hover:text-ink">
-              {t("settings.engines.title")}
-            </button>
+            {!claudeOnly && (
+              <button type="button" onClick={() => {
+                setOpen(false);
+                dispatch({ type: "toggleAppSettings", open: true, section: "engines" });
+              }} className="shrink-0 border-t border-hairline/40 px-4 py-2 text-left text-[12px] text-ink-secondary hover:bg-control/60 hover:text-ink">
+                {t("settings.engines.title")}
+              </button>
+            )}
           </div>
         </div>
       )}

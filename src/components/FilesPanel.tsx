@@ -7,7 +7,7 @@ import { Download, Loader2, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { docLangForPath, docTypeLabel, isMarkdownPath } from "@/lib/doc-refs";
 import { t } from "@/lib/i18n";
-import { useStore, type Bot } from "@/state/store";
+import { type Bot } from "@/state/store";
 import { useCaptionChrome } from "@/components/DesktopCapabilities";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -57,8 +57,7 @@ function FilePreview({ file }: { file: ListedFile }) {
   );
 }
 
-export function FilesPanel({ bot }: { bot: Bot }) {
-  const { dispatch } = useStore();
+export function FilesPanel({ bot, query }: { bot: Bot; query: string }) {
   const { padClass } = useCaptionChrome();
   const [data, setData] = useState<ListedFiles | null>(null);
   const [loading, setLoading] = useState(false);
@@ -109,6 +108,10 @@ export function FilesPanel({ bot }: { bot: Bot }) {
   }, [selected]);
 
   const files = data?.files ?? [];
+  const needle = query.trim().toLowerCase();
+  const shownFiles = needle
+    ? files.filter((file) => file.name.toLowerCase().includes(needle) || docTypeLabel(file.name).toLowerCase().includes(needle))
+    : files;
   const external = data?.external === true;
   const unsupported = data?.unsupported === "ownerless";
 
@@ -136,7 +139,7 @@ export function FilesPanel({ bot }: { bot: Bot }) {
   };
 
   return (
-    <aside aria-label={t("files.title")} className={cn("animate-panel-in absolute bottom-0 left-0 right-0 top-[var(--relay-chat-header-height,50.5px)] z-40 flex min-w-0 flex-col border-l border-hairline/40 bg-app lg:left-auto lg:z-20", selected ? "lg:w-full" : "lg:w-[min(380px,40vw)]")}>
+    <aside aria-label={t("files.title")} className={cn("animate-panel-in absolute bottom-0 left-0 right-0 top-[var(--relay-chat-header-height,50.5px)] z-40 flex min-w-0 flex-col border-l border-hairline/40 bg-app lg:left-auto lg:top-0 lg:z-20", selected ? "lg:w-full" : "lg:w-[min(380px,40vw)]")}>
       {selected ? (
         <>
           <div className={cn("flex items-center justify-between gap-2 px-4 py-2", padClass)}>
@@ -171,18 +174,6 @@ export function FilesPanel({ bot }: { bot: Bot }) {
         </>
       ) : (
         <>
-          <div className={cn("flex items-center justify-between px-4 py-2", padClass)}>
-            <span className="text-[15px] font-semibold text-ink">{t("files.title")}</span>
-            <button
-              onClick={() => dispatch({ type: "toggleFiles", open: false })}
-              aria-label={t("files.close")}
-              title={t("files.close")}
-              className="rounded-md p-1 text-ink-secondary hover:bg-raised hover:text-ink"
-            >
-              <X size={16} />
-            </button>
-          </div>
-
           <div className="min-h-0 flex-1 overflow-y-auto">
             {loading && !data && <div className="flex items-center gap-2 px-4 py-6 text-[13px] text-ink-secondary"><Loader2 size={14} className="animate-spin" /> {t("files.loading")}</div>}
             {error && <div className="px-4 py-3 text-[13px] text-danger">{error}</div>}
@@ -190,12 +181,12 @@ export function FilesPanel({ bot }: { bot: Bot }) {
               <div className="px-4 py-6 text-[13px] text-ink-secondary">{t("files.external", { path: data?.cwd ?? "" })}</div>
             )}
             {unsupported && <div className="px-4 py-6 text-[13px] text-ink-secondary">{t("files.ownerless")}</div>}
-            {!loading && !error && !external && !unsupported && files.length === 0 && (
-              <div className="px-4 py-6 text-[13px] text-ink-secondary">{t("files.emptyThread")}</div>
+            {!loading && !error && !external && !unsupported && shownFiles.length === 0 && (
+              <div className="flex h-full min-h-0 items-center justify-center px-4 py-6 text-center text-[13px] text-ink-secondary">{t("files.empty")}</div>
             )}
-            {files.length > 0 && (
+            {shownFiles.length > 0 && (
               <div role="list" className="flex flex-col gap-2 p-2.5">
-                {files.map((file) => {
+                {shownFiles.map((file) => {
                   return (
                     <article key={file.fileId} role="listitem" className="group/file relative min-w-0">
                       <button

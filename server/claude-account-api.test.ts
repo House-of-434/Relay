@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SessionRegistry } from "./sessions.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
-import { prepareOwnerSession, TEST_TOOL_ACTOR_SECRET } from "./testing/owner.ts";
+import { prepareOwnerSession, TEST_OWNER_USER_ID, TEST_TOOL_ACTOR_SECRET } from "./testing/owner.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { openSse } from "./testing/sse.ts";
 
@@ -100,11 +100,10 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       },
     },
   }));
-  const sessions = new SessionRegistry({ file: join(dataDir, "sessions.json") });
-  const paired = sessions.exchange({ code: sessions.openPairing({ scopes: ["client"] }).code, label: "Fixture client", source: "fixture" });
-  if (!paired.ok) throw new Error("fixture session failed");
-  clientToken = paired.token;
   ownerToken = prepareOwnerSession(dataDir);
+  const sessions = new SessionRegistry({ file: join(dataDir, "sessions.json"), emailScopes: () => ["admin", "client"] });
+  clientToken = sessions.issue({ label: "Fixture owner's client", userId: TEST_OWNER_USER_ID, scopes: ["client"] }).token;
+  sessions.close();
   const port = await freePortBlock([0, 1]);
   base = `http://127.0.0.1:${port}`;
   const offlinePrelude = `data:text/javascript,${encodeURIComponent('globalThis.fetch = async () => new Response("offline fixture", { status: 503 });')}`;
@@ -243,6 +242,26 @@ describe("Claude account HTTP API", () => {
       stream.close();
       await api("POST", `/api/bots/${runningBot.id}/interrupt`, {});
     }
+  });
+
+  it("lets a client read Claude models and switch the task's harness model", async () => {
+    const target = await addAccount("Client switch account");
+    const created = await addBot("claude");
+    const client = { authorization: `Bearer ${clientToken}` };
+    const catalog = await api("GET", "/api/instances", undefined, client);
+    expect(catalog.status).toBe(200);
+    expect(catalog.body.instances.every((row: any) => row.driverKind === "claudeAgent")).toBe(true);
+    expect(JSON.stringify(catalog.body)).not.toContain(target.dir);
+    expect(JSON.stringify(catalog.body)).not.toContain(cli);
+    const switched = await api("PATCH", `/api/bots/${created.id}/tasks/${created.threadId}`, {
+      modelSelection: { instanceId: "claude", model: "claude-opus-5-5" },
+      updateBotDefault: true,
+    }, client);
+    expect(switched.status, JSON.stringify(switched.body)).toBe(200);
+    expect(switched.body.bot.modelSelection).toEqual({ instanceId: "claude", model: "claude-opus-5-5" });
+    expect(switched.body.task.modelSelection).toEqual({ instanceId: "claude", model: "claude-opus-5-5" });
+    expect((await bot(created.id)).tasks.find((task: any) => task.threadId === created.threadId).modelSelection)
+      .toEqual({ instanceId: "claude", model: "claude-opus-5-5" });
   });
 
   it("enforces JSON, validation, duplicate-directory and admin-only mutation gates", async () => {
