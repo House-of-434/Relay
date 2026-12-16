@@ -13,13 +13,14 @@ type SwitcherProps = {
 const fixture = vi.hoisted(() => {
   vi.stubGlobal("window", {});
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
-  return { dispatch: vi.fn(), canWrite: null as boolean | null, showToolCalls: false, platform: "other", localReasonCode: "cua-driver-unavailable", localMessage: "", model: null as ComponentProps<typeof ModelPicker> | null,
+  return { dispatch: vi.fn(), canWrite: null as boolean | null, showToolCalls: false, filesOpen: false, platform: "other", localReasonCode: "cua-driver-unavailable", localMessage: "", model: null as ComponentProps<typeof ModelPicker> | null,
     approval: null as ComponentProps<typeof ApprovalModeSelector> | null, switcher: null as SwitcherProps | null };
 });
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, useStore: () => ({
     state: { ...original.initialState, config: fixture.showToolCalls ? { features: { showToolCalls: true } } : null,
+      filesOpen: fixture.filesOpen,
       instances: [{ instanceId: "test", driverKind: "codex", displayName: "Test" } as InstanceInfo] },
     dispatch: fixture.dispatch,
   }) };
@@ -181,6 +182,15 @@ describe("thread control placement", () => {
     const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false, chiefOfStaff: true } }));
     expect(markup).not.toContain('title="Chief of Staff"');
     expect(markup).not.toContain("Chief of Staff</span>");
+  });
+
+  it("narrows the composer dock while the Files panel is open", () => {
+    fixture.filesOpen = true;
+    const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false } }));
+    expect(markup).toContain("lg:right-[min(380px,40vw)]");
+    fixture.filesOpen = false;
+    const closed = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false } }));
+    expect(closed).not.toContain("lg:right-[min(380px,40vw)]");
   });
 
   it("keeps the selected thread's model in the header and permissions out of the composer pill", () => {
