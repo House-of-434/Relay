@@ -19,6 +19,8 @@ describe("bundled social-reel skill", () => {
     expect(ids("Make an event reel from the Drive folder", ["drive"])).toContain("social-reel");
     expect(ids("Make an event reel from the Drive folder", [])).not.toContain("social-reel");
     expect(ids("What time is the meeting?", ["drive"])).not.toContain("social-reel");
+    expect(ids("Sample all remaining event folders and write a 2026 recap script for Twitter review", ["drive"])).toContain("social-reel");
+    expect(ids("Use the event content tracker to build a shot list for our wrap video", ["drive"])).toContain("social-reel");
   });
 
   it("exposes its skill root so the instructions can call the bundled scripts", () => {

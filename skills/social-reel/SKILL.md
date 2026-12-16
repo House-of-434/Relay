@@ -5,7 +5,9 @@ description: Find photos and videos in Google Drive, look at them, and cut a fin
 
 # Social reel
 
-Turn event photos and clips in Google Drive into a finished vertical social video, in the thread, without installing anything. The renderer is already installed in this deployment; all working files live under `reel/` in the conversation folder.
+Turn event photos and clips in Google Drive into a finished social video — or, when the person asks to review, sample or plan first, a reviewable script and shot list — in the thread, without installing anything. The renderer is already installed in this deployment; all working files live under `reel/` in the conversation folder.
+
+If the request is research/planning (sample event folders, recap/wrap-video script for review, shot list, content plan), read `references/planning.md` and follow that route before rendering anything.
 
 The skill block that delivered these instructions carries a `root` attribute with this skill's absolute path. Use it as `$REEL_SKILL` below (`node "$REEL_SKILL/scripts/reel.mjs" ...`).
 

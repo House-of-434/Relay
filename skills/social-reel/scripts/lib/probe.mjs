@@ -174,17 +174,22 @@ export function probeAssets({ cwd, assetsPath, workDir, log = () => {} }) {
           record.duration = media.duration;
           record.fps = media.fps;
           record.hasAudio = media.hasAudio;
+          // Scene detection decodes every frame, which is slow for long 4K
+          // event clips on a small box. Short clips still get shot cuts; long
+          // clips are sampled evenly, keeping probe to a few fast seeks.
           let cuts = [];
-          try {
-            const { stdout } = run(FFMPEG, [
-              "-hide_banner", "-nostdin", "-loglevel", "error",
-              "-i", abs,
-              "-vf", "scale=320:-2,select='gt(scene,0.30)',metadata=print:file=-",
-              "-an", "-f", "null", "-",
-            ]);
-            cuts = parseSceneCuts(stdout, media.duration);
-          } catch {
-            cuts = [];
+          if (media.duration <= 45) {
+            try {
+              const { stdout } = run(FFMPEG, [
+                "-hide_banner", "-nostdin", "-loglevel", "error",
+                "-i", abs,
+                "-vf", "scale=320:-2,select='gt(scene,0.30)',metadata=print:file=-",
+                "-an", "-f", "null", "-",
+              ], { timeout: 30_000 });
+              cuts = parseSceneCuts(stdout, media.duration);
+            } catch {
+              cuts = [];
+            }
           }
           const shots = shotsFromCuts(cuts, media.duration);
           record.shots = shots;

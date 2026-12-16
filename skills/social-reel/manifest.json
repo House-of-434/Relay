@@ -12,11 +12,22 @@
     "edit this video",
     "edit the video",
     "event recap",
+    "recap",
+    "wrap video",
+    "year wrap",
     "instagram",
     "tiktok",
     "youtube short",
     "launch video",
-    "promo video"
+    "promo video",
+    "twitter",
+    "x post",
+    "twitter post",
+    "shot list",
+    "content plan",
+    "event folders",
+    "event content tracker",
+    "content tracker"
   ],
   "requiredCapabilities": ["drive"]
 }
