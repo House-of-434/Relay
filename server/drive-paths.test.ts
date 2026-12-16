@@ -10,10 +10,11 @@ afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
 describe("Drive path rules", () => {
   it("accepts descendants but not a sibling with the same prefix", () => {
-    expect(insideFolder("/work/thread", "/work/thread/clip.mp4")).toBe(true);
-    expect(insideFolder("/work/thread", "/work/thread")).toBe(true);
-    expect(insideFolder("/work/thread", "/work/thread-other/clip.mp4")).toBe(false);
-    expect(insideFolder("/work/thread", "/work/other/clip.mp4")).toBe(false);
+    const root = join("/work", "thread");
+    expect(insideFolder(root, join(root, "clip.mp4"))).toBe(true);
+    expect(insideFolder(root, root)).toBe(true);
+    expect(insideFolder(root, join("/work", "thread-other", "clip.mp4"))).toBe(false);
+    expect(insideFolder(root, join("/work", "other", "clip.mp4"))).toBe(false);
   });
 
   it("strips separators, control characters and leading dots", () => {
