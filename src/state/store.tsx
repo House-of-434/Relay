@@ -1047,7 +1047,7 @@ export type Action =
   | { type: "taskSwitched"; bot: Bot }
   | { type: "renameTask"; botId: string; threadId: string; title: string }
   | { type: "deleteTask"; botId: string; threadId: string }
-  | { type: "markBotRead"; botId: string; threadIds?: string[] }
+  | { type: "markBotRead"; botId: string }
   | { type: "newBot"; role?: BotRole; visibility?: BotVisibility; section?: string; preserveSelection?: boolean; onCreated?: (bot: Bot) => void; onError?: (message: string) => void }
   | { type: "botCreationPending"; on: boolean }
   | { type: "updateTask"; botId: string; threadId: string; patch: TaskUpdatePatch }
@@ -3153,7 +3153,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         case "markBotRead": {
           const bot = stateRef.current.bots.find((b) => b.id === action.botId);
           if (!bot) break;
-          void markThreadsRead(action.botId, action.threadIds ?? botUnreadThreadIds(bot), api, (updated) => {
+          void markThreadsRead(action.botId, botUnreadThreadIds(bot), api, (updated) => {
             rawDispatch({ type: "botPatched", bot: withTaskWrites(updated) });
           }).catch(showError);
           break;

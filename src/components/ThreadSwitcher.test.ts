@@ -124,7 +124,7 @@ describe("ThreadSwitcher", () => {
     expect(markup).not.toContain("pb-3");
   });
 
-  it("offers mark as read for unread threads and all unread threads, without marking the open thread", () => {
+  it("keeps mark-as-read out of the thread switcher, including unread rows", () => {
     const markup = renderToStaticMarkup(createElement(ThreadSwitcher, {
       currentThreadId: "alpha",
       currentTitle: "Alpha",
@@ -134,36 +134,12 @@ describe("ThreadSwitcher", () => {
         { threadId: "read", title: "Read", createdAt: 0, unread: false },
       ],
       onSelect: vi.fn(),
-      onMarkRead: vi.fn(),
-      onMarkAllRead: vi.fn(),
+      onDelete: vi.fn(),
     }));
 
-    expect(markup).toContain("Mark all as read");
-    expect(markup).toContain('aria-label="Mark Waiting on you as read"');
-    expect(markup).not.toContain('aria-label="Mark Alpha as read"');
-    expect(markup).not.toContain('aria-label="Mark Read as read"');
-  });
-
-  it("omits mark-as-read affordances without a handler or unread threads", () => {
-    const withoutHandler = renderToStaticMarkup(createElement(ThreadSwitcher, {
-      currentThreadId: "alpha",
-      currentTitle: "Alpha",
-      entries: [{ threadId: "waiting", title: "Waiting", createdAt: 1, unread: true }],
-      onSelect: vi.fn(),
-    }));
-    expect(withoutHandler).not.toContain("Mark all as read");
-    expect(withoutHandler).not.toContain("as read");
-
-    const allRead = renderToStaticMarkup(createElement(ThreadSwitcher, {
-      currentThreadId: "alpha",
-      currentTitle: "Alpha",
-      entries: [{ threadId: "waiting", title: "Waiting", createdAt: 1, unread: false }],
-      onSelect: vi.fn(),
-      onMarkRead: vi.fn(),
-      onMarkAllRead: vi.fn(),
-    }));
-    expect(allRead).not.toContain("Mark all as read");
-    expect(allRead).not.toContain("as read");
+    expect(markup).not.toContain("Mark all as read");
+    expect(markup).not.toContain("as read");
+    expect(markup).toContain('aria-label="Delete thread: Waiting on you"');
   });
 
   it("wires the confirmation dialog copy and dangerous tone", () => {
