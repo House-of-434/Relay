@@ -380,6 +380,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["POST"], path: /^\/api\/users\/me\/profile\/learned\/[\w-]+\/remove$/ },
   // configured-or-not booleans; the handler strips the few identifying fields for clients
   { methods: ["GET"], path: /^\/api\/config$/ },
+  // The model picker's catalog; clients get the Claude-only, path-free view.
+  { methods: ["GET"], path: /^\/api\/instances$/ },
 ];
 
 export function requiredScope(method: string, path: string, features: { sharedComputers?: boolean } = {}): Scope {

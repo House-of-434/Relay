@@ -48,6 +48,7 @@ export function SidebarPopoverMenu({
   ariaLabel,
   openOnHover = false,
   menuWidthClass = "w-[184px]",
+  menuClassName,
   renderTrigger,
 }: {
   /** `data-tour` id for the trigger button */
@@ -58,6 +59,8 @@ export function SidebarPopoverMenu({
   /** Width of the popover. The profile row sits under the bot list but wants
    * a narrower sheet, so it passes its own width here. */
   menuWidthClass?: string;
+  /** Extra classes for the menu itself, e.g. a max height for long lists. */
+  menuClassName?: string;
   renderTrigger: (state: {
     open: boolean;
     attention: boolean;
@@ -161,6 +164,7 @@ export function SidebarPopoverMenu({
           className={cn(
             "tactile-menu absolute bottom-full left-0 z-40 mb-1.5 overflow-hidden p-1.5",
             menuWidthClass,
+            menuClassName,
             motion.className,
           )}
         >

@@ -1116,7 +1116,7 @@ export function ChatView({ bot: profile }: {
               <ThreadFilesIcon size={18} />
             </button>
           )}
-          {!remoteClient && !state.config?.sharedWorkspace && <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} />}
+          <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} claudeOnly />
         </div>
         </div>
       </div>

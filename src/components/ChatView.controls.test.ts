@@ -195,13 +195,13 @@ describe("thread control placement", () => {
     expect(markup.indexOf("rounded-3xl bg-composer")).toBeGreaterThan(-1);
     expect(markup).not.toContain("data-test-approval-control");
     expect(markup).not.toContain('aria-label="Thread settings"');
-    expect(fixture.model).toMatchObject({ threadId: "selected", bot: { busy: false, modelSelection: { model: "thread-model" } } });
+    expect(fixture.model).toMatchObject({ threadId: "selected", claudeOnly: true, bot: { busy: false, modelSelection: { model: "thread-model" } } });
   });
 
-  it("keeps both controls hidden for remote clients", () => {
+  it("keeps the model picker visible for remote clients alongside shared workspaces", () => {
     window.ogb = { remoteClient: { active: true } } as NonNullable<Window["ogb"]>;
     const markup = renderToStaticMarkup(createElement(ChatView, { bot }));
-    expect(markup).not.toContain("data-test-model-control");
+    expect(markup).toContain("data-test-model-control");
     expect(markup).not.toContain("data-test-approval-control");
     delete window.ogb;
   });

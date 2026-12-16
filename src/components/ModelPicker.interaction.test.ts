@@ -46,6 +46,7 @@ vi.mock("@/state/store", async (importOriginal) => ({
   }),
 }));
 
+import { CompactSelectMenu } from "./CompactSelectMenu";
 const { LOCAL_PROBE_TIMEOUT_MS, ModelEngineRail, ModelPicker, offersLocalModels, probeLocalModels } = await import("./ModelPicker");
 
 afterAll(() => vi.unstubAllGlobals());
@@ -87,12 +88,12 @@ function bot(instanceId: string, model: string): Bot {
 }
 
 /** Render the picker once; the picker's own state survives, children start fresh. */
-function render(forBot: Bot) {
+function render(forBot: Bot, extra: Partial<Parameters<typeof ModelPicker>[0]> = {}) {
   fixture.values.length = Math.min(fixture.values.length, fixture.own);
   let tree: ReactNode = null;
   function Capture() {
     fixture.index = 0;
-    tree = ModelPicker({ bot: forBot, threadId: forBot.threadId });
+    tree = ModelPicker({ bot: forBot, threadId: forBot.threadId, ...extra });
     fixture.own = fixture.index;
     return tree;
   }
@@ -100,10 +101,10 @@ function render(forBot: Bot) {
   return { html, nodes: nodes(tree) };
 }
 
-function open(forBot: Bot) {
-  const trigger = render(forBot).nodes.find((node) => node.props["data-tour"] === "model")!;
+function open(forBot: Bot, extra: Partial<Parameters<typeof ModelPicker>[0]> = {}) {
+  const trigger = render(forBot, extra).nodes.find((node) => node.props["data-tour"] === "model")!;
   (trigger.props.onClick as () => void)();
-  return render(forBot);
+  return render(forBot, extra);
 }
 
 function rail(rendered: ReturnType<typeof render>) {
@@ -185,6 +186,67 @@ describe("ModelPicker with a signed-out or missing Claude", () => {
     expect(rail(opened)!.props.instances.map((instance) => instance.instanceId)).toEqual(["codex"]);
     expect(opened.html).not.toContain('aria-label="Claude"');
     expect(opened.html).toContain("Engines and accounts");
+  });
+});
+
+describe("Claude-only header picker", () => {
+  const models = [
+    { id: "claude-opus-5-5", label: "Opus 5.5" },
+    { id: "claude-opus-5", label: "Opus 5" },
+    { id: "claude-sonnet-5", label: "Sonnet 5" },
+    { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
+  ];
+  const claudeFixture = () => [{ ...codex, capabilities: { effortLevels: ["low", "medium", "high"] as const } }, { ...signedIn(), capabilities: { effortLevels: ["low", "medium", "high"] as const }, models: { default: "claude-sonnet-5-5", options: [...models, qwen] } }] as InstanceInfo[];
+
+  it("shows the Anthropic rail and latest Claude models with scope and effort controls in one footer row", () => {
+    fixture.instances = claudeFixture();
+    const onCodex = bot("codex", "gpt-5.6");
+    const opened = open(onCodex, { claudeOnly: true });
+    expect(rail(opened)!.props.instances.map((instance) => instance.instanceId)).toEqual(["claude"]);
+    expect(opened.html).toContain('aria-label="Claude"');
+    expect(opened.html).not.toContain(">Cloud<");
+    expect(opened.html).not.toContain('aria-label="Codex"');
+    expect(opened.html).not.toContain("Suggested");
+    expect(opened.html).not.toContain("Search models");
+    expect(opened.html).not.toContain("Show all");
+    expect(opened.html).toContain("Apply to");
+    expect(opened.html).toContain("+ new bot threads");
+    expect(opened.html).not.toContain("This thread + new bot threads");
+    expect(opened.html).not.toContain("<select");
+    expect(opened.html).toContain("Effort");
+    expect(opened.html).toContain("Opus 5.5");
+    expect(opened.html).not.toContain("Opus 5<");
+    expect(opened.html).not.toContain("Sonnet 5<");
+    expect(opened.html).toContain("Sonnet 5.5");
+    expect(opened.html).not.toContain("qwen3");
+    expect(opened.html).not.toContain("data-model-local-entry");
+    const rows = opened.nodes
+      .map((node) => node.props.option as { id?: string } | undefined)
+      .filter((option): option is { id: string } => Boolean(option?.id));
+    expect(rows.map((option) => option.id)).toEqual(["claude-sonnet-5-5", "claude-opus-5-5"]);
+    const row = opened.nodes.find((node) => (node.props.option as { id?: string } | undefined)?.id === "claude-sonnet-5-5") as ReactElement<{ onPick: () => void }>;
+    row.props.onPick();
+    expect(fixture.dispatch).toHaveBeenCalledWith({
+      type: "setModel", botId: "atlas", threadId: "thread-atlas", updateBotDefault: true,
+      selection: { instanceId: "claude", model: "claude-sonnet-5-5" },
+    });
+  });
+
+  it("switches the dropdown to thread-only scope", () => {
+    fixture.instances = claudeFixture();
+    const onCodex = bot("codex", "gpt-5.6");
+    const opened = open(onCodex, { claudeOnly: true });
+    const scope = opened.nodes.find((node) => node.type === CompactSelectMenu && node.props["ariaLabel"] === "Apply model changes to") as ReactElement<{ onChange: (value: string) => void }>;
+    expect(scope).toBeDefined();
+    scope.props.onChange("thread");
+    const updated = render(onCodex, { claudeOnly: true });
+    expect(updated.html).toContain("This thread only");
+    const row = updated.nodes.find((node) => (node.props.option as { id?: string } | undefined)?.id === "claude-sonnet-5-5") as ReactElement<{ onPick: () => void }>;
+    row.props.onPick();
+    expect(fixture.dispatch).toHaveBeenCalledWith({
+      type: "setModel", botId: "atlas", threadId: "thread-atlas", updateBotDefault: false,
+      selection: { instanceId: "claude", model: "claude-sonnet-5-5" },
+    });
   });
 });
 

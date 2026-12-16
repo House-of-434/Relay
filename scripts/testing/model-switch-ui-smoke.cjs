@@ -35,9 +35,8 @@ module.exports = async function verifyModelSwitch({ root, url, api, until, grant
   const openPicker = async () => { await evaluate("document.querySelector('[data-tour=model]').click(); true"); await until(() => evaluate("!!document.querySelector('[data-model-picker-content]')")); };
   const selectClaude = async () => {
     await until(() => evaluate("!!document.querySelector('[data-model-picker-content] button[aria-label=Claude]')"));
-    await click("Claude");
-    await until(() => evaluate("[...document.querySelectorAll('[data-model-picker-content] button')].some(b => b.textContent.startsWith('Claude Sonnet 5'))"));
-    await evaluate("[...document.querySelectorAll('[data-model-picker-content] button')].find(b => b.textContent.startsWith('Claude Sonnet 5')).click(); true");
+    await until(() => evaluate("[...document.querySelectorAll('[data-model-picker-content] button')].some(b => b.textContent.startsWith('Claude Sonnet 5.5'))"));
+    await evaluate("[...document.querySelectorAll('[data-model-picker-content] button')].find(b => b.textContent.startsWith('Claude Sonnet 5.5')).click(); true");
     await until(async () => (await text()).includes("Switch model with Ask permissions?"));
   };
   const evidence = join(root, ".relay-scratch/verify-evidence/model-switch");
@@ -50,19 +49,22 @@ module.exports = async function verifyModelSwitch({ root, url, api, until, grant
     assert.equal(instances.find(instance => instance.instanceId === "claude-signed-out").snapshot.authenticated, false);
     assert.notEqual(instances.find(instance => instance.instanceId === "missing-codex").snapshot.state, "available");
     assert.equal(await evaluate("!!document.querySelector('[data-model-picker-content] button[aria-label=\"Missing provider fixture\"]')"), false);
-    assert.ok((await text()).includes("Engines and accounts"));
-    assert.equal(await evaluate("[...document.querySelectorAll('[aria-label=\"Apply model changes to\"] button')].find(b => b.textContent === 'Only this thread').getAttribute('aria-pressed')"), "true");
-    await click("Claude");
+    const chooseScope = async value => {
+      await evaluate("(() => { const trigger = document.querySelector('button[aria-label=\"Apply model changes to\"]'); if (!trigger) throw new Error('Missing scope menu'); trigger.click(); return true; })()");
+      await click(value === "bot" ? "+ new bot threads" : "This thread only");
+    };
+    await chooseScope("thread");
+    assert.ok(await evaluate("document.querySelector('button[aria-label=\"Apply model changes to\"]').textContent.includes('This thread only')"));
     await until(() => evaluate("!!document.querySelector('[data-model-picker-content] select option[value=claude]')"));
     // A signed-out account stays in the picker and offers its sign-in card,
     // never its cloud models; the missing, unused engine stays in Settings.
     assert.equal(await evaluate("[...document.querySelectorAll('[data-model-picker-content] select option')].some(option => option.value === 'claude-signed-out')"), true);
     const chooseAccount = id => evaluate(`(() => { const select = document.querySelector('[data-model-picker-content] select'); select.value = ${JSON.stringify(id)}; select.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
-    const claudeRows = "[...document.querySelectorAll('[data-model-picker-content] button')].some(b => b.textContent.startsWith('Claude Sonnet 5'))";
+    const claudeRows = "[...document.querySelectorAll('[data-model-picker-content] button')].some(b => b.textContent.startsWith('Claude Sonnet 5.5'))";
     await chooseAccount("claude-signed-out");
     await until(async () => (await text()).includes("Sign in to Signed-out fixture"));
     assert.equal(await evaluate(claudeRows), false);
-    assert.equal(await evaluate("!!document.querySelector('[data-model-picker-content] [data-model-local-entry]')"), true);
+    assert.equal(await evaluate("!!document.querySelector('[data-model-picker-content] [data-model-local-entry]')"), false);
     writeFileSync(join(evidence, "signed-out-account.png"), (await window.webContents.capturePage()).toPNG());
     await chooseAccount("claude");
     await until(() => evaluate(claudeRows));
@@ -110,7 +112,7 @@ module.exports = async function verifyModelSwitch({ root, url, api, until, grant
     assert.deepEqual(calls[0], { threadId: selected.threadId, modelSelection: selection, updateBotDefault: false });
     window.setSize(1100, 850);
     await openPicker();
-    await click("Thread + bot default");
+    await chooseScope("bot");
     await selectClaude();
     assert.ok((await text()).includes("Groups and new threads use this default"));
     writeFileSync(join(evidence, "default-confirmation.png"), (await window.webContents.capturePage()).toPNG());
@@ -137,17 +139,17 @@ module.exports = async function verifyModelSwitch({ root, url, api, until, grant
     assert.equal((await api(`/api/bots/${bot.id}/tasks/${selected.threadId}`, "PATCH", { modelSelection: { instanceId: "codex", model: localModel.id } })).status, 200);
     await until(() => evaluate(`document.querySelector('[data-tour=model]').textContent.includes(${JSON.stringify(localModel.label)})`));
     await openPicker();
-    await click("Claude");
+    await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
     window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
     window.webContents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
     await until(() => evaluate("!document.querySelector('[data-model-picker-content]')"));
     await openPicker();
     await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
-    await until(() => evaluate(`[...document.querySelectorAll('[data-model-picker-content] button')].some(button => button.textContent.includes(${JSON.stringify(localModel.label)}))`));
-    writeFileSync(join(evidence, "reopened-local-model.png"), (await window.webContents.capturePage()).toPNG());
+    await until(() => evaluate(`![...document.querySelectorAll('[data-model-picker-content] button')].some(button => button.textContent.includes(${JSON.stringify(localModel.label)}))`));
+    writeFileSync(join(evidence, "reopened-claude-only.png"), (await window.webContents.capturePage()).toPNG());
     console.log(JSON.stringify({ modelSwitch: true, missingProviderHidden: true, signedOutAccountShowsSignIn: true, unconfiguredRetainedInCatalog: true, customHttpRefused: true, cancelPreservedSettings: true,
       scopedCustomSwitch: true, defaultMismatchHandled: true, siblingUnchanged: true, newThreadUsesDefault: true,
-      sentAfterSwitch: true, narrowLayout: true, selectedLocalModelOnReopen: true, providerReplies: "offline fake CLI", evidence }));
+      sentAfterSwitch: true, narrowLayout: true, claudeOnlyPicker: true, providerReplies: "offline fake CLI", evidence }));
   } finally {
     ipcMain.removeHandler("fixture:thread-approval");
     window.destroy();

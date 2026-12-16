@@ -55,7 +55,6 @@ export function BotSettingsDialog({ bot }: { bot: Bot }) {
   const ownerOrAdmin = useOwnerOrAdmin();
   const sections = BOT_SECTIONS
     .filter((entry) => entry.id !== "slack" || slackUrl !== null)
-    .filter((entry) => !state.config?.sharedWorkspace || entry.id !== "model")
     .filter((entry) => entry.id !== "visibility" || (!window.ogb && ownerOrAdmin === true));
   const visibleSections = sections.filter((entry) => sectionMatches(entry, q));
 
@@ -178,7 +177,7 @@ export function BotSettingsDialog({ bot }: { bot: Bot }) {
       case "access":
         return <AccessSection bot={bot} />;
       case "model":
-        return !state.config?.sharedWorkspace ? <ModelSection bot={bot} /> : null;
+        return <ModelSection bot={bot} claudeOnly />;
       case "permissions":
         return <PermissionsSection bot={bot} derived={derived} />;
       case "visibility":
