@@ -177,16 +177,10 @@ describe("thread control placement", () => {
     expect(controls[1].split(" ")).toEqual(expect.arrayContaining(["shrink-0", "@max-[30rem]/chathead:ml-auto", "@max-[30rem]/chathead:flex-wrap"]));
   });
 
-  it("keeps the Chief of Staff badge on one line instead of stacking a word per line", () => {
-    // #1871: the badge shrank with the name and wrapped "Chief / of / Staff",
-    // taller than the header row.
+  it("does not stack a Chief of Staff tag in the chat header", () => {
     const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false, chiefOfStaff: true } }));
-    const badge = /<span title="Chief of Staff" class="([^"]*)"><svg[^>]*lucide-crown[^]*?<\/svg> <span class="([^"]*)">Chief of Staff<\/span>/.exec(markup)!;
-    expect(badge[1].split(" ")).toEqual(expect.arrayContaining(["shrink-0", "whitespace-nowrap"]));
-    // In a narrow column it folds to the crown, so the name keeps the room;
-    // the label stays for screen readers and as the tooltip.
-    expect(badge[2].split(" ")).toContain("@max-4xl/chathead:sr-only");
-    expect(markup.indexOf("Chief of Staff</span>")).toBeLessThan(markup.indexOf("data-test-thread-switcher"));
+    expect(markup).not.toContain('title="Chief of Staff"');
+    expect(markup).not.toContain("Chief of Staff</span>");
   });
 
   it("keeps the selected thread's model in the header and permissions out of the composer pill", () => {
