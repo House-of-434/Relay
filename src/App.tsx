@@ -318,6 +318,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   // turn the aside into a containing block for its fixed descendants (see
   // Sidebar.tsx's className comment).
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [filesQuery, setFilesQuery] = useState("");
   // Desktop sidebar visibility (md+). Mobile uses the drawer instead; the
   // chat headers carry the desktop toggle button.
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
@@ -382,6 +383,9 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   useEffect(() => {
     setDrawerOpen(false);
   }, [state.selectedId, bot?.threadId, group?.threadId, state.activeView, state.pluginsOpen, state.settingsOpen]);
+  useEffect(() => {
+    if (!state.filesOpen) setFilesQuery("");
+  }, [state.filesOpen]);
 
   const closeCalendar = useCallback(() => {
     dispatch({ type: "select", id: state.selectedId });
@@ -445,7 +449,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       ) : group ? (
         <GroupView key={group.id} group={group} />
       ) : bot ? (
-        <ChatView bot={bot} />
+        <ChatView bot={bot} filesQuery={filesQuery} onFilesQueryChange={setFilesQuery} />
       ) : (
         <main className="flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-3 bg-app text-ink-secondary">
           <Loader2 size={20} className="animate-spin" />
@@ -471,7 +475,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
           : <BotSettingsDialog key={`settings:${bot.id}`} bot={bot} />
       )}
       {!remoteClient && state.inspectorOpen && bot && <InspectorPanel key={bot.threadId} bot={bot} />}
-      {!remoteClient && state.filesOpen && bot && <FilesPanel key={`files:${bot.threadId}`} bot={bot} />}
+      {!remoteClient && state.filesOpen && bot && <FilesPanel key={`files:${bot.threadId}`} bot={bot} query={filesQuery} />}
       {!remoteClient && state.docPane && (
         <DocPane
           key={`doc:${state.docPane.threadId}:${state.docPane.messageId}:${state.docPane.path}`}

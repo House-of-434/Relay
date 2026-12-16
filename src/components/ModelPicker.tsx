@@ -402,6 +402,7 @@ export function ModelPicker({
   contained = false,
   label,
   claudeOnly = false,
+  minimal = false,
 }: {
   bot: Bot;
   threadId?: string;
@@ -412,6 +413,8 @@ export function ModelPicker({
   label?: ReactNode;
   /** Show only Claude engines/models (the header picker's current scope). */
   claudeOnly?: boolean;
+  /** Collapse the trigger to the provider mark while the Files panel is open. */
+  minimal?: boolean;
 }) {
   const { state, dispatch, refreshInstances, refreshModels: refreshInstanceModels } = useStore();
   const [open, setOpen] = useState(false);
@@ -435,14 +438,14 @@ export function ModelPicker({
     const place = () => {
       const rect = rootRef.current?.getBoundingClientRect();
       if (!rect) return;
-      const width = Math.min(420, window.innerWidth - 32);
+      const width = Math.min(claudeOnly ? 340 : 420, window.innerWidth - 32);
       setPlacement({ left: Math.max(16, Math.min(rect.right - width, window.innerWidth - width - 16)) - rect.left,
-        maxHeight: Math.max(0, Math.min(600, window.innerHeight - rect.bottom - 24)) });
+        maxHeight: Math.max(0, Math.min(claudeOnly ? 460 : 600, window.innerHeight - rect.bottom - 24)) });
     };
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [open, contained]);
+  }, [open, contained, claudeOnly]);
 
   const selection = bot.modelSelection;
   const catalogInstances = claudeOnly
@@ -663,6 +666,7 @@ export function ModelPicker({
         // resolved engine keeps its label — the mark is what would hide it).
         // Multiple Claude accounts keep their name even in the compact chip.
         !contained && active && !showActiveAccount && COMPACT_SQUARE,
+        !contained && minimal && "size-[30px] justify-center gap-0 rounded-md p-0",
       )}
       title={
         bot.busy
@@ -675,10 +679,10 @@ export function ModelPicker({
       }
     >
       {active && <InstanceProviderMark instance={active} size={14} />}
-      {!contained && active && showActiveAccount && (
+      {!contained && active && showActiveAccount && !minimal && (
         <span data-model-account-compact className="hidden max-w-20 truncate @max-4xl/chathead:inline">{active.displayName}</span>
       )}
-      <span className={cn("flex min-w-0 items-center gap-1", !contained && active && "@max-4xl/chathead:hidden")}>
+      <span className={cn("flex min-w-0 items-center gap-1", !contained && active && "@max-4xl/chathead:hidden", minimal && "hidden")}>
         <span className="max-w-[160px] truncate">
           {active && showActiveAccount && (
             <span data-model-account className="text-ink-secondary">{active.displayName} · </span>
@@ -704,6 +708,7 @@ export function ModelPicker({
           "text-ink-secondary transition-transform",
           open && "rotate-180",
           !contained && active && "@max-4xl/chathead:hidden",
+          minimal && "hidden",
         )}
       />
     </button>

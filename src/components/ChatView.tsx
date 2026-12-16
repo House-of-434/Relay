@@ -7,6 +7,7 @@ import {
   Copy,
   Pencil,
   RefreshCw,
+  Search,
   Webhook,
 } from "lucide-react";
 import { MessageActions, messageActionClass } from "@/components/MessageActions";
@@ -717,8 +718,10 @@ const MessagesList = memo(function MessagesList({
   );
 });
 
-export function ChatView({ bot: profile }: {
+export function ChatView({ bot: profile, filesQuery = "", onFilesQueryChange }: {
   bot: Bot;
+  filesQuery?: string;
+  onFilesQueryChange?: (value: string) => void;
 }) {
   const bot = useMemo(() => currentTaskBot(profile), [profile]);
   const { state, dispatch } = useStore();
@@ -1055,7 +1058,7 @@ export function ChatView({ bot: profile }: {
           // when the column is narrow (side panel open, small window). A
           // container query never matches the container itself, so the row
           // that has to wrap is the child below, not this element.
-          "@container/chathead px-5 py-2",
+          "@container/chathead relative z-30 px-5 py-2",
           // Room for the drawer button, which overlays this corner below md.
           "pl-11 md:pl-5",
         )}
@@ -1092,7 +1095,19 @@ export function ChatView({ bot: profile }: {
           style={controlsShiftStyle}
         >
           <UsageChip bot={bot} />
-          <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} claudeOnly />
+          <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} claudeOnly minimal={state.filesOpen && !remoteClient} />
+          {state.filesOpen && !remoteClient && onFilesQueryChange && (
+            <div className="hidden min-w-0 items-center gap-2 rounded-full border border-hairline/40 bg-inset px-2.5 py-1.5 focus-within:border-focus lg:ml-4 lg:flex lg:w-[calc(min(380px,40vw)-4.375rem)]">
+              <Search size={13} className="shrink-0 text-ink-secondary" aria-hidden="true" />
+              <input
+                value={filesQuery}
+                onChange={(event) => onFilesQueryChange(event.target.value)}
+                placeholder={t("files.search")}
+                aria-label={t("files.search")}
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-ink placeholder:text-ink-secondary focus:outline-none"
+              />
+            </div>
+          )}
           {!remoteClient && (
             <button
               type="button"

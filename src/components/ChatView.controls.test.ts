@@ -188,9 +188,23 @@ describe("thread control placement", () => {
     fixture.filesOpen = true;
     const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false } }));
     expect(markup).toContain("lg:right-[min(380px,40vw)]");
+
     fixture.filesOpen = false;
     const closed = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false } }));
     expect(closed).not.toContain("lg:right-[min(380px,40vw)]");
+  });
+
+  it("puts the Files search beside the artifacts toggle when the panel is open", () => {
+    fixture.filesOpen = true;
+    const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false }, filesQuery: "report", onFilesQueryChange: vi.fn() }));
+    const search = markup.indexOf('aria-label="Search files"');
+    const files = markup.indexOf('aria-label="Files"');
+    expect(search).toBeGreaterThan(-1);
+    expect(search).toBeLessThan(files);
+    expect(markup).toContain("lg:w-[calc(min(380px,40vw)-4.375rem)]");
+    expect(markup).toContain("data-test-model-control");
+    expect(fixture.model?.minimal).toBe(true);
+    fixture.filesOpen = false;
   });
 
   it("keeps the selected thread's model in the header and permissions out of the composer pill", () => {

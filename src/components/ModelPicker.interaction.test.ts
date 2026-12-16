@@ -232,6 +232,14 @@ describe("Claude-only header picker", () => {
     });
   });
 
+  it("collapses to just the provider mark when minimal", () => {
+    fixture.instances = claudeFixture();
+    const opened = open(bot("claude", "claude-sonnet-5-5"), { claudeOnly: true, minimal: true });
+    expect(opened.html).toContain("size-[30px]");
+    expect(opened.html).not.toContain("data-model-effort");
+    expect(opened.html).not.toContain("data-model-account");
+  });
+
   it("switches the dropdown to thread-only scope", () => {
     fixture.instances = claudeFixture();
     const onCodex = bot("codex", "gpt-5.6");
