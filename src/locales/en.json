@@ -1176,8 +1176,6 @@
   "thread.switcher.openedBy": "Opened by {name}",
   "thread.switcher.pairTitle": "{name}'s Conversation",
   "thread.switcher.pairName": "Conversation",
-  "thread.switcher.markReadThread": "Mark {title} as read",
-  "thread.switcher.markAllRead": "Mark all as read",
   "thread.delete": "Delete",
   "thread.deleteBody": "This permanently deletes every transcript and session in this thread. Its files stay in All Files. This cannot be undone.",
   "thread.new": "New thread",

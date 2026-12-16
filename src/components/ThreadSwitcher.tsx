@@ -7,7 +7,7 @@
 // running. The entries arrive pre-sorted from the snapshot's tasks array, so
 // the panel is a plain scrollable list, not a virtualized one.
 import { useEffect, useRef, useState } from "react";
-import { Check, CheckCheck, ChevronDown, Trash2 } from "lucide-react";
+import { ChevronDown, Trash2 } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -62,16 +62,12 @@ export function ThreadSwitcher({
   entries,
   onSelect,
   onDelete,
-  onMarkRead,
-  onMarkAllRead,
 }: {
   currentThreadId: string;
   currentTitle: string;
   entries: readonly ThreadSwitcherEntry[];
   onSelect: (threadId: string) => void;
   onDelete?: (threadId: string) => void;
-  onMarkRead?: (threadId: string) => void;
-  onMarkAllRead?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [pendingDeleteThreadId, setPendingDeleteThreadId] = useState<string | null>(null);
@@ -100,7 +96,6 @@ export function ThreadSwitcher({
     .sort((a: ThreadSwitcherEntry, b: ThreadSwitcherEntry) => entryTime(b) - entryTime(a));
   const currentEntry = entries.find((entry) => entry.threadId === currentThreadId);
   const headerTitle = threadTitles(currentTitle, currentEntry?.openedByName).header;
-  const hasUnread = visible.some((entry) => entry.unread);
 
   const choose = (threadId: string) => {
     setOpen(false);
@@ -145,20 +140,6 @@ export function ThreadSwitcher({
           aria-label={t("thread.switcher.label")}
           className="thread-menu-scroll min-h-0 flex-1 overflow-y-auto"
         >
-          {onMarkAllRead && hasUnread && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpen(false);
-                onMarkAllRead();
-              }}
-              className="tactile-menu-item mb-0.5 flex w-full items-center gap-2 pl-1.5 text-left text-[12px] text-ink-secondary hover:text-ink"
-            >
-              <CheckCheck size={13} aria-hidden="true" />
-              {t("thread.switcher.markAllRead")}
-            </button>
-          )}
           {visible.length === 0 ? (
             <div className="px-2 py-2 text-[12px] text-ink-secondary">
               {t("thread.switcher.empty")}
@@ -168,9 +149,7 @@ export function ThreadSwitcher({
               const current = entry.threadId === currentThreadId;
               const opener = entry.openedByName?.trim() ? entry.openedByName.trim() : null;
               const rowTitle = threadTitles(entry.title, entry.openedByName).row;
-              const canMarkRead = Boolean(entry.unread && !current && onMarkRead);
               const hasDelete = Boolean(onDelete && entry.deletable !== false);
-              const actionCount = Number(canMarkRead) + Number(hasDelete);
               return (
                 <div
                   key={entry.threadId}
@@ -184,7 +163,7 @@ export function ThreadSwitcher({
                     onClick={() => choose(entry.threadId)}
                     className={cn(
                       "flex min-w-0 w-full items-center gap-2 self-stretch pl-1.5 text-left text-[13px] text-ink",
-                      actionCount === 0 ? "pr-2" : actionCount === 1 ? "pr-8" : "pr-14",
+                      hasDelete ? "pr-8" : "pr-2",
                     )}
                   >
                     <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -205,36 +184,17 @@ export function ThreadSwitcher({
                       <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent" />
                     )}
                   </button>
-                  {actionCount > 0 && (
-                    <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
-                      {canMarkRead && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          aria-label={t("thread.switcher.markReadThread", { title: rowTitle })}
-                          title={t("thread.switcher.markReadThread", { title: rowTitle })}
-                          onClick={() => {
-                            setOpen(false);
-                            onMarkRead?.(entry.threadId);
-                          }}
-                          className="tactile-round-button pointer-events-none flex size-[22px] items-center justify-center rounded text-ink-secondary opacity-0 transition-opacity hover:text-accent focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/thread:pointer-events-auto group-hover/thread:opacity-100 group-focus-within/thread:pointer-events-auto group-focus-within/thread:opacity-100 touch:pointer-events-auto touch:opacity-70"
-                        >
-                          <Check size={14} aria-hidden="true" />
-                        </button>
-                      )}
-                      {hasDelete && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          aria-label={`${t("task.deleteAria")}: ${entry.title}`}
-                          title={t("task.deleteTitle")}
-                          onClick={() => requestDelete(entry.threadId)}
-                          className="tactile-round-button pointer-events-none flex size-[22px] items-center justify-center rounded text-ink-secondary opacity-0 transition-opacity hover:text-danger focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/thread:pointer-events-auto group-hover/thread:opacity-100 group-focus-within/thread:pointer-events-auto group-focus-within/thread:opacity-100 touch:pointer-events-auto touch:opacity-70"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      )}
-                    </div>
+                  {hasDelete && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      aria-label={`${t("task.deleteAria")}: ${entry.title}`}
+                      title={t("task.deleteTitle")}
+                      onClick={() => requestDelete(entry.threadId)}
+                      className="tactile-round-button pointer-events-none absolute right-1 top-1/2 flex size-[22px] -translate-y-1/2 items-center justify-center rounded text-ink-secondary opacity-0 transition-opacity hover:text-danger focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/thread:pointer-events-auto group-hover/thread:opacity-100 group-focus-within/thread:pointer-events-auto group-focus-within/thread:opacity-100 touch:pointer-events-auto touch:opacity-70"
+                    >
+                      <Trash2 size={14} />
+                    </button>
                   )}
                 </div>
               );
