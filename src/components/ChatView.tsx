@@ -1083,6 +1083,8 @@ export function ChatView({ bot: profile, filesQuery = "", onFilesQueryChange }: 
             }))}
             onSelect={(threadId) => dispatch({ type: "switchTask", botId: bot.id, threadId })}
             onDelete={(threadId) => dispatch({ type: "deleteTask", botId: bot.id, threadId })}
+            onMarkRead={(threadId) => dispatch({ type: "markBotRead", botId: bot.id, threadIds: [threadId] })}
+            onMarkAllRead={() => dispatch({ type: "markBotRead", botId: bot.id })}
           />
           {!bot.busy && bot.waitingForTeammates && <span className="truncate text-[12px] text-ink-secondary" role="status">Teammates working</span>}
         </div>

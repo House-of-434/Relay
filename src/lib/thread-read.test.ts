@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { initialState, reducer, type AppState, type Bot, type BotAnnouncement, type Message } from "@/state/store";
-import { folderUnreadThreadIds, markFolderRead } from "./folder-read";
+import { botUnreadThreadIds, folderUnreadThreadIds, markBotRead, markFolderRead } from "./thread-read";
 
 const bot: Bot = {
   id: "maus", threadId: "elsewhere", name: "Maus", title: "", description: "", notifications: true,
@@ -14,6 +14,47 @@ const bot: Bot = {
     { threadId: "loose", title: "No folder", createdAt: 5, unread: true },
   ],
 };
+
+describe("mark bot as read", () => {
+  it("targets every unread thread on the bot, across folders and hidden runs", () => {
+    expect(botUnreadThreadIds(bot)).toEqual(["archive-done", "archive-waiting", "elsewhere", "loose"]);
+    expect(botUnreadThreadIds({ ...bot, tasks: bot.tasks!.map((task) => ({ ...task, unread: false })) })).toEqual([]);
+    expect(botUnreadThreadIds({ ...bot, tasks: undefined })).toEqual([]);
+  });
+
+  it("persists each unread thread read in order without changing any other state", async () => {
+    let state: AppState = { ...initialState, bots: [bot], selectedId: "someone-else" };
+    const before = structuredClone(state);
+    let current: BotAnnouncement = { ...bot };
+    const request = vi.fn(async (_path: string, init?: RequestInit) => {
+      const { threadId } = JSON.parse(String(init?.body));
+      const tasks = current.tasks!.map((task) => task.threadId === threadId ? { ...task, unread: false } : task);
+      current = { ...current, unread: tasks.some((task) => task.unread), tasks };
+      return { bot: current };
+    });
+    const onRead = vi.fn((updated: BotAnnouncement) => { state = reducer(state, { type: "botPatched", bot: updated }); });
+    await markBotRead(bot, request, onRead);
+
+    expect(request.mock.calls).toEqual([
+      ["/api/bots/maus/read", { method: "POST", body: '{"threadId":"archive-done"}' }],
+      ["/api/bots/maus/read", { method: "POST", body: '{"threadId":"archive-waiting"}' }],
+      ["/api/bots/maus/read", { method: "POST", body: '{"threadId":"elsewhere"}' }],
+      ["/api/bots/maus/read", { method: "POST", body: '{"threadId":"loose"}' }],
+    ]);
+    expect(state.selectedId).toBe(before.selectedId);
+    expect(state.bots[0]!.unread).toBe(false);
+    expect(state.bots[0]!.tasks!.filter((task) => task.unread)).toEqual([]);
+    expect(onRead).toHaveBeenCalledTimes(4);
+  });
+
+  it("does not write anything when the bot has no unread threads", async () => {
+    const request = vi.fn();
+    const onRead = vi.fn();
+    await markBotRead({ ...bot, tasks: bot.tasks!.map((task) => ({ ...task, unread: false })) }, request, onRead);
+    expect(request).not.toHaveBeenCalled();
+    expect(onRead).not.toHaveBeenCalled();
+  });
+});
 
 describe("mark folder as read", () => {
   it("targets all unread folder threads, including waiting threads, without crossing folders", () => {

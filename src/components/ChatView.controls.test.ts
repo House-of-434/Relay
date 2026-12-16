@@ -6,8 +6,10 @@ import type { ApprovalModeSelector } from "./ApprovalModeSelector";
 import type { ModelPicker } from "./ModelPicker";
 
 type SwitcherProps = {
-  entries: Array<{ threadId: string; deletable?: boolean }>;
+  entries: Array<{ threadId: string; deletable?: boolean; unread?: boolean }>;
   onDelete?: (threadId: string) => void;
+  onMarkRead?: (threadId: string) => void;
+  onMarkAllRead?: () => void;
 };
 
 const fixture = vi.hoisted(() => {
@@ -71,6 +73,16 @@ describe("thread control placement", () => {
     expect(fixture.switcher?.entries.map((entry) => entry.threadId)).toEqual(expect.arrayContaining(["selected", "older"]));
     fixture.switcher?.onDelete?.("older");
     expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "deleteTask", botId: "bot", threadId: "older" });
+  });
+  it("marks one or every bot thread read from the header switcher", () => {
+    fixture.dispatch.mockClear();
+    const older = { threadId: "older", title: "Older", createdAt: 0, unread: true };
+    renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, tasks: [...(bot.tasks ?? []), older] } }));
+    expect(fixture.switcher?.entries.find((entry) => entry.threadId === "older")?.unread).toBe(true);
+    fixture.switcher?.onMarkRead?.("older");
+    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "markBotRead", botId: "bot", threadIds: ["older"] });
+    fixture.switcher?.onMarkAllRead?.();
+    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "markBotRead", botId: "bot" });
   });
 
   it("keeps approval levels out of the composer: settings owns them", () => {

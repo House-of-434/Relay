@@ -36,6 +36,7 @@ import type { Routine, RoutineInput, RoutineRun, RoutineRunStatusFilter } from "
 import type { WebhookAttempt, WebhookIngressStatus, WebhookTrigger } from "@/lib/webhooks";
 import { answerResponse, dismissResponse } from "@/lib/card-answer";
 import { showNotification, type NotificationTarget } from "@/lib/notify";
+import { botUnreadThreadIds, markThreadsRead } from "@/lib/thread-read";
 import { roleProfilePatch, type BotRole } from "@/lib/bot-roles";
 import { t } from "@/lib/i18n";
 import { createBotPatchQueue, type BotUpdatePatch } from "./bot-patch-queue";
@@ -1046,6 +1047,7 @@ export type Action =
   | { type: "taskSwitched"; bot: Bot }
   | { type: "renameTask"; botId: string; threadId: string; title: string }
   | { type: "deleteTask"; botId: string; threadId: string }
+  | { type: "markBotRead"; botId: string; threadIds?: string[] }
   | { type: "newBot"; role?: BotRole; visibility?: BotVisibility; section?: string; preserveSelection?: boolean; onCreated?: (bot: Bot) => void; onError?: (message: string) => void }
   | { type: "botCreationPending"; on: boolean }
   | { type: "updateTask"; botId: string; threadId: string; patch: TaskUpdatePatch }
@@ -2135,6 +2137,7 @@ export function reducer(state: AppState, action: Action): AppState {
     case "cancelRoutineRun":
     case "markRoutineRunSeen":
     case "markAllRoutineRunsSeen":
+    case "markBotRead":
       return state;
     case "sendGroup": {
       if (!action.sendId) return state;
@@ -3147,6 +3150,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             .catch(showError)
             .finally(() => rawDispatch({ type: "botDeletionPending", botId: action.botId, on: false }));
           break;
+        case "markBotRead": {
+          const bot = stateRef.current.bots.find((b) => b.id === action.botId);
+          if (!bot) break;
+          void markThreadsRead(action.botId, action.threadIds ?? botUnreadThreadIds(bot), api, (updated) => {
+            rawDispatch({ type: "botPatched", bot: withTaskWrites(updated) });
+          }).catch(showError);
+          break;
+        }
         case "select": {
           const bot = stateRef.current.bots.find((b) => b.id === action.id);
           const group = stateRef.current.groups.find((g) => g.id === action.id);
