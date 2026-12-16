@@ -2,7 +2,7 @@
 // this conversation's thread folder. Bytes are read through the file-id
 // routes; no host path ever reaches the renderer.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, Loader2, Trash2, X } from "lucide-react";
+import { Download, Loader2, Search, Trash2, X } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { docLangForPath, docTypeLabel, isMarkdownPath } from "@/lib/doc-refs";
@@ -65,6 +65,7 @@ export function FilesPanel({ bot }: { bot: Bot }) {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<ListedFile | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   const [pendingDelete, setPendingDelete] = useState<ListedFile | null>(null);
   const [deleting, setDeleting] = useState(false);
   const loadAbort = useRef<AbortController | null>(null);
@@ -109,6 +110,10 @@ export function FilesPanel({ bot }: { bot: Bot }) {
   }, [selected]);
 
   const files = data?.files ?? [];
+  const needle = query.trim().toLowerCase();
+  const shownFiles = needle
+    ? files.filter((file) => file.name.toLowerCase().includes(needle) || docTypeLabel(file.name).toLowerCase().includes(needle))
+    : files;
   const external = data?.external === true;
   const unsupported = data?.unsupported === "ownerless";
 
@@ -171,13 +176,22 @@ export function FilesPanel({ bot }: { bot: Bot }) {
         </>
       ) : (
         <>
-          <div className={cn("flex items-center justify-between px-4 py-2", padClass)}>
-            <span className="text-[15px] font-semibold text-ink">{t("files.title")}</span>
+          <div className={cn("flex items-center gap-2 px-3 pb-2 pt-3", padClass)}>
+            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-hairline/40 bg-inset px-2.5 py-1.5 focus-within:border-focus">
+              <Search size={13} className="shrink-0 text-ink-secondary" aria-hidden="true" />
+              <input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={t("files.search")}
+                aria-label={t("files.search")}
+                className="min-w-0 flex-1 bg-transparent text-[12.5px] text-ink placeholder:text-ink-secondary focus:outline-none"
+              />
+            </div>
             <button
               onClick={() => dispatch({ type: "toggleFiles", open: false })}
               aria-label={t("files.close")}
               title={t("files.close")}
-              className="rounded-md p-1 text-ink-secondary hover:bg-raised hover:text-ink"
+              className="shrink-0 rounded-md p-1 text-ink-secondary hover:bg-raised hover:text-ink"
             >
               <X size={16} />
             </button>
@@ -190,12 +204,12 @@ export function FilesPanel({ bot }: { bot: Bot }) {
               <div className="px-4 py-6 text-[13px] text-ink-secondary">{t("files.external", { path: data?.cwd ?? "" })}</div>
             )}
             {unsupported && <div className="px-4 py-6 text-[13px] text-ink-secondary">{t("files.ownerless")}</div>}
-            {!loading && !error && !external && !unsupported && files.length === 0 && (
-              <div className="px-4 py-6 text-[13px] text-ink-secondary">{t("files.emptyThread")}</div>
+            {!loading && !error && !external && !unsupported && shownFiles.length === 0 && (
+              <div className="flex h-full min-h-0 items-center justify-center px-4 py-6 text-center text-[13px] text-ink-secondary">{t("files.empty")}</div>
             )}
-            {files.length > 0 && (
+            {shownFiles.length > 0 && (
               <div role="list" className="flex flex-col gap-2 p-2.5">
-                {files.map((file) => {
+                {shownFiles.map((file) => {
                   return (
                     <article key={file.fileId} role="listitem" className="group/file relative min-w-0">
                       <button

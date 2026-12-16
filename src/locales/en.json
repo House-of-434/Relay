@@ -1155,6 +1155,8 @@
   "files.title": "Files",
   "files.open": "Files",
   "files.close": "Close Files",
+  "files.search": "Search files",
+  "files.empty": "No files or artifacts here.",
   "files.loading": "Loading…",
   "files.external": "This conversation works in a custom folder, so Relay does not list its files here. {path}",
   "files.ownerless": "This conversation has no owner, so Relay cannot assign file ids.",
