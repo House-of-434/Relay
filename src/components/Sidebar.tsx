@@ -884,8 +884,8 @@ export function BotListItem({
               // quiet rows fold the Chief of Staff line into a crown right
               // after the name; the label lives in the tooltip and for
               // screen readers
-              <Crown size={12} className="shrink-0 text-accent" role="img" aria-label={t("sidebar.bot.chiefOfStaff")} data-testid="chief-crown">
-                <title>{t("sidebar.bot.chiefOfStaff")}</title>
+              <Crown size={12} className="shrink-0 text-accent" role="img" aria-label={t("sidebar.bot.chief")} data-testid="chief-crown">
+                <title>{t("sidebar.bot.chief")}</title>
               </Crown>
             )}
           </span>
@@ -895,7 +895,7 @@ export function BotListItem({
           // Chief of Staff gets its own line under the name so a long name
           // and the title badge keep the full width of the name line.
           <span className="flex items-center gap-1 text-[11.5px] font-medium leading-4 text-accent">
-            <Crown size={11} className="shrink-0" /> {t("sidebar.bot.chiefOfStaff")}
+            <Crown size={11} className="shrink-0" /> {t("sidebar.bot.chief")}
           </span>
         )}
         {(!quiet || statusLine) && <div className="flex items-center justify-between gap-2">

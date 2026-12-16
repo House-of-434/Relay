@@ -490,11 +490,14 @@ describe("pairing", () => {
     expect(paired.status).toBe(200);
     const h = (extra: Record<string, string> = {}) => remote("10.0.0.40", { authorization: `Bearer ${paired.body.token}`, ...extra });
     expect((await call("/api/bots", { headers: h() })).status).toBe(200);
-    for (const [method, path] of [["POST", "/api/cli-test"], ["GET", "/api/instances"], ["POST", "/api/webhooks"], ["GET", "/api/mcp/servers"], ["POST", "/api/mcp/servers"]] as const) {
+    for (const [method, path] of [["POST", "/api/cli-test"], ["POST", "/api/webhooks"], ["GET", "/api/mcp/servers"], ["POST", "/api/mcp/servers"]] as const) {
       const r = await call(path, { method, headers: h(), body: method === "POST" ? "{}" : undefined });
       expect(r.status, `${method} ${path}`).toBe(403);
       expect(r.body.error, `${method} ${path}`).toContain("admin scope");
     }
+    // The model catalog is readable with a client session; non-Claude
+    // engines and host details are trimmed server-side.
+    expect((await call("/api/instances", { headers: h() })).status).toBe(200);
     // A pairing session has no user id and sees no bot, so the bot is made by
     // the owner and edited by the owner's own client-scope session. These two
     // assert the display-only allow-list, not the ownership gate.

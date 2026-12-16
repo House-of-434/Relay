@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { filterCustomModels, partitionCustomModels, suggestedModels } from "./custom-models";
+import { filterCustomModels, latestClaudeModels, partitionCustomModels, suggestedModels } from "./custom-models";
 
 const rows = [
   { id: "omlx::gemma-4-31b-it-bf16", label: "gemma-4-31b-it-bf16 (oMLX)", loaded: true },
@@ -36,6 +36,25 @@ describe("partitionCustomModels", () => {
       pinned: [],
       rest: [rows[1], rows[2]],
     });
+  });
+});
+
+describe("latestClaudeModels", () => {
+  it("keeps the newest version of each Claude family in catalog order", () => {
+    const models = [
+      { id: "claude-fable-5-1" }, { id: "claude-fable-5" },
+      { id: "claude-opus-5-5" }, { id: "claude-opus-5" },
+      { id: "claude-sonnet-5-5" }, { id: "claude-sonnet-5" },
+      { id: "claude-haiku-5-5" }, { id: "claude-haiku-4-5" },
+    ];
+    expect(latestClaudeModels(models).map((model) => model.id)).toEqual([
+      "claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+    ]);
+  });
+
+  it("does not treat minor version numbers as separate families", () => {
+    const models = [{ id: "claude-opus-5" }, { id: "claude-opus-5-5" }, { id: "claude-sonnet-10" }, { id: "claude-sonnet-9-9" }];
+    expect(latestClaudeModels(models).map((model) => model.id)).toEqual(["claude-opus-5-5", "claude-sonnet-10"]);
   });
 });
 

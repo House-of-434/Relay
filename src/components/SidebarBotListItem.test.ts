@@ -111,17 +111,18 @@ describe("BotListItem", () => {
     expect(markup).not.toContain('aria-label="Archive Atlas"');
   });
 
-  it("shows the Chief of Staff label on its own line under the name", () => {
+  it("shows a compact Chief label on its own line under the name", () => {
     const withTitle = renderRow(bot({ chiefOfStaff: true, title: "Developer" }));
-    expect(withTitle).toContain("Chief of Staff</span>");
+    expect(withTitle).toContain("Chief</span>");
+    expect(withTitle).not.toContain("Chief of Staff</span>");
     // the label sits after the name line, never inside it
-    expect(withTitle.indexOf("Chief of Staff</span>")).toBeGreaterThan(withTitle.indexOf(">Atlas<"));
+    expect(withTitle.indexOf("Chief</span>")).toBeGreaterThan(withTitle.indexOf(">Atlas<"));
 
     const withoutTitle = renderRow(bot({ chiefOfStaff: true }));
-    expect(withoutTitle).toContain("Chief of Staff</span>");
-    expect(withoutTitle.indexOf("Chief of Staff</span>")).toBeGreaterThan(withoutTitle.indexOf(">Atlas<"));
+    expect(withoutTitle).toContain("Chief</span>");
+    expect(withoutTitle.indexOf("Chief</span>")).toBeGreaterThan(withoutTitle.indexOf(">Atlas<"));
 
-    expect(renderRow(bot())).not.toContain("Chief of Staff");
+    expect(renderRow(bot())).not.toContain("Chief</span>");
   });
 
   // matches the title line's own class list (see Sidebar.tsx) — used to
@@ -232,12 +233,12 @@ describe("bot deletion feedback", () => {
         messages: [{ id: "b1", role: "bot", kind: "text", text: "Created notes.txt with three lines.", at: 2 }] as Bot["messages"],
       }), true);
       expect(titleLine.test(markup)).toBe(false);
-      expect(markup).not.toContain("Chief of Staff</span>");
+      expect(markup).not.toContain("Chief</span>");
       expect(markup).not.toContain("Created notes.txt with three lines.");
       expect(markup).toContain(">Atlas<");
       // the crown stays, beside the name, with its label for assistive tech
       expect(markup).toContain('data-testid="chief-crown"');
-      expect(markup).toContain('aria-label="Chief of Staff"');
+      expect(markup).toContain('aria-label="Chief"');
     });
 
     it("keeps the status line while something is happening", () => {
@@ -258,7 +259,7 @@ describe("bot deletion feedback", () => {
     });
 
     it("changes nothing when off", () => {
-      expect(renderRow(bot({ title: "Developer", chiefOfStaff: true }))).toContain("Chief of Staff</span>");
+      expect(renderRow(bot({ title: "Developer", chiefOfStaff: true }))).toContain("Chief</span>");
       expect(renderRow(bot({ title: "Developer", chiefOfStaff: true }))).not.toContain('data-testid="chief-crown"');
     });
   });

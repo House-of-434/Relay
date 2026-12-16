@@ -13,13 +13,14 @@ type SwitcherProps = {
 const fixture = vi.hoisted(() => {
   vi.stubGlobal("window", {});
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
-  return { dispatch: vi.fn(), canWrite: null as boolean | null, showToolCalls: false, platform: "other", localReasonCode: "cua-driver-unavailable", localMessage: "", model: null as ComponentProps<typeof ModelPicker> | null,
+  return { dispatch: vi.fn(), canWrite: null as boolean | null, showToolCalls: false, filesOpen: false, platform: "other", localReasonCode: "cua-driver-unavailable", localMessage: "", model: null as ComponentProps<typeof ModelPicker> | null,
     approval: null as ComponentProps<typeof ApprovalModeSelector> | null, switcher: null as SwitcherProps | null };
 });
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, useStore: () => ({
     state: { ...original.initialState, config: fixture.showToolCalls ? { features: { showToolCalls: true } } : null,
+      filesOpen: fixture.filesOpen,
       instances: [{ instanceId: "test", driverKind: "codex", displayName: "Test" } as InstanceInfo] },
     dispatch: fixture.dispatch,
   }) };
@@ -177,15 +178,33 @@ describe("thread control placement", () => {
     expect(controls[1].split(" ")).toEqual(expect.arrayContaining(["shrink-0", "@max-[30rem]/chathead:ml-auto", "@max-[30rem]/chathead:flex-wrap"]));
   });
 
-  it("keeps the Chief of Staff badge on one line instead of stacking a word per line", () => {
-    // #1871: the badge shrank with the name and wrapped "Chief / of / Staff",
-    // taller than the header row.
+  it("does not stack a Chief of Staff tag in the chat header", () => {
     const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false, chiefOfStaff: true } }));
-    const badge = /<span title="Chief of Staff" class="([^"]*)"><svg[^>]*lucide-crown[^]*?<\/svg> <span class="([^"]*)">Chief of Staff<\/span>/.exec(markup)!;
-    expect(badge[1].split(" ")).toEqual(expect.arrayContaining(["shrink-0", "whitespace-nowrap"]));
-    // In a narrow column it folds to the crown, so the name keeps the room;
-    // the label stays for screen readers and as the tooltip.
-    expect(badge[2].split(" ")).toContain("@max-4xl/chathead:sr-only");
+    expect(markup).not.toContain('title="Chief of Staff"');
+    expect(markup).not.toContain("Chief of Staff</span>");
+  });
+
+  it("narrows the composer dock while the Files panel is open", () => {
+    fixture.filesOpen = true;
+    const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false } }));
+    expect(markup).toContain("lg:right-[min(380px,40vw)]");
+
+    fixture.filesOpen = false;
+    const closed = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false } }));
+    expect(closed).not.toContain("lg:right-[min(380px,40vw)]");
+  });
+
+  it("puts the Files search beside the artifacts toggle when the panel is open", () => {
+    fixture.filesOpen = true;
+    const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false }, filesQuery: "report", onFilesQueryChange: vi.fn() }));
+    const search = markup.indexOf('aria-label="Search files"');
+    const files = markup.indexOf('aria-label="Files"');
+    expect(search).toBeGreaterThan(-1);
+    expect(search).toBeLessThan(files);
+    expect(markup).toContain("lg:w-[calc(min(380px,40vw)-4.375rem)]");
+    expect(markup).toContain("data-test-model-control");
+    expect(fixture.model?.minimal).toBe(true);
+    fixture.filesOpen = false;
   });
 
   it("keeps the selected thread's model in the header and permissions out of the composer pill", () => {
@@ -195,13 +214,14 @@ describe("thread control placement", () => {
     expect(markup.indexOf("rounded-3xl bg-composer")).toBeGreaterThan(-1);
     expect(markup).not.toContain("data-test-approval-control");
     expect(markup).not.toContain('aria-label="Thread settings"');
-    expect(fixture.model).toMatchObject({ threadId: "selected", bot: { busy: false, modelSelection: { model: "thread-model" } } });
+    expect(fixture.model).toMatchObject({ threadId: "selected", claudeOnly: true, bot: { busy: false, modelSelection: { model: "thread-model" } } });
+    expect(markup.indexOf("data-test-model-control")).toBeLessThan(markup.indexOf('aria-label="Files"'));
   });
 
-  it("keeps both controls hidden for remote clients", () => {
+  it("keeps the model picker visible for remote clients alongside shared workspaces", () => {
     window.ogb = { remoteClient: { active: true } } as NonNullable<Window["ogb"]>;
     const markup = renderToStaticMarkup(createElement(ChatView, { bot }));
-    expect(markup).not.toContain("data-test-model-control");
+    expect(markup).toContain("data-test-model-control");
     expect(markup).not.toContain("data-test-approval-control");
     delete window.ogb;
   });

@@ -1,4 +1,5 @@
 import { mkdirSync, rmSync } from "node:fs";
+import { resolve } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { ATTACHMENTS_DIR } from "./attachments.ts";
@@ -191,7 +192,7 @@ describe("relayResearchResult", () => {
 
   it("records the artifact receipt before the wake, even when the message already exists", () => {
     const f = fixture();
-    const reportPath = `${ATTACHMENTS_DIR}/report.md`;
+    const reportPath = resolve(ATTACHMENTS_DIR, "report.md");
     // Attached in an earlier turn, before the final answer turn.
     f.store.appendMessage(f.exec.threadId, {
       role: "bot", kind: "text", text: "draft attached", turnId: "turn-0",
@@ -232,7 +233,7 @@ describe("relayResearchResult", () => {
 
   it("relayed message carries the run's attachments for the source thread UI", () => {
     const f = fixture();
-    const reportPath = `${ATTACHMENTS_DIR}/report.md`;
+    const reportPath = resolve(ATTACHMENTS_DIR, "report.md");
     f.store.appendMessage(f.exec.threadId, {
       role: "bot", kind: "text", text: "attached", turnId: "turn-0",
       attachments: [{ kind: "file", path: reportPath, mime: "text/markdown", name: "report.md" }],
