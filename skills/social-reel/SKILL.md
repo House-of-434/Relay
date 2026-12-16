@@ -35,7 +35,7 @@ Never run `npm`, `npx`, `pnpm`, `pip`, `git clone`, or install packages. If `ffm
 }
 ```
 
-If `drive_download` refuses a file as oversized, skip it and say which file and why; never try to download around the limit.
+If `drive_download` refuses a file as oversized, skip it and say which file and why; never try to download around the limit. This deployment allows files up to 4 GB: HD and 4K clips of several hundred MB are normal and expected — do not apply a blanket ~300 MB cutoff. Choose clips for editorial value, keep the total downloaded for one pass to a few GB, and delete rejected downloads promptly.
 
 ## 3. Look at the media
 
