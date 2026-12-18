@@ -33,6 +33,15 @@ describe("proposalCardView", () => {
       .toMatchObject({ kind: "routine", confirmLabel: "Schedule", denyLabel: "Not now" });
   });
 
+  it("describes a default-model change proposal", () => {
+    expect(proposalCardView(card({
+      proposal: "model",
+      title: "Change @Scout's default engine/model?",
+      options: ["Confirm", "Cancel"],
+      tool: "update_model",
+    }))).toMatchObject({ kind: "model", tool: "update_model", confirmLabel: "Confirm", denyLabel: "Cancel" });
+  });
+
   it("describes a connector action (calendar invitation)", () => {
     expect(proposalCardView(card({
       proposal: "connector",

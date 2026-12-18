@@ -30,6 +30,8 @@ describe("proposal action values", () => {
     }
     expect(parseProposalAction(PROPOSAL_ACTION_IDS.allow, proposalActionValue("routine", "req-2", "allow")))
       .toEqual({ kind: "routine", requestId: "req-2", behavior: "allow" });
+    expect(parseProposalAction(PROPOSAL_ACTION_IDS.allow, proposalActionValue("model", "req-3", "allow")))
+      .toEqual({ kind: "model", requestId: "req-3", behavior: "allow" });
   });
 
   it("rejects anything that is not exactly our action", () => {

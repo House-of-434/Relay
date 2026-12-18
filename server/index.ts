@@ -9162,6 +9162,39 @@ async function resolveProposalForSlack(input: {
     }
     return { state: "unavailable", reason: "failed" };
   }
+  if (input.kind === "model") {
+    const card = store.messagesFor(input.threadId).find(
+      (message) => message.card?.requestId === input.requestId && message.card.modelRequest,
+    )?.card;
+    const result = modelRequests.resolve({
+      botId: input.botId,
+      threadId: input.threadId,
+      requestId: input.requestId,
+      behavior: input.behavior,
+    });
+    if (!result.claimed) return { state: "unavailable", reason: "not_found" };
+    if (result.state === "applied" || result.state === "denied") {
+      appendDecision(DATA_DIR, {
+        threadId: input.threadId,
+        requestId: input.requestId,
+        botId: input.botId,
+        ...(input.botName ? { botName: input.botName } : {}),
+        tool: "update_model",
+        summary: card?.subtitle ?? "",
+        decision: result.state === "applied" ? "user-approved" : "user-denied",
+        source: "user",
+      });
+    }
+    if (result.state === "applied") {
+      const target = store.bot(result.targetBotId);
+      if (target) broadcast({ kind: "bot", bot: wireBot(target) });
+      return { state: "resolved", verdict: "applied" };
+    }
+    if (result.state === "denied") return { state: "resolved", verdict: "denied" };
+    if (result.state === "already_settled") return { state: "resolved", verdict: "already" };
+    if (result.state === "invalid") return { state: "unavailable", reason: "invalid" };
+    return { state: "unavailable", reason: "not_found" };
+  }
   if (input.kind === "routine") {
     const result = resolveRoutine({
       botId: input.botId,

@@ -89,7 +89,7 @@ describe("ModelRequestService", () => {
     expect(result).toMatchObject({ claimed: true, state: "applied", targetBotId: bot.id });
     expect(bot.modelSelection).toEqual({ instanceId: "codex", model: "gpt-fixture" });
     expect(store.applied).toHaveLength(1);
-    expect(store.messagesFor(bot.threadId)[0].card).toMatchObject({ answered: "allow", tool: "update_model" });
+    expect(store.messagesFor(bot.threadId)[0].card).toMatchObject({ answered: "allow", tool: "update_model", proposal: "model" });
   });
 
   it("keeps a same-engine model change plain: no capability lines", () => {

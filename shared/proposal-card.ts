@@ -24,9 +24,9 @@
  */
 import type { OptionCardData } from "./wire.ts";
 
-export type ProposalKind = "research" | "routine" | "connector";
+export type ProposalKind = "research" | "routine" | "connector" | "model";
 
-const PROPOSAL_KINDS: ReadonlySet<string> = new Set(["research", "routine", "connector"] satisfies ProposalKind[]);
+const PROPOSAL_KINDS: ReadonlySet<string> = new Set(["research", "routine", "connector", "model"] satisfies ProposalKind[]);
 
 export function isProposalKind(value: unknown): value is ProposalKind {
   return typeof value === "string" && PROPOSAL_KINDS.has(value);

@@ -6,6 +6,7 @@
 // rewritten. Staleness is a snapshot of the one field being changed, not
 // the team-setup plan's whole-state revision hash.
 import type { ModelRequestCardData } from "../shared/model-request.ts";
+import type { ProposalKind } from "../shared/proposal-card.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import { harnessCapabilityLines, type DriverCapabilities } from "./harness-capabilities.ts";
 import { newId } from "./contracts.ts";
@@ -24,6 +25,7 @@ export interface OptionCardLike {
   dismissed?: boolean;
   requestId?: string;
   tool?: string;
+  proposal?: ProposalKind;
   held?: string;
   modelRequest?: ModelRequestCardData;
 }
@@ -226,6 +228,7 @@ export class ModelRequestService {
         ...(automatic ? { dismissed: true } : {}),
         requestId,
         tool: "update_model",
+        proposal: "model",
         modelRequest: payload,
       },
     };
