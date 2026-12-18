@@ -405,6 +405,7 @@ import { createOptionsCard } from "./options-card.ts";
 import { buildBotOverview, type BotOverview, connectedAppsFacts } from "./bot-overview.ts";
 import { ProfileRequestService } from "./profile-requests.ts";
 import { ModelRequestService } from "./model-requests.ts";
+import type { ModelRequestCardData } from "../shared/model-request.ts";
 import { TighteningRequestService } from "./tightening-requests.ts";
 import { TeamSetupError, TeamSetupRequestService } from "./team-setup-requests.ts";
 import type { TeamSetupRequest } from "../shared/team-setup.ts";
@@ -4641,7 +4642,8 @@ function guardedRequestSnapshot(botId: string, threadId: string, sendId: string)
   const owner = directRequestOwners.get(threadId);
   const busy = threadBusy(botId, threadId);
   const waiting = messages.some(requestNeedsInput) || roomHandoffs.activeDirect(threadId) ||
-    [...pendingTeamSetupResumes.values()].some(entry => entry.request.threadId === threadId);
+    [...pendingTeamSetupResumes.values()].some(entry => entry.request.threadId === threadId) ||
+    [...pendingModelResumes.values()].some(entry => entry.request.threadId === threadId);
   const latestTerminal = messages.findLast(message => message.role === "bot" && message.kind === "text" && message.turnTerminal);
   const latestTurn = messages.findLast(message => message.turnId);
   const latestOutcome = messages.findLast(message => message.turnSucceeded !== undefined);
@@ -4671,7 +4673,8 @@ function settleTrackedRequest(threadId: string): void {
   const owner = directRequestOwners.get(threadId);
   const bot = store.botByThread(threadId);
   if (!owner?.messageId || owner.stopped || !bot || threadBusy(bot.id, threadId) || roomHandoffs.activeDirect(threadId) ||
-      [...pendingTeamSetupResumes.values()].some(entry => entry.request.threadId === threadId)) return;
+      [...pendingTeamSetupResumes.values()].some(entry => entry.request.threadId === threadId) ||
+      [...pendingModelResumes.values()].some(entry => entry.request.threadId === threadId)) return;
   // A failed coordination root never supplies the promised return, even if
   // its original provider successfully said it had assigned the work.
   if ([...roomHandoffs.nodes.values()].some(node => !node.parentId && node.threadId === threadId &&
@@ -9163,33 +9166,17 @@ async function resolveProposalForSlack(input: {
     return { state: "unavailable", reason: "failed" };
   }
   if (input.kind === "model") {
-    const card = store.messagesFor(input.threadId).find(
-      (message) => message.card?.requestId === input.requestId && message.card.modelRequest,
-    )?.card;
-    const result = modelRequests.resolve({
+    const resolved = resolveModelRequestCard({
       botId: input.botId,
+      ...(input.botName ? { botName: input.botName } : {}),
       threadId: input.threadId,
       requestId: input.requestId,
       behavior: input.behavior,
     });
+    if (!resolved) return { state: "unavailable", reason: "not_found" };
+    const result = resolved.result;
     if (!result.claimed) return { state: "unavailable", reason: "not_found" };
-    if (result.state === "applied" || result.state === "denied") {
-      appendDecision(DATA_DIR, {
-        threadId: input.threadId,
-        requestId: input.requestId,
-        botId: input.botId,
-        ...(input.botName ? { botName: input.botName } : {}),
-        tool: "update_model",
-        summary: card?.subtitle ?? "",
-        decision: result.state === "applied" ? "user-approved" : "user-denied",
-        source: "user",
-      });
-    }
-    if (result.state === "applied") {
-      const target = store.bot(result.targetBotId);
-      if (target) broadcast({ kind: "bot", bot: wireBot(target) });
-      return { state: "resolved", verdict: "applied" };
-    }
+    if (result.state === "applied") return { state: "resolved", verdict: "applied" };
     if (result.state === "denied") return { state: "resolved", verdict: "denied" };
     if (result.state === "already_settled") return { state: "resolved", verdict: "already" };
     if (result.state === "invalid") return { state: "unavailable", reason: "invalid" };
@@ -9898,6 +9885,113 @@ const modelRequests = new ModelRequestService({
   validateModel: validateModelProposal,
   driverCapabilities: driverCapabilitiesFor,
 });
+type ModelResumeEntry = { request: ModelRequestCardData; messageId: string; outcome: "applied" | "denied"; generation: number };
+const pendingModelResumes = new Map<string, ModelResumeEntry>();
+const modelResumeGenerations = new Map<string, number>();
+function cancelModelResumesForThread(threadId: string): void {
+  modelResumeGenerations.set(threadId, (modelResumeGenerations.get(threadId) ?? 0) + 1);
+  for (const [key, entry] of pendingModelResumes) {
+    if (entry.request.threadId === threadId) pendingModelResumes.delete(key);
+  }
+}
+function dispatchModelResume(entry: ModelResumeEntry): void {
+  const { request, messageId, outcome } = entry;
+  const cancelled = () => entry.generation !== (modelResumeGenerations.get(request.threadId) ?? 0);
+  if (cancelled()) return;
+  const owner = connectorThread(request.botId, request.threadId);
+  const message = store.messagesFor(request.threadId).find((item) => item.id === messageId);
+  if (!owner || !message?.card?.modelRequest) return;
+  if (!canAdmitDirectTurn(request.botId, request.threadId)) {
+    pendingModelResumes.set(request.requestId, entry);
+    return;
+  }
+  const change = `${request.selection.instanceId}/${request.selection.model}`;
+  const prompt = outcome === "applied"
+    ? `Relay model card decision ${request.requestId}: the person confirmed changing @${request.targetName}'s default model to ${change}. It has been applied. Continue the user's already requested work without asking for another confirmation; do not repeat this model change.`
+    : `Relay model card decision ${request.requestId}: the person cancelled changing @${request.targetName}'s default model to ${change}. It was not applied. Do not continue as though it were; tell the user plainly and stop.`;
+  const failed = (error: string) => {
+    if (cancelled()) return;
+    const current = store.messagesFor(request.threadId).find((item) => item.id === messageId);
+    if (current?.card) store.patchMessage(request.threadId, messageId, { card: { ...current.card, held: `The decision was recorded, but the bot could not continue: ${redactSecretsInText(error).slice(0, 300)}` } });
+  };
+  if (owner.group) {
+    const groupId = owner.group.id;
+    const operation = beginGroupTurnOperation(groupId, request.threadId, [request.botId]);
+    const previous = groupQueues.get(groupId) ?? Promise.resolve();
+    const next = previous.then(async () => {
+      if (operation.cancelled || cancelled()) return;
+      const current = connectorThread(request.botId, request.threadId);
+      if (!current?.group) return;
+      if (current.bot.busy) { pendingModelResumes.set(request.requestId, entry); return; }
+      await runGroupMemberTurn(groupId, request.threadId, request.botId, 0, new Set(), prompt, failed,
+        () => operation.cancelled, () => groupProviderHandshakeStarted(operation), () => groupProviderHandshakeSettled(operation));
+    });
+    groupQueues.set(groupId, next.finally(() => finishGroupTurnOperation(groupId, operation)).catch((error) => failed(error instanceof Error ? error.message : String(error))));
+    return;
+  }
+  void startTurn(request.botId, prompt, { threadId: request.threadId, cardContinuation: true,
+    requestMessageId: requestSourceForCard(store.messagesFor(request.threadId), messageId), onDispatchError: failed }).catch((error) => {
+    if (cancelled()) return;
+    if (isTurnAdmissionBlocked(error)) pendingModelResumes.set(request.requestId, entry);
+    else failed(error instanceof Error ? error.message : String(error));
+  });
+}
+function drainModelResumes(): void {
+  for (const [key, entry] of pendingModelResumes) {
+    if (!canAdmitDirectTurn(entry.request.botId, entry.request.threadId)) continue;
+    pendingModelResumes.delete(key);
+    dispatchModelResume(entry);
+  }
+}
+function resumeModelCardAfterDecision(messageId: string, threadId: string, outcome: "applied" | "denied"): void {
+  const current = store.messagesFor(threadId).find((item) => item.id === messageId);
+  const request = current?.card?.modelRequest;
+  if (!current?.card || !request || request.resumed) return;
+  store.patchMessage(threadId, messageId, { card: { ...current.card, modelRequest: { ...request, resumed: true } } });
+  dispatchModelResume({ request, messageId, outcome, generation: modelResumeGenerations.get(request.threadId) ?? 0 });
+}
+function recoverUnresumedModelCards(): void {
+  const seen = new Set<string>();
+  const pending: Array<{ messageId: string; threadId: string; outcome: "applied" | "denied" }> = [];
+  for (const bot of store.bots) {
+    for (const threadId of [bot.threadId, ...store.tasks(bot.id).map((task) => task.threadId)]) {
+      if (!threadId || seen.has(threadId)) continue;
+      seen.add(threadId);
+      for (const message of store.messagesFor(threadId)) {
+        const card = message.card;
+        const request = card?.modelRequest;
+        if (!card || !request || request.resumed || request.appliedAt === undefined || card.dismissed || !card.answered) continue;
+        if (card.answered === "allow" || card.answered === "deny") {
+          pending.push({ messageId: message.id, threadId, outcome: card.answered === "allow" ? "applied" : "denied" });
+        }
+      }
+    }
+  }
+  for (const item of pending) resumeModelCardAfterDecision(item.messageId, item.threadId, item.outcome);
+}
+function resolveModelRequestCard(args: { botId: string; botName?: string; threadId: string; requestId: string; behavior: string }) {
+  const message = store.messagesFor(args.threadId).find(
+    (item) => item.card?.requestId === args.requestId && item.card.modelRequest,
+  );
+  const card = message?.card;
+  if (!message || !card?.modelRequest) return undefined;
+  const result = modelRequests.resolve(args);
+  if (!result.claimed) return { result, messageId: message.id, card };
+  if (result.state === "applied" || result.state === "denied") {
+    appendDecision(DATA_DIR, {
+      threadId: args.threadId, requestId: args.requestId, botId: args.botId,
+      ...(args.botName ? { botName: args.botName } : {}),
+      tool: "update_model", summary: card.subtitle,
+      decision: result.state === "applied" ? "user-approved" : "user-denied", source: "user",
+    });
+    if (result.state === "applied") {
+      const target = store.bot(result.targetBotId);
+      if (target) broadcast({ kind: "bot", bot: wireBot(target) });
+    }
+    resumeModelCardAfterDecision(message.id, args.threadId, result.state);
+  }
+  return { result, messageId: message.id, card };
+}
 const tighteningRequests = new TighteningRequestService({
   store,
   autoApply: fullAccessForSource,
@@ -9966,6 +10060,7 @@ function cancelTeamSetupResumesForThread(threadId: string): void {
   for (const [key, entry] of pendingTeamSetupResumes) {
     if (entry.request.threadId === threadId) pendingTeamSetupResumes.delete(key);
   }
+  cancelModelResumesForThread(threadId);
 }
 function dispatchTeamSetupResume(entry: TeamSetupResumeEntry): void {
   const { request, messageId } = entry;
@@ -10012,6 +10107,7 @@ function drainTeamSetupResumes(): void {
     pendingTeamSetupResumes.delete(key);
     dispatchTeamSetupResume(entry);
   }
+  drainModelResumes();
 }
 async function resolveAndSendTeamSetup(res: ServerResponse, args: { botId: string; threadId: string; requestId: string; behavior: string }, ownerReview: boolean): Promise<boolean> {
   const card = store.messagesFor(args.threadId).find((item) => item.card?.requestId === args.requestId && item.card.teamSetupRequest)?.card;
@@ -10200,22 +10296,11 @@ function resolveAndSendModel(
   res: ServerResponse,
   args: { botId: string; botName?: string; threadId: string; requestId: string; behavior: string },
 ): boolean {
-  const card = store.messagesFor(args.threadId).find(
-    (message) => message.card?.requestId === args.requestId && message.card.modelRequest,
-  )?.card;
-  if (!card) return false;
-  const result = modelRequests.resolve(args);
+  const resolved = resolveModelRequestCard(args);
+  if (!resolved) return false;
+  const result = resolved.result;
   if (!result.claimed) return false;
-  if (result.state === "applied" || result.state === "denied") {
-    appendDecision(DATA_DIR, {
-      threadId: args.threadId, requestId: args.requestId, botId: args.botId, botName: args.botName,
-      tool: "update_model", summary: card.subtitle,
-      decision: result.state === "applied" ? "user-approved" : "user-denied", source: "user",
-    });
-  }
   if (result.state === "applied") {
-    const target = store.bot(result.targetBotId);
-    if (target) broadcast({ kind: "bot", bot: wireBot(target) });
     json(res, 200, {
       ok: true, outcome: "allowed-once",
       ...(result.settlementPending ? { settlementPending: true, message: result.message } : {}),
@@ -22082,6 +22167,7 @@ server.listen(PORT, "127.0.0.1", () => {
       relayResultForTask(task, { failureReason: "interrupted by a server restart before a result arrived", requireTerminal: true });
     }
   }
+  recoverUnresumedModelCards();
   setInterval(expireDelegationsNow, DELEGATION_SWEEP_MS).unref();
 });
 

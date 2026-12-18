@@ -21,4 +21,6 @@ export interface ModelRequestCardData {
   selection: ModelSelection;
   before: ModelSelection;
   appliedAt?: number;
+  /** Whether the proposer has been woken once with the decision. */
+  resumed?: boolean;
 }

@@ -5740,6 +5740,64 @@ describe("harness HTTP API", () => {
     }
   });
 
+  it("resumes the proposing bot once after a default-model card is confirmed", async () => {
+    const chief = (await api("POST", "/api/bots", { name: "Clive" })).body.bot;
+    const scout = (await api("POST", "/api/bots", { name: "Scout" })).body.bot;
+    try {
+      expect((await api("PATCH", `/api/bots/${chief.id}`, { chiefOfStaff: true })).status).toBe(200);
+      expect((await api("PATCH", `/api/bots/${scout.id}`, {
+        modelSelection: { instanceId: "claude", model: "claude-haiku-5-5" },
+      })).status).toBe(200);
+      const token = await mintTestCapability(BASE, chief.id, chief.threadId);
+      rmSync(fakeClaudeDump, { force: true });
+      const response = await fetch(`${BASE}/api/internal/model-requests`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          fromBotId: chief.id,
+          fromThreadId: chief.threadId,
+          forBotId: scout.id,
+          modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
+          reason: "you asked to run the work on Sonnet",
+        }),
+      });
+      expect(response.status).toBe(201);
+      const proposed = z.object({ requestId: z.string() }).parse(await response.json());
+      const initial = (await api("GET", "/api/bots")).body;
+      const card = initial.bots
+        .find((candidate: { id: string }) => candidate.id === chief.id)
+        ?.messages.find((message: { card?: { requestId?: string } }) => message.card?.requestId === proposed.requestId);
+      expect(card?.card).toMatchObject({ proposal: "model", tool: "update_model" });
+
+      const confirmed = await api("POST", `/api/threads/${chief.threadId}/respond`, {
+        requestId: proposed.requestId,
+        behavior: "allow",
+      });
+      expect(confirmed.status).toBe(200);
+      const dump = await readJsonFileWhenReady<{ prompt?: unknown }>(fakeClaudeDump, 15_000);
+      expect(JSON.stringify(dump.prompt)).toContain(`Relay model card decision ${proposed.requestId}`);
+      expect(JSON.stringify(dump.prompt)).toContain("Continue the user's already requested work");
+      const after = (await api("GET", "/api/bots")).body.bots;
+      expect(after.find((candidate: { id: string }) => candidate.id === scout.id).modelSelection)
+        .toMatchObject({ instanceId: "claude", model: "claude-sonnet-5" });
+      const settledCard = after.find((candidate: { id: string }) => candidate.id === chief.id)
+        ?.messages.find((message: { card?: { requestId?: string } }) => message.card?.requestId === proposed.requestId);
+      expect(settledCard?.card.modelRequest).toMatchObject({ resumed: true });
+
+      // A repeated click is already settled and must not wake the proposer again.
+      const duplicate = await api("POST", `/api/threads/${chief.threadId}/respond`, {
+        requestId: proposed.requestId,
+        behavior: "allow",
+      });
+      expect(duplicate.status).toBe(200);
+      expect(duplicate.body).toMatchObject({ alreadySettled: true });
+    } finally {
+      await api("POST", `/api/bots/${chief.id}/interrupt`);
+      await api("DELETE", `/api/bots/${chief.id}`);
+      await api("DELETE", `/api/bots/${scout.id}`);
+    }
+  });
+
   it("keeps a proposed tightening inert until confirmed, fails closed when loosened, and never leaks the receipt", async () => {
     const bot = (await api("POST", "/api/bots", { name: "Scout" })).body.bot;
     try {
