@@ -406,7 +406,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     delete process.env.FAKE_CLAUDE_TEXT_HANG;
     delete process.env.ANTHROPIC_API_KEY;
     delete process.env.XAI_API_KEY;
-    delete process.env.COMPOSIO_API_KEY;
+    delete process.env.RELAY_JEV_API_KEY;
     delete process.env.OPENCODE_API_KEY;
     for (const name of Object.keys(CONTROL_PLANE_FIXTURE)) delete process.env[name];
     delete process.env.RELAY_CLAUDE_SESSION_IDLE_MS;
@@ -2668,7 +2668,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await create(undefined, { CLAUDE_CONFIG_DIR: instanceConfigDir });
     const dump = join(scratch, "generate-text-env.json");
     process.env.FAKE_CLAUDE_DUMP = dump;
-    const names = ["XAI_API_KEY", "COMPOSIO_API_KEY", "OPENCODE_API_KEY"] as const;
+    const names = ["XAI_API_KEY", "RELAY_JEV_API_KEY", "OPENCODE_API_KEY"] as const;
     for (const name of names) process.env[name] = `${name}-must-not-leak`;
 
     await expect(instance.generateText?.("summarize safely")).resolves.toBe("fake generated text");
