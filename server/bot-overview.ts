@@ -23,10 +23,9 @@ export interface BotOverview {
   setup: SetupStep[];
 }
 
-/** One service's tool grants as a client should summarize them. Mirrors the
- * levels the web grant editor already renders (connector-grants.ts): "all"
- * is a whole-service wildcard, "partial" is an exact list whose size is
- * toolCount, "none" is a service granted nothing. */
+/** One service's tool grants as a client should summarize them. "all" is a
+ * whole-service wildcard, "partial" is an exact list whose size is toolCount,
+ * "none" is a service granted nothing. */
 export interface BotOverviewGrant {
   slug: string;
   level: "all" | "partial" | "none";

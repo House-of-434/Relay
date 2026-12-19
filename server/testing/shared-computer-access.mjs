@@ -35,7 +35,7 @@ export function personalSecretPaths(home) {
 
 /** The computer-control tools a lent screen offers, and the arguments each
  * accepts: observing windows and operating apps the way a person at the
- * keyboard would (electron/lent-screen-tools.mjs). */
+ * keyboard would (lent-screen-tools.mjs). */
 export { LENT_SCREEN_TOOLS } from "./lent-screen-tools.mjs";
 
 /** Any component named .git, compared the way a case-folding, Unicode-
