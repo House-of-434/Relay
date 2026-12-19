@@ -4,12 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSettingsSection } from "@/state/store";
 import { SettingsModal } from "./SettingsModal";
 
-// #950: a packaged desktop build never surfaced a way to mint a session
-// pairing code, so MCP clients (and a second desktop app) had no path to
-// one. ServerPairingCard was gated on `!window.ogb`, hiding it from every
-// desktop instance instead of only the ones that don't own the server
-// being paired against. MOCA-84 then found the remote-client case needs it
-// too. These tests pin the card as always offered; the server decides who may act.
+// The server decides who may act, so these tests pin the pairing card as
+// offered in Settings → Remote access.
 const fixture = vi.hoisted(() => ({ section: "companion" as AppSettingsSection }));
 vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({ capabilities: {} }) }));
 
@@ -34,7 +30,7 @@ afterEach(() => {
 const render = () => renderToStaticMarkup(createElement(SettingsModal));
 
 describe("Settings → Remote access: server pairing card visibility", () => {
-  it("is offered on a hosted server reached from a browser (no window.ogb)", () => {
+  it("is offered on a hosted server reached from a browser", () => {
     vi.stubGlobal("window", {});
     expect(render()).toContain("SERVER_PAIRING_CARD_MARKER");
   });

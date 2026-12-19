@@ -16,7 +16,6 @@ import { brand } from "../lib/brand";
 
 export function NoEngines() {
   const { state, refreshInstances } = useStore();
-  const remoteClient = window.ogb?.remoteClient?.active === true;
   const [rechecking, setRechecking] = useState(false);
   const recheck = async () => {
     setRechecking(true);
@@ -26,22 +25,6 @@ export function NoEngines() {
       setRechecking(false);
     }
   };
-
-  if (remoteClient) {
-    return (
-      <main className="flex h-full min-w-0 flex-1 items-center justify-center bg-app px-6">
-        <div className="max-w-[520px] rounded-2xl border border-hairline/40 bg-card p-6 text-center">
-          <h1 className="text-[20px] font-semibold text-ink">The host needs an agent engine</h1>
-          <p className="mt-2 text-[13.5px] leading-relaxed text-ink-secondary">
-            Configure Claude, ACP, or another supported engine in Relay on the host computer, then return here.
-          </p>
-          <button onClick={() => void recheck()} disabled={rechecking} className="mt-5 rounded-lg bg-raised px-3 py-2 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-60">
-            {rechecking ? "Checking…" : "Check again"}
-          </button>
-        </div>
-      </main>
-    );
-  }
 
   // Only things you actually install belong on a "get started" screen. The
   // Boat cloud runner also reports unavailable here, but it's configured with

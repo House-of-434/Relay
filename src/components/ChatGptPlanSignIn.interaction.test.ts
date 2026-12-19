@@ -42,7 +42,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2030-01-01T00:00:00.000Z"));
   vi.clearAllMocks();
   fixture.values = [];
-  vi.stubGlobal("window", { setTimeout, clearTimeout, ogb: { openExternal: fixture.openExternal } });
+  vi.stubGlobal("window", { setTimeout, clearTimeout, open: fixture.openExternal });
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -54,7 +54,7 @@ it("starts only on request, opens the official page, and refreshes models after 
   click();
   await flush();
   expect(fixture.api).toHaveBeenCalledWith("/api/instances/chatgpt/auth/start", { method: "POST" });
-  expect(fixture.openExternal).toHaveBeenCalledWith(waiting.authorizationUrl);
+  expect(fixture.openExternal).toHaveBeenCalledWith(waiting.authorizationUrl, "_blank", "noopener,noreferrer");
   render();
   const cleanup = fixture.effects[0]!();
   await vi.advanceTimersByTimeAsync(2_000);

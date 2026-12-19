@@ -1,5 +1,5 @@
 import { createContext, useContext, type CSSProperties, type ReactNode } from "react";
-import { initialDesktopCapabilities } from "@/lib/desktop";
+import { initialDesktopCapabilities, type DesktopCapabilities } from "@/lib/desktop";
 
 type DesktopState = {
   capabilities: DesktopCapabilities;

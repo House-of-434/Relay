@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { launchVerificationServer, runControlOmb } from "../scripts/control-relay.ts";
+import { launchVerificationServer, runControlRelay } from "../scripts/control-relay.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 it("confirms alert proposals and expires stale cards in an isolated conversation", async () => {
@@ -22,7 +22,7 @@ it("confirms alert proposals and expires stale cards in an isolated conversation
     return result;
   };
   const control = async (...args: string[]) => {
-    const result = await runControlOmb([...args, "--url", fixture.info.url]) as any;
+    const result = await runControlRelay([...args, "--url", fixture.info.url]) as any;
     evidence.push({ command: args, result });
     return result;
   };

@@ -128,7 +128,7 @@ export interface PairingCode {
   label: string;
   createdAt: number;
   expiresAt: number;
-  /** A browser sign-in (an Relay Cloud page's "Use in your browser"): only a
+  /** A browser sign-in (a Relay Cloud page's "Use in your browser"): only a
    * browser sign-in redeems it, only by its credential, and a browser sign-in
    * redeems no other window. */
   browser?: true;

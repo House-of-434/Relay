@@ -2,7 +2,7 @@ import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-relay.ts";
+import { launchVerificationServer, runControlRelay, type VerificationServer } from "../scripts/control-relay.ts";
 import { DELEGATION_WAKE_MAX_PER_WINDOW } from "./delegations.ts";
 
 describe("routine delegation through the isolated harness", () => {
@@ -20,7 +20,7 @@ describe("routine delegation through the isolated harness", () => {
     if (method !== "GET") evidence.push({ method, path, body, status: response.status });
     return value;
   };
-  const control = (args: string[]) => runControlOmb([...args, "--url", fixture.info.url]);
+  const control = (args: string[]) => runControlRelay([...args, "--url", fixture.info.url]);
   const file = (threadId: string, extension: string) => join(fixture.info.dataDir, `${threadId}.${extension}`);
   const finish = (threadId: string) => writeFileSync(file(threadId, "gate"), "finish isolated turn");
   const dump = async (threadId: string) => {

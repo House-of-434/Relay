@@ -35,8 +35,7 @@ vi.mock("@/state/store", async (original) => {
   return { ...actual, useStore: () => ({ state: { ...actual.initialState, bots: avatarBots, groups: [avatarGroup] }, dispatch: vi.fn() }) };
 });
 // This file renders to a string with no DOM, so the module is replaced
-// whole rather than spread over: its context default reads window.ogb at
-// import time. An empty caption chrome is the non-Windows layout.
+// whole rather than spread over. An empty caption chrome is the website layout.
 vi.mock("./DesktopCapabilities", () => ({
   useDesktopCapabilities: () => ({ capabilities: { dictation: { available: false } } }),
   useCaptionChrome: () => ({}),
@@ -45,7 +44,7 @@ vi.mock("react-dom", async (original) => ({ ...await original<object>(), createP
 import { GroupView, RoomToolChip } from "./GroupView";
 import { UsageSection } from "./UsageSection";
 const render = (component: Parameters<typeof renderToStaticMarkup>[0]) => {
-  vi.stubGlobal("window", { ogb: undefined });
+  vi.stubGlobal("window", {});
   vi.stubGlobal("document", { body: {} });
   return renderToStaticMarkup(component);
 };

@@ -1,7 +1,7 @@
-// Entry point of the OMB Cloud Pro home image (deploy/fly/Dockerfile).
+// Entry point of the Relay Cloud Pro home image (deploy/fly/Dockerfile).
 //
 // Starts as root only to hand a fresh Fly volume (mounted root-owned at
-// /data) to the unprivileged `maus` user, then drops privileges for good
+// /data) to the unprivileged `relay` user, then drops privileges for good
 // and runs two children: the Relay server on 127.0.0.1:8799 (and its
 // webhook receiver on :8800) and the Caddy edge on 0.0.0.0:8080. The edge is
 // the only listener the network can reach, and it always forwards with

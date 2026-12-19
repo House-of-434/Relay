@@ -1,4 +1,5 @@
 import { api, persistBotUpdate, type Bot } from "@/state/store";
+type ApprovalBridge = NonNullable<Parameters<typeof persistBotUpdate>[4]>;
 import type { Routine } from "./routines";
 import type { BotCreationDraft } from "./bot-creation-draft";
 import { imageAttachmentFromFile } from "./composer-attachments";
@@ -23,7 +24,7 @@ export async function createConfiguredBot(
   draft: BotCreationDraft,
   request: typeof api = api,
   update: typeof persistBotUpdate = persistBotUpdate,
-  approvals = typeof window === "undefined" ? undefined : window.ogb?.approvals,
+  approvals: ApprovalBridge | undefined = undefined,
   visibility?: BotVisibility,
 ): Promise<{ bot: Bot; warnings: string[] }> {
   const template = await preparedBotTemplate(draft);

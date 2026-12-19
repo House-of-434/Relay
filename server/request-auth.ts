@@ -86,7 +86,7 @@ export function resolveLoopbackTrust(input: {
   const raw = (input.env ?? process.env).RELAY_LOOPBACK_TRUST;
   const requested = raw?.trim().toLowerCase();
   if (input.cloudHome) {
-    return { trust: "service", reason: "Relay Cloud home", ...(raw !== undefined && requested !== "service" ? { warning: "RELAY_LOOPBACK_TRUST is ignored on an Relay Cloud home: a local request is always a service" } : {}) };
+    return { trust: "service", reason: "Relay Cloud home", ...(raw !== undefined && requested !== "service" ? { warning: "RELAY_LOOPBACK_TRUST is ignored on a Relay Cloud home: a local request is always a service" } : {}) };
   }
   if (input.desktopManaged) {
     return { trust: "owner", reason: "desktop app", ...(raw !== undefined ? { warning: "RELAY_LOOPBACK_TRUST is ignored in the desktop app" } : {}) };

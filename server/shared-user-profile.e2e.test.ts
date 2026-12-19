@@ -1,13 +1,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { launchVerificationServer, runControlOmb } from "../scripts/control-relay.ts";
+import { launchVerificationServer, runControlRelay } from "../scripts/control-relay.ts";
 import type { WireBot } from "../shared/wire.ts";
 import { TEST_OWNER_USER_ID } from "./testing/owner.ts";
 
 it("persists About me per profile owner and includes it in preview, direct and group turns", async () => {
   const fixture = await launchVerificationServer();
-  const control = (...args: string[]) => runControlOmb([...args, "--url", fixture.info.url]);
+  const control = (...args: string[]) => runControlRelay([...args, "--url", fixture.info.url]);
   const api = async <T = { aboutMe: string }>(path: string, method = "GET", body?: unknown, status = 200): Promise<T> => {
     const response = await fetch(fixture.info.url + path, {
       method, headers: { "content-type": "application/json" },

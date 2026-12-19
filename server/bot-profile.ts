@@ -99,9 +99,9 @@ export type BotProfilePatchResult =
   | { ok: false; error: string };
 
 /**
- * The shared validation boundary for profile fields. The desktop's broad bot
- * PATCH passes strict=false; paired clients use strict=true so a future bot
- * field cannot silently become remotely writable.
+ * The shared validation boundary for profile fields. The broad bot PATCH
+ * passes strict=false; paired clients use strict=true so a future bot field
+ * cannot silently become remotely writable.
  *
  * avatarUrl deliberately uses `undefined` as the normalized clear value.
  * Store persistence already omits undefined fields, while wireBot sends null

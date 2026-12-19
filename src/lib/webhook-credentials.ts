@@ -14,7 +14,7 @@ function isCredential(value: unknown): value is WebhookCredential {
 
 /** Private webhook URLs are returned only when created or rotated. Keep that
  * one-time value in this app's local browser storage so changing tabs or
- * relaunching the desktop app does not force a surprise secret rotation. */
+ * relaunching the server does not force a surprise secret rotation. */
 export function loadWebhookCredentials(store: Store): Record<string, WebhookCredential> {
   try {
     const raw = store?.getItem(KEY);

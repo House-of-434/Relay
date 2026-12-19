@@ -10,8 +10,7 @@ type SwitcherProps = {
 };
 const fixture = vi.hoisted(() => ({ switcher: null as SwitcherProps | null }));
 
-// Replaced whole: its context default reads window.ogb at import time. An
-// empty caption chrome is the non-Windows layout.
+// Replaced whole: an empty caption chrome is the website layout.
 vi.mock("./DesktopCapabilities", () => ({
   useDesktopCapabilities: () => ({ capabilities: { dictation: { available: false } } }),
   useCaptionChrome: () => ({}),
@@ -90,7 +89,7 @@ describe("room header", () => {
     // to icons, so it wraps below 48rem. The query lives on the
     // container's child row: a container query never matches the container
     // element itself.
-    vi.stubGlobal("window", { ogb: undefined });
+    vi.stubGlobal("window", {});
     let markup: string;
     try {
       markup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(GroupView, { group: room })));
@@ -115,7 +114,7 @@ describe("room header", () => {
         { threadId: "older", title: "Older", createdAt: 0 },
       ],
     };
-    vi.stubGlobal("window", { ogb: undefined });
+    vi.stubGlobal("window", {});
     try {
       renderToStaticMarkup(createElement(StoreProvider, null, createElement(GroupView, { group })));
     } finally {
@@ -133,7 +132,7 @@ describe("room header", () => {
       ...room,
       tasks: [{ threadId: "room-thread", title: "Current", createdAt: 1 }],
     };
-    vi.stubGlobal("window", { ogb: undefined });
+    vi.stubGlobal("window", {});
     try {
       renderToStaticMarkup(createElement(StoreProvider, null, createElement(GroupView, { group })));
     } finally {

@@ -1,10 +1,9 @@
 // Settings → Decision model. One master switch, the Jev key (write-only:
 // the server reports configured-or-not, never the value), and one switch per
 // thing it decides. Saving a key turns it on; there is no confirm step. The
-// packaged desktop keeps the key in its OS-encrypted store; elsewhere it goes
-// to the server's own 0600 config, like every other workspace key. On a Cloud
-// Pro home Jev is included: it works with no key, there is nothing to clear,
-// and a key pasted here replaces it.
+// key goes to the server's own 0600 config, like every other workspace key.
+// On a Cloud Pro home Jev is included: it works with no key, there is nothing
+// to clear, and a key pasted here replaces it.
 import { useState } from "react";
 import { Check, ExternalLink, Loader2 } from "lucide-react";
 import { api, useStore, type ConfigStatus } from "@/state/store";
@@ -88,9 +87,7 @@ export function DecisionModelSettings() {
     setError(null);
     setVerdict(null);
     try {
-      const status = window.ogb?.setCredential
-        ? await window.ogb.setCredential("jevApiKey", draft)
-        : await api<ConfigStatus>("/api/config", { method: "PUT", body: JSON.stringify({ decider: { key: draft } }) });
+      const status = await api<ConfigStatus>("/api/config", { method: "PUT", body: JSON.stringify({ decider: { key: draft } }) });
       applied(status);
       setValue("");
     } catch (cause) {

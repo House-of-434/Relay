@@ -12,7 +12,7 @@ export interface OnboardingStatus {
   version: number;
   reelSeen: boolean;
   hintsSeen: string[];
-  /** OMB Cloud home only: when a bot's turn first finished there. The
+  /** Relay Cloud home only: when a bot's turn first finished there. The
    * server writes it (server/cloud-home.ts firstCloudTurnPatch). */
   firstTurnAt?: string;
 }
@@ -35,13 +35,12 @@ export interface WelcomeViewer {
   /** This session may write the workspace config. Finishing the welcome
    * flow is such a write, and `PUT /api/config` is admin-only. */
   canSave: boolean;
-  /** An OMB Cloud home (docs/cloud-pro.md): its first run is the engine
+  /** A Relay Cloud home (docs/cloud-pro.md): its first run is the engine
    * sign-in, not the welcome flow, which describes the person's computer. */
   cloudHome?: boolean;
 }
 
-/** The desktop app's own window talking to its own server: never hosted,
- * always the owner. Known without asking, so its first run never waits. */
+/** A local owner: never hosted, always allowed to save. */
 export const LOCAL_VIEWER: WelcomeViewer = { hosted: false, canSave: true };
 
 /** A hosted workspace's member. The workspace config is its admins', so no
@@ -92,7 +91,7 @@ export function welcomeDue(
   options: { legacyDone: boolean; hosted?: boolean; canSave?: boolean; cloudHome?: boolean; sharedWorkspace?: boolean },
 ): boolean {
   if (options.cloudHome) return false;
-  // An OMB hosted member belongs to an organisation's own deployment, which
+  // A hosted member belongs to an organisation's own deployment, which
   // still waits for an admin's record. Relay's colleague is not that.
   if (options.hosted && options.canSave !== true) return false;
   const member = options.canSave === false && options.sharedWorkspace === true;
@@ -140,7 +139,7 @@ export interface BeatOptions {
    * already knows so that turning it on is one flag. */
   reel: boolean;
   /** A hosted team workspace: nothing is installed or granted on this
-   * computer, and there is no phone to pair to it. */
+   * computer. */
   hosted?: boolean;
   /** Relay's shared workspace: agent tools and models are centrally configured. */
   sharedWorkspace?: boolean;
@@ -149,8 +148,8 @@ export interface BeatOptions {
 /** Beats in order for this session. The exit beat is always last so the
  * seeded bot is named even when everything else was skipped. A hosted
  * workspace gets a greeting and the bot: its organisation assigns the models,
- * and the reel, engines and phone beats all describe this
- * computer, which a hosted workspace is not. A shared workspace gets the
+ * and the reel and engines beats describe this computer, which a hosted
+ * workspace is not. A shared workspace gets the
  * greeting and then the roster it was provisioned with, which is the one thing
  * worth walking through before the first message. */
 export function beatsFor(options: BeatOptions): BeatId[] {
@@ -223,52 +222,26 @@ export function agentRoster(
     }));
 }
 
-// ── engines and organisation sign-in ───────────────────────────────────
-
-/** The Admin portal the welcome flow signs in to. Another address is an
- * advanced choice made in Settings → Organisation, never here. */
-
-/** The organisation sign-in bridge, when this window may offer it. Only the
- * packaged local desktop has one; a desktop acting as a remote client of
- * another server, a browser and a hosted workspace never do. */
-export function organisationSignIn<Bridge>(
-  ogb: { organization?: Bridge; remoteClient?: { active?: boolean } } | undefined,
-  options: { hosted: boolean },
-): Bridge | undefined {
-  if (options.hosted || !ogb || ogb.remoteClient?.active === true) return undefined;
-  return ogb.organization;
-}
-
-/** How many models the organisation approved for this computer. */
-export function companyModelCount(state: { providers?: Array<{ configured: boolean; models: string[] }> } | null): number {
-  return (state?.providers ?? []).reduce((total, provider) => total + (provider.configured ? provider.models.length : 0), 0);
-}
+// ── engines ────────────────────────────────────────────────────────────
 
 interface SummaryInstance {
   install?: unknown;
-  /** Set on Company instances: the organisation this desktop signed in to. */
-  managed?: unknown;
 }
 
-/** What the engines beat counts. Personal engines are the rows; Company
- * instances have nothing to install and are not rows, but one that is signed
- * in means bots can run, so an employee with only company models has nothing
- * left to set up. `company` is off wherever organisation sign-in is not
- * offered, which keeps those counts exactly as they were. */
+/** What the engines beat counts: installable engines split into ready rows
+ * and setup rows, and whether any engine can run. */
 export function engineSummary<Instance extends SummaryInstance>(
   instances: readonly Instance[],
   ready: (instance: Instance) => boolean,
-  options: { company: boolean },
-): { ready: Instance[]; setup: Instance[]; company: number; allReady: boolean } {
+): { ready: Instance[]; setup: Instance[]; allReady: boolean } {
   const engines = instances.filter((instance) => instance.install);
-  const personal = engines.filter(ready);
+  const readyEngines = engines.filter(ready);
   const setup = engines.filter((instance) => !ready(instance));
-  const company = options.company ? instances.filter((instance) => instance.managed && ready(instance)).length : 0;
-  return { ready: personal, setup, company, allReady: company > 0 || (personal.length > 0 && setup.length === 0) };
+  return { ready: readyEngines, setup, allReady: readyEngines.length > 0 && setup.length === 0 };
 }
 
 /** Whether a Cloud home shows its engine sign-in in place of a chat: the
- * person connected from the desktop app (an admin session), and nothing there
+ * person's connected Cloud session (an admin session), and nothing there
  * can run a bot yet. The default bot then shows the sign-in card rather than
  * failing its first turn. Like the no-engines screen, this waits for the
  * first /api/instances answer rather than flashing on a guess. */

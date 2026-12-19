@@ -379,7 +379,7 @@ const support = (loadCatalog: OpenCodeCatalogLoader): AcpSupport => ({
     // Scope native permissions to this child, not the user's OpenCode config.
     // A wildcard alone leaves OpenCode's more-specific external-directory and
     // read rules in place. Replace the built-in rules as well, including path
-    // maps, so Full means the same thing inside the provider and in OMB.
+    // maps, so Full means the same thing inside the provider and in Relay.
     env.OPENCODE_PERMISSION = JSON.stringify(Object.fromEntries([
       "*", "external_directory", "read", "edit", "bash", "glob", "grep",
       "list", "task", "lsp", "skill", "webfetch", "websearch", "codesearch",

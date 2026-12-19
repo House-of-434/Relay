@@ -1,10 +1,9 @@
-// Stage a pinned Cloudflare Tunnel connector for every desktop architecture
-// electron-builder will package on this host. Pass --current for development
-// or self-hosting to stage only the platform and architecture running this
-// script. The release asset is verified before extraction and the executable
-// is verified again on every reuse.
-// Nothing is installed globally and cloudflared's own updater stays disabled;
-// Relay updates this dependency with an ordinary reviewed app release.
+// Stage a pinned Cloudflare Tunnel connector for this host's platform and
+// architecture. Pass --current for development or self-hosting to stage only
+// the platform and architecture running this script. The release asset is
+// verified before extraction and the executable is verified again on every
+// reuse. Nothing is installed globally and cloudflared's own updater stays
+// disabled; Relay updates this dependency with an ordinary reviewed release.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -58,7 +57,7 @@ export const CLOUDFLARED_ASSETS = Object.freeze({
 });
 
 export function targetsForHost(platform) {
-  // Desktop package targets only. Self-hosted installs use --current instead.
+  // All architecture targets for a platform; self-hosted installs use --current instead.
   if (platform === "darwin") return ["darwin-arm64", "darwin-x64"];
   if (platform === "linux") return ["linux-x64"];
   if (platform === "win32") return ["win32-x64"];
@@ -113,11 +112,10 @@ export function verifySha256(value, expected, label = "cloudflared asset") {
 
 const executableName = (target) => (target.startsWith("win32-") ? "cloudflared.exe" : "cloudflared");
 
-/** Identify the exact desktop target from the executable header without
- * invoking untrusted bytes. cloudflared's release checksums are verified
- * before this helper is used, but keeping architecture validation separate
- * prevents a correctly checksummed asset from being staged into the wrong
- * electron-builder resource directory. */
+/** Identify the exact target from the executable header without invoking
+ * untrusted bytes. cloudflared's release checksums are verified before this
+ * helper is used, but keeping architecture validation separate prevents a
+ * correctly checksummed asset from being staged into the wrong directory. */
 export function executableTarget(value) {
   const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value);
 
@@ -258,7 +256,7 @@ async function stageTarget(root, target) {
     return;
   }
 
-  const scratch = mkdtempSync(join(tmpdir(), `openmaus-cloudflared-${target}-`));
+  const scratch = mkdtempSync(join(tmpdir(), `Relay Cloudflared-${target}-`));
   try {
     const payload = await releaseBytes(asset);
     verifySha256(payload, asset.sha256, asset.name);

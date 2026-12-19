@@ -161,7 +161,7 @@ describe("CLI startup lifecycle", () => {
     expect(mocks.cleanupTunnelOrigin).toHaveBeenCalledOnce();
   });
 
-  it("reopens a matching desktop workspace even when its server PID differs from the lease owner", async () => {
+  it("reopens a matching workspace even when its server PID differs from the lease owner", async () => {
     writeFileSync(join(dataDir, "environment-id"), workspaceId);
     writeFileSync(join(dataDir, "relay-server.lease"), JSON.stringify({
       version: 1, pid: process.pid, host: hostname(), token: workspaceId, createdAt: Date.now(),

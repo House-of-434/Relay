@@ -4,7 +4,7 @@
 // default responder; @mentions override that routing.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { activeLocale, t } from "@/lib/i18n";
-import { ArrowDown, Check, ChevronDown, ChevronRight, Folder, FolderOpen, Loader2, Pin, Plus } from "lucide-react";
+import { ArrowDown, Check, ChevronDown, ChevronRight, Folder, Loader2, Pin, Plus } from "lucide-react";
 import {
   api,
   useStore,
@@ -31,7 +31,6 @@ import { ThreadSwitcher } from "./ThreadSwitcher";
 import { GroupUsageChip } from "./GroupUsageChip";
 import { ReplyQuote } from "./ReplyQuote";
 import { ReplyIcon } from "./ReplyIcon";
-import { ConnectorCard } from "./ConnectorCard";
 import { TakeoverCard } from "./TakeoverCard";
 import { hasRoutineExecutionTask, RoutineRunCard } from "./RoutineRunCard";
 import { GoalRunCard } from "./GoalRunCard";
@@ -205,8 +204,6 @@ export const Transcript = memo(function Transcript({
           // one of those questions, and answers in its own card.
           m.kind === "takeover" && m.takeover && m.from?.botId ? (
             <TakeoverCard botId={m.from.botId} threadId={group.threadId} message={m} />
-          ) : m.kind === "connector" && m.connector && m.from?.botId ? (
-            <ConnectorCard botId={m.from.botId} threadId={group.threadId} message={m} />
           ) : m.kind === "options" && m.card?.requestId && m.card.questionRequest ? (
             <div className="flex justify-start">
               <QuestionCard threadId={group.threadId} message={m} />
@@ -421,7 +418,6 @@ function RoomWorkingFolder({ group }: { group: Group }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const canPick = Boolean(window.ogb?.pickFolder);
   const pinned = group.pinnedCwd; // undefined = not yet, null = each bot's own, string = folder
   const locked = pinned !== undefined;
   const shownCwd = locked ? (pinned ?? undefined) : group.cwd;
@@ -438,11 +434,6 @@ function RoomWorkingFolder({ group }: { group: Group }) {
       setSaving(false);
     }
   };
-  const pick = async () => {
-    const chosen = await window.ogb?.pickFolder?.(group.cwd);
-    if (chosen) void save(chosen);
-  };
-
   return (
     <div className="rounded-xl bg-card p-4">
       <div className="text-[15px] font-medium text-ink">{t("room.folder.title")}</div>
@@ -455,20 +446,6 @@ function RoomWorkingFolder({ group }: { group: Group }) {
           <div className="mt-2 text-[12px] text-ink-secondary">
             {t("room.folder.locked")}
           </div>
-        </div>
-      ) : canPick ? (
-        <div className="mt-3 flex items-center gap-2">
-          <div className="min-w-0 flex-1 truncate rounded-lg border border-hairline/40 bg-inset px-3 py-2 font-mono text-[12.5px] text-ink" title={group.cwd}>
-            {group.cwd ? shortPath(group.cwd, home) : <span className="text-ink-secondary">{t("room.folder.own")}</span>}
-          </div>
-          <button onClick={() => void pick()} disabled={saving} className="flex shrink-0 items-center gap-1.5 rounded-lg bg-raised px-3 py-2 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-50">
-            <FolderOpen size={14} /> {t("room.folder.choose")}
-          </button>
-          {group.cwd && (
-            <button onClick={() => void save(null)} disabled={saving} className="shrink-0 rounded-lg px-2 py-2 text-[13px] text-ink-secondary hover:text-ink disabled:opacity-50">
-              {t("keys.clear")}
-            </button>
-          )}
         </div>
       ) : (
         <form
@@ -638,11 +615,6 @@ function RoomSetup({ group, members }: { group: Group; members: Bot[] }) {
     }
   };
 
-  const pickFolder = async () => {
-    const chosen = await window.ogb?.pickFolder?.(folder || group.cwd);
-    if (chosen) setFolder(chosen);
-  };
-
   return (
     <section
       data-testid="room-setup"
@@ -677,16 +649,6 @@ function RoomSetup({ group, members }: { group: Group; members: Bot[] }) {
               placeholder={t("room.folder.own")}
               className="min-w-0 flex-1 rounded-xl border border-hairline/50 bg-inset px-3 py-2.5 font-mono text-[12.5px] text-ink placeholder:text-ink-secondary focus:border-accent focus:outline-none"
             />
-            {window.ogb?.pickFolder && (
-              <button
-                type="button"
-                onClick={() => void pickFolder()}
-                disabled={saving}
-                className="flex shrink-0 items-center gap-1.5 rounded-xl border border-hairline/50 bg-raised px-3 py-2 text-[13px] font-medium text-ink hover:bg-raised-hover disabled:opacity-50"
-              >
-                <FolderOpen size={14} /> Choose
-              </button>
-            )}
           </div>
         </label>
 
@@ -915,7 +877,6 @@ export function GroupView({ group }: {
   group: Group;
 }) {
   const { state, dispatch } = useStore();
-  const remoteClient = window.ogb?.remoteClient?.active === true;
   // Same Windows caption handling as ChatView: drag on the header, shift the
   // right-hand controls below the renderer-drawn caption buttons.
   const { dragStyle: headerDragStyle, noDragStyle: headerNoDragStyle, controlsShiftStyle } = useCaptionChrome();
@@ -951,7 +912,7 @@ export function GroupView({ group }: {
     [group.memberIds, state.bots],
   );
   const speaker = members.find((b) => b.id === group.busyBotId);
-  const setupPending = !remoteClient && roomNeedsSetup(group);
+  const setupPending = roomNeedsSetup(group);
 
   // Mascot stays while a member works; the finished reply pops in above it.
   const lastGroupMessage = group.messages.at(-1);
@@ -1176,7 +1137,7 @@ export function GroupView({ group }: {
 
   return (
     <main className="relative flex h-full min-w-0 flex-1 flex-col bg-app">
-      {membersOpen && !remoteClient && !group.dm && (
+      {membersOpen && !group.dm && (
         <ManageMembersPanel group={group} onClose={closeMembers} triggerRef={membersTriggerRef} />
       )}
       {/* Header: static member avatars; a ring + dot marks the working bot. */}
@@ -1227,9 +1188,9 @@ export function GroupView({ group }: {
           style={controlsShiftStyle}
         >
           <GroupUsageChip usage={group.usage} />
-          {!remoteClient && !setupPending && !group.dm && <RoomWorkingFolderChip group={group} onToggle={() => setFolderOpen((open) => !open)} />}
-          {!remoteClient && !setupPending && !group.dm && <DefaultResponderSelect group={group} members={members} />}
-          {group.dm || remoteClient ? (
+          {!setupPending && !group.dm && <RoomWorkingFolderChip group={group} onToggle={() => setFolderOpen((open) => !open)} />}
+          {!setupPending && !group.dm && <DefaultResponderSelect group={group} members={members} />}
+          {group.dm ? (
             memberMauses
           ) : (
             // The roster lives where you already look to see who is in the
@@ -1257,7 +1218,7 @@ export function GroupView({ group }: {
       </div>
 
       {/* An Auto room answers like lead mode while the decision model is off: say so, once. */}
-      {!setupPending && !group.dm && !remoteClient && state.config && group.defaultResponder.kind === "auto" && !jevRoomRoutingOn(state.config) && (
+      {!setupPending && !group.dm && state.config && group.defaultResponder.kind === "auto" && !jevRoomRoutingOn(state.config) && (
         <div className="w-full px-5">
           <p data-testid="room-jev-off" className="mb-1 px-2 text-[12px] text-ink-secondary">
             {t("room.responder.jevOffHint", { name: defaultResponderName(group, members) ?? t("room.responder.leadFallback") })}{" "}
@@ -1295,14 +1256,13 @@ export function GroupView({ group }: {
           </div>
         ) : (
           <button
-            disabled={remoteClient}
-            onClick={() => { if (!remoteClient) setBulletinOpen(true); }}
-            className={cn("mb-1 flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left", !remoteClient && "hover:bg-raised/40")}
+            onClick={() => setBulletinOpen(true)}
+            className="mb-1 flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-raised/40"
             title={t("room.bulletin.title")}
           >
             <Pin size={12} className="shrink-0 text-ink-secondary" />
             <span className={cn("truncate text-[12.5px]", group.bulletin ? "text-ink-secondary" : "text-ink-tertiary")}>
-              {group.bulletin.split("\n")[0] || (remoteClient ? t("room.bulletin.none") : t("room.bulletin.add"))}
+              {group.bulletin.split("\n")[0] || t("room.bulletin.add")}
             </span>
           </button>
         )}

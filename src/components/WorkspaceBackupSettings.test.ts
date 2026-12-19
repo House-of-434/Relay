@@ -45,7 +45,7 @@ async function ready() { fixture.api.mockResolvedValueOnce({ busy: false }); ren
 describe("Settings full backups", () => {
   it("shows a native file input, password fields and validated summary with warnings", () => {
     const html = render().html;
-    expect(html).toContain('type="file" accept=".ombbackup"');
+    expect(html).toContain('type="file" accept=".relaybackup"');
     expect(html.match(/type="password"/g)).toHaveLength(3);
     expect(html).toContain("remote VM disks");
     expect(html).toContain("Saved account credentials and connections are not included");
@@ -65,7 +65,7 @@ describe("Settings full backups", () => {
     view = render();
     const link = { href: "", download: "", click: vi.fn(), remove: vi.fn() };
     vi.stubGlobal("document", { createElement: () => link, body: { append: vi.fn() } });
-    fixture.api.mockResolvedValueOnce({ id: "download-id", filename: "fixture.ombbackup" });
+    fixture.api.mockResolvedValueOnce({ id: "download-id", filename: "fixture.relaybackup" });
     const form = view.nodes.find((node) => node.type === "form")!;
     submit(form); submit(form); await flush();
     expect(fixture.api).toHaveBeenCalledTimes(2); // one status, one export
@@ -80,7 +80,7 @@ describe("Settings full backups", () => {
 
   it("uploads a raw file, validates it, and requires exact REPLACE with the staged ID", async () => {
     await ready();
-    const file = new File(["encrypted fixture"], "fixture.ombbackup");
+    const file = new File(["encrypted fixture"], "fixture.relaybackup");
     render().nodes.find((node) => node.props.type === "file")!.props.onChange!({ target: { files: [file] } });
     let view = render();
     change(view.nodes.filter((node) => node.props.type === "password")[2], "correct horse battery");
@@ -103,7 +103,7 @@ describe("Settings full backups", () => {
 
   it("does not offer a replacement after failed password validation", async () => {
     await ready();
-    render().nodes.find((node) => node.props.type === "file")!.props.onChange!({ target: { files: [new File(["archive"], "file.ombbackup")] } });
+    render().nodes.find((node) => node.props.type === "file")!.props.onChange!({ target: { files: [new File(["archive"], "file.relaybackup")] } });
     change(render().nodes.filter((node) => node.props.type === "password")[2], "wrong password");
     fixture.api.mockResolvedValueOnce({ id: "upload" }).mockRejectedValueOnce(new Error("Wrong password"));
     submit(render().nodes.filter((node) => node.type === "form")[1]); await flush();
@@ -113,7 +113,7 @@ describe("Settings full backups", () => {
 
   it("reuploads the selected file if its upload or validated stage expires", async () => {
     await ready();
-    const file = new File(["archive"], "file.ombbackup");
+    const file = new File(["archive"], "file.relaybackup");
     render().nodes.find((node) => node.props.type === "file")!.props.onChange!({ target: { files: [file] } });
     const validate = async () => { change(render().nodes.filter((node) => node.props.type === "password")[2], "correct horse battery"); submit(render().nodes.filter((node) => node.type === "form")[1]); await flush(); };
     const expired = Object.assign(new Error("Backup expired; upload again"), { status: 404 });

@@ -3,11 +3,8 @@
 // Everything app-level used to sit in that row as unlabelled icons crowding
 // the name: a phone, an update arrow, a gear. Three icons is a guessing game
 // and there was nowhere to put a fourth. They are now a menu that the row
-// opens on click — the shape every desktop app uses for "this is about the
-// app, not about what you are looking at".
-//
-// The update entry is the one item that reports progress in place, so it
-// keeps the menu open and re-labels itself as it works.
+// opens on click — the shape used for controls that are about the app rather
+// than the current view.
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { Info, LogOut, Settings as SettingsIcon } from "lucide-react";
 

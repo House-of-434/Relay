@@ -62,10 +62,10 @@ function fixture(root: string): DatabaseSync {
 function encryptedPayload(root: string, plaintext: Buffer): string {
   const salt = randomBytes(16);
   const iv = randomBytes(12);
-  const header = Buffer.concat([Buffer.from("OMB-WORKSPACE-1\n"), salt, iv]);
+  const header = Buffer.concat([Buffer.from("RELAY-WORKSPACE-1\n"), salt, iv]);
   const cipher = createCipheriv("aes-256-gcm", scryptSync(PASSWORD, salt, 32, { N: 131_072, r: 8, p: 1, maxmem: 256 * 1024 ** 2 }), iv);
   cipher.setAAD(header);
-  const path = join(root, "malicious.ombbackup");
+  const path = join(root, "malicious.relaybackup");
   writeFileSync(path, Buffer.concat([header, cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]));
   return path;
 }
@@ -194,7 +194,7 @@ describe("encrypted full workspace backups", () => {
     expect(readdirSync(join(target, ".backups"))).toEqual([]);
     const corrupted = readFileSync(exported.path);
     corrupted[corrupted.length - 1] ^= 1;
-    const path = join(source, "corrupted.ombbackup");
+    const path = join(source, "corrupted.relaybackup");
     writeFileSync(path, corrupted);
     await expect(stageWorkspaceBackup(target, path, { password: PASSWORD })).rejects.toThrow(/damaged/);
     expect(readFileSync(join(target, "untouched"), "utf8")).toBe("original");

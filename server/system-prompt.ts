@@ -6,7 +6,6 @@
 // The sentences that both the direct-turn and room-turn paths use live
 // here too, so neither path can drift from the other or from the preview.
 import { soulSystemPrompt } from "./bot-folder.ts";
-import type { ConnectorToolGrant } from "../shared/wire.ts";
 import { openUIPrompt } from "../src/lib/openui-meta/library-meta.ts";
 
 export type PromptPart = { id: string; label: string; text: string };
@@ -58,36 +57,9 @@ export function buildSystemPrompt(
  * shared-computer tools, so only a turn that has those tools is told to use them. */
 export function cloudHomePrompt(sharedComputerTools: boolean): string {
   return " You run on the user's Relay Cloud, a server in the cloud, not on their own computer." + (sharedComputerTools
-    ? " If they ask for something on their own Mac or PC, check list_shared_computers: a Mac they lend to their Cloud is reachable through shared_computer, within the folders and apps it allows. If none is lent and online, say so in one sentence: they can turn on Let my Cloud use this Mac under Settings → Relay Cloud in the desktop app on that Mac."
+    ? " If they ask for something on their own Mac or PC, check list_shared_computers: a Mac they lend to their Cloud is reachable through shared_computer, within the folders and apps it allows. If none is lent and online, say so in one sentence: they can turn on Let my Cloud use this Mac under Settings → Relay Cloud on that Mac."
     : " You cannot see or use their Mac or PC, its screen or its files from here. If they ask for something on it, say so in one sentence.")
     + " Offer what works here: the built-in browser.";
-}
-
-export const CONNECTORS_PROMPT =
-  " The user's connected apps (Gmail, Calendar, Notion, GitHub, and the rest) are reachable through the connector tools — find the right one with COMPOSIO_SEARCH_TOOLS, read its arguments with COMPOSIO_GET_TOOL_SCHEMAS, then run it with COMPOSIO_MULTI_EXECUTE_TOOL. Reach for them before telling the user you have no access to a service. For consequential actions — sending mail or messages, paying, posting — use the granted connector, never browser clicks.";
-
-/** The connected-apps paragraph, personalized to the bot's grants (issue
- * #1737). A bot with no grants record keeps the legacy all-tools sentence;
- * a record names exactly the granted services and tells the model a
- * refusal is a grant question for the person, never a reason to hunt for
- * what else exists; a record granting nothing gets no paragraph at all.
- * Like the persona, the text only changes when settings change, so the
- * stable-prompt split from #1758 is preserved. */
-export function connectorsSystemPrompt(grants: Record<string, ConnectorToolGrant> | undefined): string {
-  if (grants === undefined) return CONNECTORS_PROMPT;
-  const services = Object.keys(grants);
-  if (services.length === 0) return "";
-  const named = services.map(connectorServiceLabel).join(", ");
-  return ` The user's connected apps assigned to this bot (${named}) are reachable through the connector tools — find the right one with COMPOSIO_SEARCH_TOOLS, read its arguments with COMPOSIO_GET_TOOL_SCHEMAS, then run it with COMPOSIO_MULTI_EXECUTE_TOOL. Only the tools this bot was granted will run; when a needed tool is refused, tell the user and ask them to grant it in Relay. Reach for the granted services before telling the user you have no access. For consequential actions — sending mail or messages, paying, posting — use the granted connector, never browser clicks.`;
-}
-
-/** "gmail" → "Gmail", "google_calendar" → "Google Calendar". The prompt
- * must not call the network, so the label is derived from the slug. */
-function connectorServiceLabel(slug: string): string {
-  return slug
-    .split(/[-_]+/)
-    .map((part) => (part ? part[0]!.toUpperCase() + part.slice(1) : part))
-    .join(" ");
 }
 
 /** Relay's own shared mailbox paragraph: every bot is told the account

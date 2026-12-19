@@ -49,7 +49,7 @@ export interface QuestionRequestCardData {
   version: 1;
   questions: AskQuestion[];
   /** Where the ask came from: a real tool call ("tool", also the meaning
-   * of absent on cards saved before this field existed) or a block OMB
+   * of absent on cards saved before this field existed) or a block Relay
    * parsed out of model-authored output ("output" — the BoatAgent
    * transport). Only drives the agent-composed badge; it never changes
    * how a card is answered. */
@@ -122,7 +122,7 @@ export function parseAskQuestions(input: unknown): AskQuestion[] | null {
 
 /** The fenced block a turn-boundary agent ends its run with when it wants
  * to ask the person something (the BoatAgent transport): the harness cannot
- * pause mid-run, so the questions ride the final output and OMB parses them
+ * pause mid-run, so the questions ride the final output and Relay parses them
  * at settle. The block is model-authored — untrusted input like any tool
  * call — so its body runs through parseAskQuestions and the same caps. */
 const RELAY_ASK_FENCE = /(^|\n)[ \t]{0,3}(`{3,}|~{3,})[ \t]*relay-ask[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]{0,3}\2[ \t]*(?=\r?\n|$)/;
@@ -132,7 +132,7 @@ const RELAY_ASK_FENCE_GLOBAL = new RegExp(RELAY_ASK_FENCE.source, RELAY_ASK_FENC
  * null when there is nothing worth showing (no fence, invalid JSON, or no
  * entry that parses as a question). The first fence wins: a second block
  * in the same output is ignored, not merged. */
-export function parseOmbAskQuestions(output: string): AskQuestion[] | null {
+export function parseRelayAskQuestions(output: string): AskQuestion[] | null {
   const match = RELAY_ASK_FENCE.exec(output);
   if (!match) return null;
   try {
@@ -145,7 +145,7 @@ export function parseOmbAskQuestions(output: string): AskQuestion[] | null {
 /** The output with its relay-ask block(s) removed, for display: the person
  * reads the prose around the ask, never the raw protocol JSON. Text
  * without a block is returned untouched. */
-export function stripOmbAskBlock(output: string): string {
+export function stripRelayAskBlock(output: string): string {
   if (!RELAY_ASK_FENCE.test(output)) return output;
   return output.replace(RELAY_ASK_FENCE_GLOBAL, "").replace(/\n{3,}/g, "\n\n").trim();
 }
@@ -302,7 +302,7 @@ export function answerWithoutPreamble(answer: string): string {
   return answer.startsWith(`${ANSWER_PREAMBLE}\n\n`) ? answer.slice(ANSWER_PREAMBLE.length + 2) : answer;
 }
 
-/** The longest formatted answer OMB will echo back into a follow-up prompt
+/** The longest formatted answer Relay will echo back into a follow-up prompt
  * (the BoatAgent continuation). formatQuestionAnswers itself does not
  * truncate — the tool-result channel has no stated limit — but a prompt is
  * not the place to find one: six answers at the custom-answer cap is the

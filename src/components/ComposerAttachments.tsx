@@ -15,9 +15,9 @@ import {
 } from "@/lib/composer-attachments";
 import { AttachmentPreviewDialog, previewImage, type PreviewImage } from "./AttachmentPreview";
 
-/** Electron 32 removed File.path — only the preload can name a file. */
-export function pathForFile(file: File): string {
-  return window.ogb?.getPathForFile?.(file) ?? "";
+/** Browsers do not expose dropped files' disk paths. */
+export function pathForFile(_file: File): string {
+  return "";
 }
 
 /** Renders pending attachments and their composer actions. */

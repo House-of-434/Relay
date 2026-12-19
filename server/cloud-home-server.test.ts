@@ -1,4 +1,4 @@
-// The full server as an OMB Cloud home machine, over its real HTTP boundary,
+// The full server as a Relay Cloud home machine, over its real HTTP boundary,
 // with the settings an Admin from before Cloud Pro dropped included AI still
 // sent (RELAY_HOSTED_*). Cloud Pro includes no AI: the machine boots, says once
 // that it ignores them, serves no gateway models, never hands them (or its

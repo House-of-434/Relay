@@ -70,7 +70,7 @@ async function fetchJson(url: string, options: RequestInit = {}): Promise<any> {
     const text = await response.text().catch(() => "");
     if (response.status === 403 && !process.env.RELAY_TOKEN?.trim()) {
       throw new Error(
-        "Relay refused this write because the installed desktop app requires a paired session token. " +
+        "Relay refused this write because this server requires a paired session token. " +
         "Set RELAY_TOKEN as described in docs/mcp-server.md.",
       );
     }
@@ -796,7 +796,7 @@ export async function handleToolCall(
   switch (name) {
     case "get_system_health": {
       const res = await fetcher("/api/health");
-      if (res?.app !== "relay") throw new Error("The configured endpoint is not an Relay server");
+      if (res?.app !== "relay") throw new Error("The configured endpoint is not a Relay server");
       return {
         status: "connected",
         endpoint: discoveredBaseUrl ?? RELAY_BASE_URL,

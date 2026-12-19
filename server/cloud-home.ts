@@ -1,6 +1,6 @@
 // Relay Cloud Pro home machine: the boot contract, the places it offers, the
 // Admin's signed pairing request, and the volume the machine lives on. docs/cloud-pro.md is the
-// contract of record (and openmaus-cloud docs/consumer-cloud.md its Admin
+// contract of record (and Relay Cloud docs/consumer-cloud.md its Admin
 // half); keep them in step.
 //
 // One Fly app per customer runs this server behind an edge proxy on
@@ -121,7 +121,7 @@ export function firstCloudTurnPatch(turn: { cloudHome: boolean; recorded: string
   return { onboarding: { firstTurnAt: (turn.now ?? new Date()).toISOString() } };
 }
 
-/** The Admin's side of the signature (openmaus-cloud cloudPairingSignature). */
+/** The Admin's side of the signature (Relay Cloud cloudPairingSignature). */
 export function cloudPairingSignature(secret: string, timestamp: string, nonce: string, body: Buffer | string): string {
   const bodyHash = createHash("sha256").update(body).digest("base64url");
   return createHmac("sha256", secret).update(`v1\n${timestamp}\n${nonce}\nPOST\n${CLOUD_PAIRING_PATH}\n${bodyHash}`).digest("base64url");

@@ -83,11 +83,8 @@ describe("thread control placement", () => {
   it("keeps approval levels out of the composer: settings owns them", () => {
     const fullBot = { ...bot, busy: false, approvalMode: "full" as const };
     expect(renderToStaticMarkup(createElement(ChatView, { bot: fullBot }))).not.toContain("data-test-approval-control");
-    window.ogb = { approvals: { setMode: vi.fn() } } as unknown as NonNullable<Window["ogb"]>;
-    expect(renderToStaticMarkup(createElement(ChatView, { bot: fullBot }))).not.toContain("data-test-approval-control");
     expect(renderToStaticMarkup(createElement(ChatView, { bot }))).not.toContain("data-test-approval-control");
     expect(fixture.approval).toBeNull();
-    delete window.ogb;
   });
 
   it("explains provider safety errors without offering an ineffective Retry", () => {
@@ -225,12 +222,10 @@ describe("thread control placement", () => {
     expect(markup.indexOf("data-test-model-control")).toBeLessThan(markup.indexOf('aria-label="Files"'));
   });
 
-  it("keeps the model picker visible for remote clients alongside shared workspaces", () => {
-    window.ogb = { remoteClient: { active: true } } as NonNullable<Window["ogb"]>;
+  it("keeps the model picker visible", () => {
     const markup = renderToStaticMarkup(createElement(ChatView, { bot }));
     expect(markup).toContain("data-test-model-control");
     expect(markup).not.toContain("data-test-approval-control");
-    delete window.ogb;
   });
 });
 
@@ -258,7 +253,7 @@ describe("screen reader announcements", () => {
   });
 });
 
-// On an OMB Cloud home a guest writes only in conversations it opened: in
+// On a Relay Cloud home a guest writes only in conversations it opened: in
 // any other, one button starts its own instead of a send that fails.
 describe("a guest's composer on a Cloud home", () => {
   it("offers a new conversation in one click, with no dialog", () => {

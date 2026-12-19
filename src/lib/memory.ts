@@ -24,7 +24,7 @@ export interface MemoryFileInfo {
 }
 
 export interface MemoryOverview {
-  /** On an OMB Cloud home: this bot's memory changed in a conversation the
+  /** On a Relay Cloud home: this bot's memory changed in a conversation the
    * owner did not write; its turns cannot use a lent Mac until reviewed.
    * `changed` names the files (memory, or instruction files in its working
    * folders); `token` is exactly what was shown, and a review is refused
@@ -151,7 +151,7 @@ export function fetchUpkeepStatus(botId: string): Promise<UpkeepStatus> {
   return api(`/api/bots/${botId}/memory/upkeep`);
 }
 
-/** The owner accepts this bot's memory as it is now (OMB Cloud home only). */
+/** The owner accepts this bot's memory as it is now (Relay Cloud home only). */
 export interface LendingReview {
   token: string;
   changed: string[];

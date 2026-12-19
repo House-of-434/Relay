@@ -125,7 +125,7 @@ function executableFixture(target) {
 }
 
 describe("pinned cloudflared packaging", () => {
-  it("stages both macOS architectures and only shipped desktop targets elsewhere", () => {
+  it("stages both macOS architectures and only shipped platform targets elsewhere", () => {
     expect(targetsForHost("darwin")).toEqual(["darwin-arm64", "darwin-x64"]);
     expect(targetsForHost("linux")).toEqual(["linux-x64"]);
     expect(targetsForHost("win32")).toEqual(["win32-x64"]);

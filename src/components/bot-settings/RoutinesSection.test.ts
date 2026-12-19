@@ -6,10 +6,8 @@ import type { Bot } from "@/state/store";
 import type { Routine, RoutineRun } from "@/lib/routines";
 
 // RoutinesSection mounts RoutineEditor from RoutineCalendarPage.tsx (only
-// when "New schedule" is clicked, which these tests never do) but that
-// module's top-level import of DesktopCapabilities reads `window.ogb` at
-// import time; the src test suite runs under vitest's "node" environment
-// (no window), so it must be stubbed as SidebarBotListItem.test.ts does.
+// when "New schedule" is clicked, which these tests never do); stub the
+// capabilities module for the "node" test environment.
 vi.mock("@/components/DesktopCapabilities", () => ({
   useDesktopCapabilities: () => ({ capabilities: { host: { homeDir: undefined } } }),
 }));

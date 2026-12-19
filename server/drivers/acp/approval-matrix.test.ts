@@ -1,5 +1,5 @@
 // Exercise real provider adapters against the existing scripted ACP peer.
-// These tests prove OMB's flags/settings and handling of residual requests,
+// These tests prove Relay's flags/settings and handling of residual requests,
 // not a native engine's risk classifier or a model's willingness to use tools.
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -30,7 +30,7 @@ const OpenCodeDriver = createOpenCodeDriver(async () => ({
 describe("remaining ACP approval mappings", () => {
   // Engines that own an approval ladder spell the turn's level on argv, so the
   // expected command line varies per mode; every other row keeps one fixed argv
-  // and steers the whole ladder through OMB. The instance below always stores
+  // and steers the whole ladder through Relay. The instance below always stores
   // fullAuto: true, so a mode with no entry here is the proof that the legacy
   // instance flag on its own never adds a bypass flag.
   const cases: {

@@ -95,8 +95,6 @@ import { fitsOnOneLine, parseBotProfilePatch } from "./bot-profile.ts";
 import { groupTurnCwd } from "./room-cwd.ts";
 import { RoomTurnDeadline, RoomTurnStallRegistry, roomTurnTimeoutMessage } from "./room-turn-timeout.ts";
 import { isEffortLevel, type BotVisibility, type CardAnswerer, type ResolvedSender, type WireBot, type WireGroup, type WireTask } from "../shared/wire.ts";
-import * as composio from "./composio.ts";
-import { connectorCallFromFrame, connectorRefusalText, connectorUnrecognizedText, evaluateConnectorTools } from "./connector-verdict.ts";
 import { chiefOfStaffSystemPrompt } from "./chief-of-staff.ts";
 import { buildRecall } from "./recall.ts";
 import { createMemoryUpkeep, upkeepEnabled } from "./memory-upkeep.ts";
@@ -299,7 +297,6 @@ import {
   composeSoul,
   isProjectEmoji,
   mentionedBots,
-  parseConnectorTools,
   roomResponders,
   sectionKey,
   Store,
@@ -382,7 +379,6 @@ import {
   buildSystemPrompt,
   userProfileSystemPrompt,
   cloudHomePrompt,
-  connectorsSystemPrompt,
   mailboxSystemPrompt,
   CLARIFICATION_PROMPT,
   mentionPrompt,
@@ -402,7 +398,7 @@ import { resolveRoutineOwner, RoutineManager, type RoutineRun, type RoutineRunTr
 import { CalendarCallManager, type CalendarCall } from "./calendar-calls.ts";
 import { RoutineRequestService } from "./routine-requests.ts";
 import { createOptionsCard } from "./options-card.ts";
-import { buildBotOverview, type BotOverview, connectedAppsFacts } from "./bot-overview.ts";
+import { buildBotOverview, type BotOverview } from "./bot-overview.ts";
 import { ProfileRequestService } from "./profile-requests.ts";
 import { ModelRequestService } from "./model-requests.ts";
 import type { ModelRequestCardData } from "../shared/model-request.ts";
@@ -638,7 +634,7 @@ const sessions = new SessionRegistry({
   portalMembership: hostedWorkspaceConfiguration()?.portalMembership === true || RELAY_PORTAL_SESSIONS,
 });
 const sharedComputers = new SharedComputers(id => sessions.isLive(id));
-// OMB Cloud Pro home machine (server/cloud-home.ts, docs/cloud-pro.md). A
+// Relay Cloud Pro home machine (server/cloud-home.ts, docs/cloud-pro.md). A
 // partial or invalid boot contract stops the server here, before it serves.
 const CLOUD_HOME = cloudHomeConfiguration();
 /** Relay's own shared Gmail account (the mailbox monitor and the prompt
@@ -649,7 +645,7 @@ const RELAY_MAILBOX_ADDRESS = process.env.RELAY_MAILBOX_ADDRESS?.trim() || undef
 const RELAY_SCRIBE_ENABLED = process.env.RELAY_SCRIBE_ENABLED === "1";
 /** Lending a computer to this server (the shared-computer routes, the two
  * agent tools, the advertised capability): the maintainer flag anywhere, and
- * always on an OMB Cloud home, where it is the person's own Mac lent to their
+ * always on a Relay Cloud home, where it is the person's own Mac lent to their
  * own Cloud (docs/cloud-pro.md, "Let my Cloud use this Mac"). */
 const lendingEnabled = () => sharedComputersEnabled(cfg) || CLOUD_HOME !== null;
 /** On a Cloud home every lent computer and every turn belong to one person. */
@@ -1780,7 +1776,6 @@ utilityParentPort?.on("message", (event) => {
   try {
     if (applyDesktopMutationTokenMessage(message)) return;
     if (handleDesktopTrustedApprovalMessage(message)) return;
-    composio.applyManagedBrokerMessage(message);
   } catch (error) {
     console.error(`[desktop-sync] rejected private parent message: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -1868,7 +1863,7 @@ type InternalCapability = {
   threadId: string;
   generation: string;
   depth: number;
-  kind: "agents" | "connectors" | "hooks" | "phone" | "relay-tool";
+  kind: "agents" | "hooks" | "phone" | "relay-tool";
   skillAuthoring: boolean;
   createdBots: number;
   createdRooms?: number;
@@ -2553,29 +2548,6 @@ function phoneIntegration(botId: string, threadId: string, generation: string) {
   return { command: process.execPath, args: [phoneProxyPath], env };
 }
 
-function connectedAppsIntegration(bot: Pick<BotRecord, "id" | "connectorTools">, threadId: string, generation: string) {
-  const token = mintInternalCapability({
-    botId: bot.id,
-    threadId,
-    generation,
-    depth: 0,
-    kind: "connectors",
-    skillAuthoring: false,
-    createdBots: 0,
-    openedThreads: 0,
-  });
-  return composio.mcpIntegration(cfg, {
-    harnessUrl: `http://127.0.0.1:${PORT}`,
-    commsToken: token,
-    botId: bot.id,
-    threadId,
-    // Connector grants 3/5: the record (or its absence) rides along so
-    // the bridge can filter tools/list; the verdict on the relay endpoint
-    // stays the authority for every call.
-    connectorTools: bot.connectorTools,
-  });
-}
-
 // ── computer control (who is driving) ──────────────────────────────────
 // The person can take the wheel of a bot's computer from the panel; while
 // they hold it, the bot's computer proxies refuse every action. The record
@@ -3098,7 +3070,6 @@ function previewSystemPrompt(bot: BotRecord) {
     // task comes back as a question, never as an invented value or silent gap.
     { id: "clarification", label: "Handling incomplete tasks", text: CLARIFICATION_PROMPT },
     { id: "cloud-home", label: "Relay Cloud", text: CLOUD_HOME ? cloudHomePrompt(agentsMounted && lendingEnabled()) : "" },
-    { id: "connectors", label: "Connected apps", text: !RELAY_SHARED_WORKSPACE && caps?.composioMcp && bot.composio !== false && composio.configured(cfg) ? connectorsSystemPrompt(bot.connectorTools) : "" },
     { id: "mailbox", label: "Relay mailbox", text: mailboxSystemPrompt(RELAY_MAILBOX_ADDRESS, RELAY_SCRIBE_ENABLED) },
     { id: "coordination", label: "Team", text: agentsMounted && coordination ? ` ${coordination}` : "" },
     { id: "routine", label: "Routines", text: agentsMounted ? ROUTINE_PROMPT : "" },
@@ -3126,11 +3097,7 @@ function previewSystemPrompt(bot: BotRecord) {
  * sentence builder. The phones (step 5) and the web settings dialog both
  * read this same route, so they can never disagree about what a bot does. */
 async function botOverview(bot: BotRecord): Promise<BotOverview> {
-  const connectedApps = await connectedAppsFacts(
-    !RELAY_SHARED_WORKSPACE && composio.configured(cfg),
-    RELAY_SHARED_WORKSPACE ? "unconfigured" : composio.connectorAvailability(cfg),
-    () => RELAY_SHARED_WORKSPACE ? Promise.resolve({}) : composio.connectedServices(cfg),
-  );
+  const connectedApps = { configured: false, authoritative: true, services: [] };
   const engine = registry.get(bot.modelSelection.instanceId)?.adapter.capabilities ?? null;
   const sectionPeers = reachablePeers(store.bots, bot).length;
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -3150,8 +3117,6 @@ async function botOverview(bot: BotRecord): Promise<BotOverview> {
       approvalMode: approvalModeForTurn(bot, bot.threadId),
       approvePeerComms: bot.approvePeerComms,
       peers: bot.peers,
-      composio: !RELAY_SHARED_WORKSPACE && bot.composio,
-      connectorTools: RELAY_SHARED_WORKSPACE ? undefined : bot.connectorTools,
       chiefOfStaff: bot.chiefOfStaff,
       managedSections: bot.managedSections,
     },
@@ -5130,7 +5095,6 @@ const watchdog = new TurnWatchdog({
         // every kind of work that may have queued behind this bot, including
         // connector and credential continuations.
         drainQueuedSends();
-        drainConnectorResumes();
         drainCardResumes();
         drainTeamSetupResumes();
       }
@@ -5236,7 +5200,7 @@ const memoryUpkeep = createMemoryUpkeep({
   log: (line) => console.log(line),
 });
 
-// OMB Cloud home: the first bot turn that finishes here ticks the setup
+// Relay Cloud home: the first bot turn that finishes here ticks the setup
 // checklist's "try something" step (firstCloudTurnPatch). The server writes
 // it, not an admin, so it is kept out of any admin's recorded changes.
 bus.subscribe((event: RuntimeEvent) => {
@@ -6277,7 +6241,6 @@ bus.subscribe((event: RuntimeEvent) => {
           if (resumeQueued) {
             retryDelegationsWaitingOn(bot.id);
             drainQueuedSends();
-            drainConnectorResumes();
             drainCardResumes();
             drainTeamSetupResumes();
             drainDelegationWakes();
@@ -7816,7 +7779,6 @@ async function startTurn(
         directTurnBots.delete(threadId);
         retryDelegationsWaitingOn(bot.id);
         drainQueuedSends();
-        drainConnectorResumes();
         drainCardResumes();
         drainTeamSetupResumes();
         drainDelegationWakes();
@@ -7975,17 +7937,9 @@ async function startTurn(
       if (selectedSkills.some((skill) => skill.manifest.requiredCapabilities.includes("phoneMcp"))) {
         integrations.phone = phoneIntegration(bot.id, threadId, dispatchClaimId);
       }
-      // the user's connected apps, but only to a driver that can mount
-      // them — a key in the config says the connections exist, not that
-      // this engine can reach them — and only to a bot the user has not
-      // switched off: the key is workspace-wide, the grant is per bot.
-      if (!RELAY_SHARED_WORKSPACE && bot.composio !== false && composio.configured(cfg) && instance.adapter.capabilities.composioMcp === true) {
-        const connection = await connectedAppsIntegration(bot, threadId, dispatchClaimId);
-        if (connection) integrations.composio = connection;
-      }
-      // user-configured MCP servers (config.json mcpServers): same rule as
-      // composio — only to a driver that can mount them. Their tools are
-      // never pre-allowed, so every call rides the normal permission flow.
+      // user-configured MCP servers (config.json mcpServers): only to a driver
+      // that can mount them. Their tools are never pre-allowed, so every call
+      // rides the normal permission flow.
       if (instance.adapter.capabilities.customMcp === true) {
         const mailRoutedTurn = Boolean(store.taskByThread(bot.id, threadId)?.mailRouted) &&
           (opts?.mailRouted === true || opts?.unattended === true);
@@ -8134,9 +8088,6 @@ async function startTurn(
         { id: "clarification", label: "Handling incomplete tasks", text: CLARIFICATION_PROMPT },
         { id: "files", label: "File locations", text: worksInWorkspace ? workspaceLocationsPrompt(bot.id, cwd, liveBot?.cwd ?? bot.cwd) : "" },
             { id: "cloud-home", label: "Relay Cloud", text: CLOUD_HOME ? cloudHomePrompt(Boolean(integrations.agents) && lendingEnabled()) : "" },
-        // gated on the integration, not the key: the hint only goes to a
-        // bot whose driver actually mounted the tools
-        { id: "connectors", label: "Connected apps", text: integrations.composio ? connectorsSystemPrompt(liveBot?.connectorTools ?? bot.connectorTools) : "" },
         { id: "mailbox", label: "Relay mailbox", text: mailboxSystemPrompt(RELAY_MAILBOX_ADDRESS, RELAY_SCRIBE_ENABLED) },
         { id: "coordination", label: "Team", text: coordinationPrompt ? ` ${coordinationPrompt}` : "" },
         { id: "assignment", label: "Teammate task", text: coordinationNode ? `\n${coordinationSystemInstructions()}` : "" },
@@ -8257,7 +8208,6 @@ async function startTurn(
         if (settlingResourceOwners.get(threadId) !== dispatchClaimId) releaseTurnResources(resourceOwner);
         retryDelegationsWaitingOn(bot.id);
         drainQueuedSends();
-        drainConnectorResumes();
         drainCardResumes();
         drainTeamSetupResumes();
         drainDelegationWakes();
@@ -8305,7 +8255,6 @@ async function startTurn(
         }
         if (ownsLatestGeneration) {
           drainQueuedSends();
-          drainConnectorResumes();
           drainCardResumes();
           drainTeamSetupResumes();
           drainDelegationWakes();
@@ -8388,7 +8337,6 @@ async function startTurn(
       // a dispatch failure never emits turn.completed, so the settle-driven
       // drain would strand anything queued behind this turn
       drainQueuedSends();
-      drainConnectorResumes();
       drainCardResumes();
       drainTeamSetupResumes();
       drainDelegationWakes();
@@ -10362,7 +10310,7 @@ function resolveAndSendTightening(
 
 // Webhook definitions are independent from calendar schedules, but every
 // delivery joins the same RoutineManager queue. That keeps unattended work
-// ordered behind a busy MAUS and gives webhook runs the same durable receipts.
+// ordered behind a busy Relay and gives webhook runs the same durable receipts.
 const webhooks = new WebhookManager({
   emit: broadcast,
   botState: unattendedDispatchState,
@@ -10596,7 +10544,6 @@ async function runGroupMemberTurn(
   // settles as busy without ever dispatching.
   const preparedApprovalMode = roomTurnApprovalMode(bot, threadId, orchestration);
   const preparedSelection = { ...bot.modelSelection };
-  const preparedComposio = bot.composio;
   const instance = turnInstance(bot);
   const userName = cfg.profile?.name?.trim() || "User";
   if (providerInstancesChanging.has(bot.modelSelection.instanceId)) {
@@ -10721,30 +10668,13 @@ async function runGroupMemberTurn(
   if (selectedSkills.some((skill) => skill.manifest.requiredCapabilities.includes("phoneMcp"))) {
     integrations.phone = phoneIntegration(bot.id, threadId, internalGeneration);
   }
-  try {
-    if (!RELAY_SHARED_WORKSPACE && bot.composio !== false && composio.configured(cfg) && instance.adapter.capabilities.composioMcp === true) {
-      const connection = await connectedAppsIntegration(bot, threadId, internalGeneration);
-      if (connection) integrations.composio = connection;
-    }
-  } catch (error) {
-    const message = `connected apps are unavailable — ${error instanceof Error ? error.message : String(error)}`;
-    store.appendMessage(threadId, {
-      role: "bot",
-      kind: "activity",
-      from: { botId: bot.id, name: bot.name, color: bot.color },
-      tool: { name: `error: ${message}`, ok: false },
-    });
-    onDispatchError?.(message);
-    return true;
-  }
   // user-configured MCP servers: same gating as the 1:1 site above.
   if (instance.adapter.capabilities.customMcp === true) {
     const custom = engineMcpServers(bot, threadId);
     if (Object.keys(custom).length) integrations.custom = custom;
   }
-  // Connected-app discovery is intentionally awaited before a provider owns
-  // the bot. An interrupt during that setup window must still stop the queued
-  // room operation before it starts a process.
+  // An interrupt during setup must still stop the queued room operation
+  // before it starts a process.
   if (isCancelled?.()) return false;
   // A 1:1 or another room turn may have claimed this bot while connected-app
   // setup was in flight. Re-check immediately before the synchronous claim so
@@ -10762,8 +10692,7 @@ async function runGroupMemberTurn(
     readyBot.modelSelection.instanceId !== preparedSelection.instanceId ||
     readyBot.modelSelection.model !== preparedSelection.model ||
     readyBot.modelSelection.effort !== preparedSelection.effort ||
-    readyBot.modelSelection.variant !== preparedSelection.variant ||
-    readyBot.composio !== preparedComposio;
+    readyBot.modelSelection.variant !== preparedSelection.variant;
   if (setupChanged) {
     if (setupRetry === 0) {
       return runGroupMemberTurn(
@@ -10876,7 +10805,7 @@ async function runGroupMemberTurn(
     `Reply as yourself, briefly and conversationally. To bring a teammate in, mention them like @Name — they'll see the conversation and respond.`,
     outsideRoom.length > 0 && orchestration && !orchestration.roomHandoffId && roomPeerRosterSystemPrompt(outsideRoom),
     integrations.agents && (orchestration && !orchestration.roomHandoffId ? THREADS_PROMPT : "").trim(),
-    integrations.agents && (!orchestration || orchestration.roomHandoffId) && "For actual Relay teamwork, discover IDs with list_room_targets and use coordinate_bots for advice or work in this or another room. Do not substitute native coding helpers for these named bots. Consult only when needed to make a decision; no discussion step is mandatory. Give concrete responsibilities, exact accessible paths and acceptance checks. End your turn after assigning; busy teammates queue and results automatically resume you. When they return, finish the requested verification and give the user one final answer. Native helper names are not evidence that an Relay teammate participated. Plain @mentions are only for conversational replies in this room.",
+    integrations.agents && (!orchestration || orchestration.roomHandoffId) && "For actual Relay teamwork, discover IDs with list_room_targets and use coordinate_bots for advice or work in this or another room. Do not substitute native coding helpers for these named bots. Consult only when needed to make a decision; no discussion step is mandatory. Give concrete responsibilities, exact accessible paths and acceptance checks. End your turn after assigning; busy teammates queue and results automatically resume you. When they return, finish the requested verification and give the user one final answer. Native helper names are not evidence that a Relay teammate participated. Plain @mentions are only for conversational replies in this room.",
     integrations.agents && ROUTINE_PROMPT.trim(),
     integrations.agents && PROFILE_PROMPT.trim(),
     integrations.agents && OPENUI_PROMPT.trim(),
@@ -11160,7 +11089,6 @@ async function runGroupMemberTurn(
     }
     watchdog.settle(threadId);
     drainQueuedSends();
-    drainConnectorResumes();
     drainCardResumes();
     drainTeamSetupResumes();
     return false;
@@ -11189,7 +11117,6 @@ async function runGroupMemberTurn(
         store.setActivity(bot.id, "idle");
         retryDelegationsWaitingOn(bot.id);
         drainQueuedSends();
-        drainConnectorResumes();
         drainCardResumes();
         drainTeamSetupResumes();
       }
@@ -11215,7 +11142,6 @@ async function runGroupMemberTurn(
     // No turn.completed follows a rejected room dispatch. Anything that was
     // queued while this bot briefly owned the room must be retried now.
     drainQueuedSends();
-    drainConnectorResumes();
     drainCardResumes();
     drainTeamSetupResumes();
   }
@@ -11326,7 +11252,6 @@ async function runGroupMemberTurn(
         retryDelegationsWaitingOn(bot.id);
       }
       drainQueuedSends();
-      drainConnectorResumes();
       drainCardResumes();
       drainTeamSetupResumes();
     }
@@ -12099,12 +12024,6 @@ function resolveReplyTarget(threadId: string, value: unknown): Message | undefin
   return target;
 }
 
-const CONNECTOR_SLUG = /^[a-z0-9][a-z0-9_-]{0,80}$/;
-const pendingConnectorResumes = new Map<
-  string,
-  { botId: string; threadId: string; resumeKey: string; labels: string[] }
->();
-
 /** The host folders a bot's own files may be read from in one conversation:
  * the conversation's pinned or configured working folder, the bot's own
  * workspace, and the private attachment store. */
@@ -12875,101 +12794,6 @@ function sendSkillResolution(
   return true;
 }
 
-function connectorMessage(botId: string, threadId: string, messageId: string) {
-  if (!connectorThread(botId, threadId)) return null;
-  const message = store.messagesFor(threadId).find((candidate) => candidate.id === messageId);
-  return message?.kind === "connector" && message.connector ? message : null;
-}
-
-function connectorCards(threadId: string, resumeKey: string) {
-  return store.messagesFor(threadId).filter(
-    (message) => message.kind === "connector" && message.connector?.resumeKey === resumeKey,
-  );
-}
-
-function markConnectorResumeFailed(threadId: string, resumeKey: string, error: string) {
-  for (const message of connectorCards(threadId, resumeKey)) {
-    if (!message.connector) continue;
-    store.patchMessage(threadId, message.id, {
-      connector: { ...message.connector, resumed: false, error: error.slice(0, 180) },
-    });
-  }
-}
-
-function dispatchConnectorResume(entry: { botId: string; threadId: string; resumeKey: string; labels: string[] }) {
-  const owner = connectorThread(entry.botId, entry.threadId);
-  if (!owner) return;
-  const names = entry.labels.join(", ");
-  const prompt = `Relay connection update: the user securely connected ${names}. Continue the task that paused for this connection. Do not ask them to connect it again.`;
-  if (!canAdmitDirectTurn(entry.botId, entry.threadId)) {
-    pendingConnectorResumes.set(`${entry.threadId}:${entry.resumeKey}`, entry);
-    return;
-  }
-  if (owner.group) {
-    const groupId = owner.group.id;
-    const operation = beginGroupTurnOperation(groupId, entry.threadId, [entry.botId]);
-    const previous = groupQueues.get(groupId) ?? Promise.resolve();
-    const next = previous.then(async () => {
-      if (operation.cancelled) return;
-      const current = connectorThread(entry.botId, entry.threadId);
-      if (!current?.group) return;
-      if (current.bot.busy) {
-        pendingConnectorResumes.set(`${entry.threadId}:${entry.resumeKey}`, entry);
-        return;
-      }
-      await runGroupMemberTurn(
-        current.group.id,
-        entry.threadId,
-        entry.botId,
-        0,
-        new Set(),
-        prompt,
-        (message) => markConnectorResumeFailed(entry.threadId, entry.resumeKey, message),
-        () => operation.cancelled,
-        () => groupProviderHandshakeStarted(operation),
-        () => groupProviderHandshakeSettled(operation),
-      );
-    });
-    const tracked = next.finally(() => finishGroupTurnOperation(groupId, operation));
-    groupQueues.set(
-      groupId,
-      tracked.catch((error) => {
-        markConnectorResumeFailed(entry.threadId, entry.resumeKey, error instanceof Error ? error.message : String(error));
-      }),
-    );
-    return;
-  }
-  void startTurn(entry.botId, prompt, {
-    threadId: entry.threadId,
-    cardContinuation: true,
-    onDispatchError: (message) => markConnectorResumeFailed(entry.threadId, entry.resumeKey, message),
-  }).catch((error) => {
-    const message = error instanceof Error ? error.message : String(error);
-    if (isTurnAdmissionBlocked(error)) pendingConnectorResumes.set(`${entry.threadId}:${entry.resumeKey}`, entry);
-    else markConnectorResumeFailed(entry.threadId, entry.resumeKey, message);
-  });
-}
-
-function maybeResumeConnectors(botId: string, threadId: string, resumeKey: string) {
-  const cards = connectorCards(threadId, resumeKey);
-  if (!cards.length || cards.some((message) => message.connector?.dismissed || message.connector?.status !== "connected")) return false;
-  if (cards.every((message) => message.connector?.resumed)) return true;
-  const labels = cards.map((message) => message.connector!.label);
-  for (const message of cards) {
-    store.patchMessage(threadId, message.id, { connector: { ...message.connector!, resumed: true, error: undefined } });
-  }
-  dispatchConnectorResume({ botId, threadId, resumeKey, labels });
-  return true;
-}
-
-function drainConnectorResumes() {
-  for (const [key, entry] of pendingConnectorResumes) {
-    if (!canAdmitDirectTurn(entry.botId, entry.threadId)) continue;
-    pendingConnectorResumes.delete(key);
-    dispatchConnectorResume(entry);
-  }
-}
-
 /** One pending browser-takeover continuation: persist the card, end the turn,
  * resume the same task when the person acts. */
 type CardResumeEntry = {
@@ -13312,7 +13136,6 @@ bus.subscribe((event: RuntimeEvent) => {
     // slot must not release the browser that continuation will use.
     releaseSettledTakeoverForThread(event.threadId);
     closeBrowserSessionForThread(event.threadId, event.turnId);
-    drainConnectorResumes();
     drainCardResumes();
     drainTeamSetupResumes();
   }
@@ -13419,10 +13242,6 @@ function configStatus() {
     decisions: { retentionDays: decisionRetentionDays(cfg.decisions?.retentionDays) },
     // the base URL is a setting, not a secret; the key stays write-only
     openaiCompat: { configured: Boolean(cfg.openaiCompat?.key), url: cfg.openaiCompat?.url ?? "" },
-    composio: {
-      configured: !RELAY_SHARED_WORKSPACE && composio.configured(cfg),
-      mode: RELAY_SHARED_WORKSPACE ? "unavailable" : composio.connectionMode(cfg),
-    },
     opencodeGo: { configured: Boolean(cfg.opencodeGo?.apiKey) },
     // the decision model: switches and configured-or-not, never the key
     decider: describeDecider(cfg),
@@ -13431,7 +13250,7 @@ function configStatus() {
     profile: { name: cfg.profile?.name ?? "", email: cfg.profile?.email ?? "" },
     // the enrolled organisation's read-only desktop policy; null when not enrolled
     managedPolicy: managedPolicy.summary(),
-    // an OMB Cloud home (cloud-home.ts)
+    // a Relay Cloud home (cloud-home.ts)
     ...(CLOUD_HOME ? { cloudHome: true } : {}),
     // not a secret — the settings picker shows it; "" = follow the system
     language: cfg.language ?? "",
@@ -13685,7 +13504,6 @@ async function reloadProviders() {
   // killed turns settle here without a turn.completed event, so anything
   // queued behind them drains now — onto the freshly loaded fleet
   drainQueuedSends();
-  drainConnectorResumes();
   drainCardResumes();
   drainTeamSetupResumes();
 }
@@ -13951,13 +13769,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
   let m: RegExpMatchArray | null = null;
   let releaseWorkspaceRequest: (() => void) | undefined;
   try {
-    if (RELAY_SHARED_WORKSPACE && (
-      path === "/api/connectors" || path.startsWith("/api/connectors/") ||
-      path.startsWith("/api/internal/connectors/")
-    )) {
-      req.resume();
-      return json(res, 404, { error: "not found" });
-    }
     // Unlike the legacy reachability probe, this attests the running
     // server's portal-membership capability, including live entitlement.
     if (method === "GET" && path === "/api/health/hosted") {
@@ -14068,7 +13879,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const wantsCookie = body?.cookie === true;
       const label = typeof body?.label === "string" ? body.label : "";
       const attemptId = typeof body?.attemptId === "string" ? body.attemptId : undefined;
-      // A browser sign-in (the OMB Cloud page's "Use in your browser", docs/cloud-pro.md)
+      // A browser sign-in (the Relay Cloud page's "Use in your browser", docs/cloud-pro.md)
       // redeems only a window opened for one, and only into this browser's cookie.
       const browser = body?.browser === true;
       if (browser && body?.preview === true) {
@@ -14224,12 +14035,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               // what the identity provider said at sign-in: display-only
               ...(auth.session.displayName ? { displayName: auth.session.displayName } : {}),
               ...(auth.session.avatarUrl ? { avatarUrl: auth.session.avatarUrl } : {}),
-              // whose OMB Cloud a browser sign-in signed in to
+              // whose Relay Cloud a browser sign-in signed in to
               ...(auth.session.owner ? { owner: auth.session.owner } : {}),
               // a hosted team workspace: the web UI's first run skips the
               // desktop-only beats there. Absent everywhere else.
               ...(HOSTED_WORKSPACE ? { hosted: true } : {}),
-              // an OMB Cloud home: the web UI's first run is its engine
+              // a Relay Cloud home: the web UI's first run is its engine
               // sign-in (docs/cloud-pro.md). Absent everywhere else.
               ...(CLOUD_HOME ? { cloudHome: true } : {}),
               // a device that is not one of the owner's own on a Cloud home
@@ -14422,7 +14233,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const parsed = z.object({
         botId: z.string().regex(/^[\w-]{1,128}$/),
         threadId: z.string().regex(/^[\w-]{1,128}$/),
-        kind: z.enum(["agents", "connectors", "relay-tool"]).default("agents"),
+        kind: z.enum(["agents", "relay-tool"]).default("agents"),
         depth: z.number().int().min(0).max(MAX_COMMS_DEPTH).default(0),
         skillAuthoring: z.boolean().default(false),
         mailRouted: z.boolean().optional(),
@@ -14488,8 +14299,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         ? "browser"
         : path === "/api/internal/phone/claim"
         ? "phone"
-        : path.startsWith("/api/internal/connectors/")
-        ? "connectors"
         : path === "/api/internal/sign-actor"
         ? "relay-tool"
           : "agents";
@@ -17124,168 +16933,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const updated = updateChannel(room.id, patch);
         return json(res, 200, { ok: true, memberIds: updated.memberIds, memberCount: updated.memberIds.length, message: `Updated room “${updated.name}”.` });
       }
-      if (method === "POST" && path === "/api/internal/connectors/mcp") {
-        const body = await readInternalBody();
-        // Reading a streamed MCP body yields to ordinary settings requests.
-        // Re-read the live bot immediately before relay so turning Connected
-        // Apps off wins over a request that authenticated under the old value.
-        const currentSender = store.bot(internalCapability.botId);
-        if (!currentSender || currentSender.composio === false || !composio.configured(cfg)) {
-          return json(res, 403, { error: "connected apps are not enabled for this bot" });
-        }
-        // Per-bot tool grants (issue #1736): verdict every tools/call frame
-        // against the calling bot's connectorTools before it reaches
-        // Composio. A bot with no grants record keeps the legacy all-tools
-        // behavior; a grants record makes every unrecognized shape a deny.
-        // Rows are fire-and-forget: a log failure must never take the call
-        // (or its refusal) down with it.
-        const call = connectorCallFromFrame(body);
-        // A bot with no grants record keeps the pre-grants relay: even an
-        // unreadable frame passes through exactly as it always did.
-        if (call.kind === "unrecognized" && currentSender.connectorTools !== undefined) {
-          appendDecision(DATA_DIR, {
-            threadId: internalCapability.threadId,
-            botId: currentSender.id,
-            botName: currentSender.name,
-            tool: call.invoked,
-            summary: call.reason,
-            decision: "auto-denied",
-            source: "connector-scope",
-            rule: "connectorTools",
-          });
-          const refusal = connectorUnrecognizedText(call.invoked, call.reason);
-          res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-          return res.end(JSON.stringify({
-            jsonrpc: "2.0",
-            id: (body as { id?: unknown }).id ?? null,
-            result: { content: [{ type: "text", text: refusal }], isError: true },
-          }));
-        }
-        if (call.kind === "tools") {
-          // The resolver needs the real connected-service slugs, so an
-          // underscored service (bland_ai) keeps its own tools instead of
-          // a plain-prefix grant (bland) capturing them; an unreachable
-          // catalog reads as empty and the plain split stands.
-          const serviceSlugs = await composio.connectedServiceSlugs(cfg);
-          const verdict = evaluateConnectorTools(call.names, currentSender.connectorTools, serviceSlugs);
-          if (!verdict.allowed) {
-            for (const denial of verdict.denials) {
-              appendDecision(DATA_DIR, {
-                threadId: internalCapability.threadId,
-                botId: currentSender.id,
-                botName: currentSender.name,
-                tool: denial.tool,
-                summary: denial.service === null
-                  ? "tool name does not name a service"
-                  : denial.onGrantedService
-                    ? "tool is not in this service's grant"
-                    : "service is not granted",
-                decision: "auto-denied",
-                source: "connector-scope",
-                rule: denial.service ? "connectorTools." + denial.service : "connectorTools",
-              });
-            }
-            const refusal = connectorRefusalText(verdict.denials);
-            res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-            return res.end(JSON.stringify({
-              jsonrpc: "2.0",
-              id: (body as { id?: unknown }).id ?? null,
-              result: { content: [{ type: "text", text: refusal }], isError: true },
-            }));
-          }
-          // One row per allowed call, naming the first target: the audit
-          // trail reads "which bot ran what", not one row per tool.
-          appendDecision(DATA_DIR, {
-            threadId: internalCapability.threadId,
-            botId: currentSender.id,
-            botName: currentSender.name,
-            tool: call.names[0],
-            summary: ("allowed " + call.names.join(", ")).slice(0, 240),
-            decision: "auto-approved",
-            source: "connector-scope",
-            rule: verdict.rule,
-          });
-        }
-        const upstream = await composio.relayMcp(
-          cfg,
-          body,
-          Array.isArray(req.headers["mcp-session-id"])
-            ? req.headers["mcp-session-id"][0]
-            : req.headers["mcp-session-id"],
-        );
-        const headers: Record<string, string> = {
-          "content-type": upstream.contentType,
-          "cache-control": "no-store",
-        };
-        if (upstream.transportSessionId) headers["mcp-session-id"] = upstream.transportSessionId;
-        res.writeHead(upstream.status, headers);
-        return res.end(Buffer.from(upstream.bytes));
-      }
-      if (method === "POST" && path === "/api/internal/connectors/request") {
-        const body = await readInternalBody();
-        const botId = String(body.botId ?? "");
-        const threadId = String(body.threadId ?? "");
-        const resumeKey = String(body.resumeKey ?? "");
-        const rawItems = Array.isArray(body.items) ? body.items : Array.isArray(body.slugs) ? body.slugs : [];
-        const items: { slug: string; alias?: string }[] = [];
-        for (const raw of rawItems as unknown[]) {
-          if (typeof raw === "string") {
-            const slug = raw.trim().toLowerCase();
-            if (CONNECTOR_SLUG.test(slug)) items.push({ slug });
-            continue;
-          }
-          if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
-          const row = raw as { slug?: unknown; toolkit?: unknown; alias?: unknown; account?: unknown };
-          const slug = typeof row.slug === "string" ? row.slug : typeof row.toolkit === "string" ? row.toolkit : undefined;
-          if (!slug || !CONNECTOR_SLUG.test(slug.toLowerCase())) continue;
-          const alias = composio.normalizeAccountAlias((row.alias ?? row.account) as string | undefined);
-          items.push({ slug: slug.toLowerCase(), ...(alias ? { alias } : {}) });
-        }
-        const slugs = [...new Set(items.map((item) => item.slug))];
-        const owner = connectorThread(botId, threadId);
-        if (!owner) return json(res, 403, { error: "conversation does not belong to this bot" });
-        if (!/^[\w-]{8,100}$/.test(resumeKey)) return json(res, 400, { error: "invalid resume key" });
-        if (!items.length || items.length > 12) return json(res, 400, { error: "one to twelve valid connection requests are required" });
-        if (!composio.configured(cfg) || owner.bot.composio === false) {
-          return json(res, 409, { error: "connected apps are not enabled for this bot" });
-        }
-        const connectionState: Record<string, { connected?: boolean }> = await composio.connectionStatus(cfg, slugs).catch(() => ({}));
-        requireActiveInternalCapability();
-        const messageIds: string[] = [];
-        for (const item of items) {
-          const existing = store.messagesFor(threadId).find(
-            (message) => message.connector?.resumeKey === resumeKey && message.connector.slug === item.slug
-              && (message.connector.alias ?? "").toLowerCase() === (item.alias ?? "").toLowerCase(),
-          );
-          if (existing) {
-            messageIds.push(existing.id);
-            continue;
-          }
-          const toolkit = await composio.toolkitCard(cfg, item.slug);
-          requireActiveInternalCapability();
-          const connected = connectionState[item.slug]?.connected === true;
-          const status = item.alias ? "required" : connected ? "connected" : "required";
-          const description = item.alias
-            ? `Connect ${toolkit.label} as “${item.alias}” so the bot can continue`
-            : toolkit.blurb || `Connect ${toolkit.label} so the bot can continue`;
-          const message = store.appendMessage(threadId, {
-            role: "bot",
-            kind: "connector",
-            ...(owner.group ? { from: { botId: owner.bot.id, name: owner.bot.name, color: owner.bot.color } } : {}),
-            connector: {
-              slug: item.slug,
-              label: toolkit.label,
-              description,
-              status,
-              resumeKey,
-              ...(item.alias ? { alias: item.alias } : {}),
-            },
-          });
-          messageIds.push(message.id);
-        }
-        maybeResumeConnectors(botId, threadId, resumeKey);
-        return json(res, 200, { messageIds });
-      }
       return json(res, 404, { error: "unknown internal endpoint" });
     }
 
@@ -19559,30 +19206,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       if (section !== undefined) patch.section = section ?? undefined;
       if (body.chiefOfStaff === false) patch.chiefOfStaff = false;
-      // per-bot gate on the workspace's connected apps (Composio)
-      if (body.composio !== undefined) {
-        if (typeof body.composio !== "boolean") return json(res, 400, { error: "composio must be true or false" });
-        if (RELAY_SHARED_WORKSPACE && body.composio) return json(res, 403, { error: "Composio apps are not available in the Relay shared workspace." });
-        patch.composio = body.composio;
-      }
-      // which of those apps' tools this bot may call (connector grants 1/5:
-      // data model only — enforcement lands with slice 2). null returns the
-      // bot to boolean-only legacy behavior; {} means no tools.
-      if (body.connectorTools !== undefined) {
-        if (body.connectorTools === null) {
-          patch.connectorTools = undefined;
-        } else {
-          const parsed = parseConnectorTools(body.connectorTools);
-          if (!parsed.ok) return json(res, 400, { error: parsed.error });
-          // Connector grants 3/5: past the shape checks, slugs must name
-          // connected services and tool names must carry their service
-          // prefix. Unreachable backends never block the patch — the
-          // call-time verdict from slice 2 stays the authority.
-          const semantic = await composio.validateConnectorGrants(cfg, parsed.grants);
-          if (semantic) return json(res, 400, { error: semantic });
-          patch.connectorTools = parsed.grants;
-        }
-      }
       // Queue this bot's direct messages behind outstanding delegated work
       // instead of steering the conversation immediately (#1194).
       if (body.parkDirectMessages !== undefined) {
@@ -21647,10 +21270,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const body = await readBody(req);
       if (hostedModels && ["instances", "anthropic", "openaiCompat", "xai", "mistral", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatch(body);
-      if (RELAY_SHARED_WORKSPACE && patch.composio &&
-          Object.values(patch.composio).some((value) => typeof value === "string" && value.trim() !== "")) {
-        return json(res, 403, { error: "Composio is disabled in the Relay shared workspace." });
-      }
       if (patch.newBotDefaults) {
         if (patch.newBotDefaults.profile.modelSelection) {
           const checked = checkedModelSelection(patch.newBotDefaults.profile.modelSelection);
@@ -21701,7 +21320,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         // never survive the merge in config.json.
         const persisted = structuredClone(patch);
         if (persisted.xai?.key !== undefined) persisted.xai.key = "";
-        if (persisted.composio?.apiKey !== undefined) persisted.composio.apiKey = "";
         if (persisted.opencodeGo?.apiKey !== undefined) persisted.opencodeGo.apiKey = "";
         if (persisted.decider?.key !== undefined) persisted.decider.key = "";
         if (persisted.imageGen?.key !== undefined) persisted.imageGen.key = "";
@@ -21742,79 +21360,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (patch.threads !== undefined) {
         drainQueuedSends();
         drainDelegationWakes();
-        drainConnectorResumes();
         drainCardResumes();
         drainTeamSetupResumes();
       }
       if (mandatoryError) throw mandatoryError;
       return json(res, 200, status);
     }
-
-    // ── connectors (Composio) ──
-    if (method === "GET" && path === "/api/connectors/catalog") {
-      const { cards, source, pagination } = await composio.listToolkits(cfg);
-      return json(res, 200, {
-      configured: !RELAY_SHARED_WORKSPACE && composio.configured(cfg),
-      mode: RELAY_SHARED_WORKSPACE ? "unavailable" as const : composio.connectionMode(cfg),
-        // lets the panel say "add a key" on a fresh server instead of
-        // reporting an outage that never happened
-        setup: composio.connectorSetup(cfg),
-        source,
-        cards,
-        ...(pagination ? { pagination } : {}),
-      });
-    }
-    if (method === "GET" && path === "/api/connectors/connected") {
-      const availability = composio.connectorAvailability(cfg);
-      if (availability !== "configured") {
-        // `credentialStore` is what stops the panel treating this empty list
-        // as authoritative: an unreadable store means we do not KNOW what is
-        // connected, which is not the same as knowing nothing is.
-        return json(res, 200, {
-          configured: false,
-          credentialStore: availability === "unreadable" ? "unavailable" : "ok",
-          services: {},
-        });
-      }
-      return json(res, 200, { configured: true, credentialStore: "ok", services: await composio.connectedServices(cfg) });
-    }
-    if (method === "GET" && path === "/api/connectors/tools") {
-      // The grant editor's inventory: every grantable tool name grouped by
-      // service, read from the same MCP endpoint a mounted bot relays
-      // through. Failure is a read-only editor, never a blocked save — the
-      // exact-name model does not depend on the listing being reachable.
-      const availability = composio.connectorAvailability(cfg);
-      if (availability !== "configured") {
-        return json(res, 200, { configured: false, services: {} });
-      }
-      try {
-        return json(res, 200, { configured: true, services: await composio.listConnectorTools(cfg) });
-      } catch (e) {
-        return json(res, 502, { configured: true, services: {}, error: e instanceof Error ? e.message : String(e) });
-      }
-    }
-    if (method === "GET" && path === "/api/connectors") {
-      const services = (url.searchParams.get("services") ?? "").split(",").filter(Boolean);
-      const availability = composio.connectorAvailability(cfg);
-      if (availability !== "configured") {
-        return json(res, 200, {
-          configured: false,
-          credentialStore: availability === "unreadable" ? "unavailable" : "ok",
-          services: {},
-        });
-      }
-      const status = await composio.connectionStatus(cfg, services.length ? services : composio.CURATED_SLUGS);
-      return json(res, 200, { configured: true, services: status });
-    }
-    m = path.match(/^\/api\/connectors\/([\w-]+)\/authorize$/);
-    if (m && method === "POST") {
-      const body = await readBody(req);
-      return json(res, 200, await composio.authorizeService(cfg, m[1], body.alias));
-    }
-    m = path.match(/^\/api\/connectors\/([\w-]+)\/accounts\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})$/);
-    if (m && method === "DELETE") return json(res, 200, await composio.removeAccount(cfg, m[1], m[2]));
-    m = path.match(/^\/api\/connectors\/([\w-]+)$/);
-    if (m && method === "DELETE") return json(res, 200, await composio.removeService(cfg, m[1]));
 
     // The pending card's one-shot preview. It is streamed from memory, never
     // stored in the transcript, and served only while the card is visible.
@@ -21885,66 +21436,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           error: error instanceof Error ? error.message : "the sign-in could not be completed",
         });
       }
-    }
-
-    // Inline connection cards are bound to both the bot and the exact task
-    // or room thread that created them. The browser auth URL is returned
-    // only to this local UI and is never stored in the transcript.
-    m = path.match(/^\/api\/bots\/([\w-]+)\/connector-cards\/([\w-]+)\/(authorize|status|resume|dismiss)$/);
-    if (m) {
-      const body = method === "POST" ? await readBody(req) : {};
-      const threadId = String(method === "GET" ? url.searchParams.get("threadId") ?? "" : body.threadId ?? "");
-      const message = connectorMessage(m[1], threadId, m[2]);
-      if (!message?.connector) return json(res, 404, { error: "no such connection request" });
-      const connector = message.connector;
-      if (m[3] === "authorize" && method === "POST") {
-        store.patchMessage(threadId, message.id, {
-          connector: { ...connector, status: "authorizing", error: undefined, dismissed: false },
-        });
-        try {
-          return json(res, 200, await composio.authorizeService(cfg, connector.slug, connector.alias));
-        } catch (error) {
-          const detail = error instanceof Error ? error.message : String(error);
-          store.patchMessage(threadId, message.id, {
-            connector: { ...connector, status: "failed", error: detail.slice(0, 180) },
-          });
-          throw error;
-        }
-      }
-      if (m[3] === "status" && method === "GET") {
-        const service = (await composio.connectionStatus(cfg, [connector.slug]))[connector.slug];
-        // A different active account must never complete a second-account card.
-        // Missing alias metadata stays pending rather than guessing from the
-        // toolkit-wide status (including scoped keys without account reads).
-        const account = connector.alias
-          ? service?.accounts?.find((item) => item.alias?.trim().toLowerCase() === connector.alias!.toLowerCase())
-          : undefined;
-        const state = connector.alias ? {
-          connected: /^active$/i.test(account?.status ?? ""),
-          pending: /^(initiated|initializing|pending)$/i.test(account?.status ?? ""),
-          status: account?.status ?? "not_connected",
-        } : service;
-        const failed = /failed|expired|revoked|error/i.test(state?.status ?? "");
-        const next = {
-          ...connector,
-          status: state?.connected ? ("connected" as const) : failed ? ("failed" as const) : ("authorizing" as const),
-          error: failed ? `Connection ${state?.status ?? "failed"}` : undefined,
-        };
-        store.patchMessage(threadId, message.id, { connector: next });
-        if (state?.connected) maybeResumeConnectors(m[1], threadId, connector.resumeKey);
-        return json(res, 200, { connected: Boolean(state?.connected), pending: Boolean(state?.pending), status: state?.status });
-      }
-      if (m[3] === "resume" && method === "POST") {
-        const resumed = maybeResumeConnectors(m[1], threadId, connector.resumeKey);
-        return resumed
-          ? json(res, 200, { resumed: true })
-          : json(res, 409, { error: "finish connecting every requested app first" });
-      }
-      if (m[3] === "dismiss" && method === "POST") {
-        store.patchMessage(threadId, message.id, { connector: { ...connector, dismissed: true } });
-        return json(res, 200, { dismissed: true });
-      }
-      return json(res, 405, { error: "method not allowed" });
     }
 
     return json(res, 404, { error: `no route: ${method} ${path}` });

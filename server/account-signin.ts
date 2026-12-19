@@ -1,6 +1,6 @@
 // Sign in with your email on a hosted server. The emailed code comes from the
-// Relay control plane (the account service the desktop companion and
-// `relay login` already use), and this server decides who is welcome
+// Relay control plane (the account service the companion and `relay login`
+// use), and this server decides who is welcome
 // with an allow-list its owner controls. The result is an ordinary local
 // session, the same thing a pairing code produces, so every gate applies.
 //
@@ -64,8 +64,8 @@ export function createEmailSignIn(options: {
   let client: ControlPlaneClient | null = options.client ?? null;
   const controlPlane = (): ControlPlaneClient => {
     if (client) return client;
-    const url = resolveCompanionControlPlaneURL({ isPackaged: true, environment: env });
-    if (!url) throw new Error("RELAY_CONTROL_PLANE_URL is set but is not an https address");
+    const url = resolveCompanionControlPlaneURL({ environment: env });
+    if (!url) throw new Error("RELAY_CONTROL_PLANE_URL must be set to an https control-plane origin");
     client = createControlPlaneClient({ baseURL: url, fetchImpl: options.fetchImpl });
     return client;
   };

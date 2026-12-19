@@ -2,7 +2,7 @@
   "provenance": {
     "platform": "google_meet",
     "capturedAt": "2026-10-10",
-    "recorder": "authenticated persistent-context join (relay@) on Oracle VPS",
+    "recorder": "authenticated persistent-context join (relay@) on a VPS",
     "stt": "Parakeet TDT 0.6B int8 (sherpa-onnx), 16kHz mono, greedy",
     "capture": "in-page AudioContext tap on mirrored remote WebRTC tracks",
     "redaction": "No participant names present; content is a public topic (automotive history). Reviewer: confirm before widening use.",

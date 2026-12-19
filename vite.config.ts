@@ -6,8 +6,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
 // The About dialog shows the shipped version; package.json is the one place
-// it is already maintained, so it is inlined at build time rather than
-// round-tripped through the preload bridge (which is absent in dev).
+// it is already maintained, so it is inlined at build time.
 const { version } = JSON.parse(
   readFileSync(fileURLToPath(new URL("./package.json", import.meta.url)), "utf8"),
 ) as { version: string };
@@ -53,7 +52,7 @@ export default defineConfig(({ mode }) => {
     // packager output lands inside the repo — its HTML files must never
     // trigger dev full-page reloads
     watch: {
-      ignored: ["**/release/**", "**/build/**", "**/dist/**", "**/electron/resources/**"],
+      ignored: ["**/release/**", "**/build/**", "**/dist/**"],
     },
     // the harness server owns every provider process; the app only ever
     // talks to the local BFF, which owns the harness session token

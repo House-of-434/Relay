@@ -664,7 +664,6 @@ describe("credential env preference", () => {
     "RELAY_TTS_KEY",
     "RELAY_FISH_AUDIO_API_KEY",
     "RELAY_OPENAI_IMAGE_KEY",
-    "COMPOSIO_API_KEY",
   ] as const;
   let saved: Record<string, string | undefined>;
 
@@ -741,16 +740,16 @@ describe("credential env preference", () => {
 
   it("syncCredentialEnv keeps process.env in step with a credential save", () => {
     process.env.XAI_API_KEY = "boot-injected";
-    process.env.COMPOSIO_API_KEY = "boot-injected";
+    process.env.OPENCODE_API_KEY = "boot-injected";
     syncCredentialEnv({
       xai: { key: "just-saved" },
-      composio: { apiKey: "ak_just_saved" },
+      opencodeGo: { apiKey: "ocg_just_saved" },
       profile: { name: "Ada" },
     });
     // a saved value replaces the boot-time one; a cleared value drops it;
     // untouched sections change nothing
     expect(process.env.XAI_API_KEY).toBe("just-saved");
-    expect(process.env.COMPOSIO_API_KEY).toBe("ak_just_saved");
+    expect(process.env.OPENCODE_API_KEY).toBe("ocg_just_saved");
   });
 
   it("syncCredentialEnv keeps model and provider env in step with a save", () => {

@@ -86,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The harness and pure desktop capabilities stay portable across all
+        # The harness and pure browser capabilities stay portable across all
         # supported host platforms. POSIX-only process tests self-skip.
         # scripts/ci-scope.mjs picks the platforms: PRs run Linux and Windows
         # (the account runs only five macOS jobs at a time, and a PR used to

@@ -14,12 +14,12 @@ import {
   ombAskProtocolPrompt,
   parseAskQuestions,
   parseChoices,
-  parseOmbAskQuestions,
+  parseRelayAskQuestions,
   parseProtocolAskQuestions,
   questionAnswersById,
   questionAnswersByQuestion,
   questionChoices,
-  stripOmbAskBlock,
+  stripRelayAskBlock,
   type AskQuestion,
 } from "./ask-question";
 
@@ -205,12 +205,12 @@ describe("ASK_USER_TOOL_DEFINITION", () => {
   });
 });
 
-describe("parseOmbAskQuestions", () => {
+describe("parseRelayAskQuestions", () => {
   const block = (questions: unknown) => "```relay-ask\n" + JSON.stringify({ questions }) + "\n```";
 
   it("extracts the questions from a fenced relay-ask block", () => {
     expect(
-      parseOmbAskQuestions(
+      parseRelayAskQuestions(
         block([{ question: "Ship today?", options: [{ label: "Yes" }, { label: "No" }] }, { question: "Who reviews?", header: "Review", options: [] }]),
       ),
     ).toEqual([
@@ -220,13 +220,13 @@ describe("parseOmbAskQuestions", () => {
   });
 
   it("returns null when the fence holds JSON garbage", () => {
-    expect(parseOmbAskQuestions("```relay-ask\n{not json at all\n`")).toBeNull();
-    expect(parseOmbAskQuestions("```relay-ask\n\"just a string\"\n`")).toBeNull();
-    expect(parseOmbAskQuestions("```relay-ask\n{\"questions\": []}\n`")).toBeNull();
+    expect(parseRelayAskQuestions("```relay-ask\n{not json at all\n`")).toBeNull();
+    expect(parseRelayAskQuestions("```relay-ask\n\"just a string\"\n`")).toBeNull();
+    expect(parseRelayAskQuestions("```relay-ask\n{\"questions\": []}\n`")).toBeNull();
   });
 
   it("caps an oversized block at the shared question limit", () => {
-    const questions = parseOmbAskQuestions(
+    const questions = parseRelayAskQuestions(
       block(Array.from({ length: MAX_QUESTIONS + 4 }, (_, index) => ({ question: "q" + index, options: [] }))),
     )!;
     expect(questions).toHaveLength(MAX_QUESTIONS);
@@ -237,7 +237,7 @@ describe("parseOmbAskQuestions", () => {
       block([{ question: "first?", options: [] }]) +
       "\n\nprose between\n\n" +
       block([{ question: "second?", options: [] }]);
-    expect(parseOmbAskQuestions(output)).toEqual([{ question: "first?", options: [] }]);
+    expect(parseRelayAskQuestions(output)).toEqual([{ question: "first?", options: [] }]);
   });
 
   it("finds the block inside surrounding prose", () => {
@@ -245,23 +245,23 @@ describe("parseOmbAskQuestions", () => {
       "Here is what I found.\n\n" +
       block([{ question: "Which account?", options: [{ label: "Alpha" }] }]) +
       "\n\nEverything else is settled.";
-    expect(parseOmbAskQuestions(output)).toEqual([{ question: "Which account?", options: [{ label: "Alpha" }] }]);
+    expect(parseRelayAskQuestions(output)).toEqual([{ question: "Which account?", options: [{ label: "Alpha" }] }]);
   });
 
   it("returns null with no fence at all", () => {
-    expect(parseOmbAskQuestions("I have no questions, only statements.")).toBeNull();
+    expect(parseRelayAskQuestions("I have no questions, only statements.")).toBeNull();
   });
 });
 
-describe("stripOmbAskBlock", () => {
+describe("stripRelayAskBlock", () => {
   it("removes the block and its fence, keeping the prose", () => {
     const output = "Here is my summary.\n\n```relay-ask\n{\"questions\":[]}\n```\n\nThanks!";
-    expect(stripOmbAskBlock(output)).toBe("Here is my summary.\n\nThanks!");
+    expect(stripRelayAskBlock(output)).toBe("Here is my summary.\n\nThanks!");
   });
 
   it("leaves output without a block untouched", () => {
     const output = "Just prose, twice over.\n\nNothing fenced here.";
-    expect(stripOmbAskBlock(output)).toBe(output);
+    expect(stripRelayAskBlock(output)).toBe(output);
   });
 });
 

@@ -1,7 +1,7 @@
 // The hosted connector never talks to the reusable LAN listener on :8810.
 // A guardian process owns this loopback gateway instead and forwards to one
 // per-launch Unix socket / Windows named pipe belonging to the exact sidecar
-// Electron started. If either owner disappears, the route fails closed.
+// that started it. If either owner disappears, the route fails closed.
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";

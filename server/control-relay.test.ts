@@ -10,7 +10,7 @@ import {
   HELP,
   HELP_UI,
   launchVerificationServer,
-  runControlOmb,
+  runControlRelay,
 } from "../scripts/control-relay.ts";
 import { resolveUiChrome, UI_MUTATING } from "../scripts/testing/control-relay-ui.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
@@ -32,17 +32,17 @@ describe("control-relay command mapping", () => {
     const verbs = [...UI_MUTATING, "snapshot", "screenshot", "console", "wait-settle", "hover"];
     expect(UI_MUTATING).toEqual(new Set(["click", "type", "press", "flag", "eval"]));
     for (const verb of verbs) {
-      await expect(runControlOmb(["ui", verb], { env })).rejects.toMatchObject({
+      await expect(runControlRelay(["ui", verb], { env })).rejects.toMatchObject({
         message: `ui ${verb} requires --ui HANDLE`,
         hint: expect.stringContaining("ui launch"),
       });
       expect(HELP_UI).toContain(`\n  ui ${verb} --ui HANDLE`);
     }
     expect(HELP).toContain(HELP_UI);
-    expect(await runControlOmb(["ui", "help"])).toBe(HELP_UI);
-    await expect(runControlOmb(["ui", "launch"])).rejects.toThrow("ui launch is available only from the executable CLI");
-    await expect(runControlOmb(["ui", "bogus"])).rejects.toThrow('unknown ui command "bogus"');
-    await expect(runControlOmb(["ui", "snapshot", "--ui", "/nowhere/ui.json"])).rejects.toThrow("could not read the ui handle");
+    expect(await runControlRelay(["ui", "help"])).toBe(HELP_UI);
+    await expect(runControlRelay(["ui", "launch"])).rejects.toThrow("ui launch is available only from the executable CLI");
+    await expect(runControlRelay(["ui", "bogus"])).rejects.toThrow('unknown ui command "bogus"');
+    await expect(runControlRelay(["ui", "snapshot", "--ui", "/nowhere/ui.json"])).rejects.toThrow("could not read the ui handle");
   });
 
   it("refuses a handle whose launch has already been stopped", async () => {
@@ -54,12 +54,12 @@ describe("control-relay command mapping", () => {
         home: join(dir, "gone"), botId: "bot-1", logPath: "/fixture/server.log", token: "fixture-owner-token",
         chrome: "/fixture/chrome", driverUrl: "http://127.0.0.1:19998",
       }));
-      await expect(runControlOmb(["ui", "snapshot", "--ui", handle])).rejects.toMatchObject({
+      await expect(runControlRelay(["ui", "snapshot", "--ui", handle])).rejects.toMatchObject({
         message: expect.stringContaining("data directory is gone"),
         hint: expect.stringContaining("ui launch"),
       });
       writeFileSync(handle, JSON.stringify({ url: "http://127.0.0.1:19999" }));
-      await expect(runControlOmb(["ui", "snapshot", "--ui", handle])).rejects.toThrow("lacks previewUrl");
+      await expect(runControlRelay(["ui", "snapshot", "--ui", handle])).rejects.toThrow("lacks previewUrl");
     } finally {
       await removeTempDir(dir);
     }
@@ -98,7 +98,7 @@ describe("control-relay command mapping", () => {
             { instanceId: "missing", snapshot: { state: "unavailable" } },
           ],
         });
-    const result = await runControlOmb(["doctor", "--url", "http://127.0.0.1:19999"], {
+    const result = await runControlRelay(["doctor", "--url", "http://127.0.0.1:19999"], {
       callTool: callTool as any,
     }) as any;
     expect(callTool.mock.calls.map(([name]) => name)).toEqual(["get_system_health", "list_available_models"]);
@@ -114,7 +114,7 @@ describe("control-relay command mapping", () => {
       ? { status: "connected", app: "another-app" }
       : { instances: [{ instanceId: "ready", snapshot: { state: "available" } }] });
 
-    const result = await runControlOmb(["doctor", "--url", "http://127.0.0.1:19999"], {
+    const result = await runControlRelay(["doctor", "--url", "http://127.0.0.1:19999"], {
       callTool: callTool as any,
     }) as any;
 
@@ -122,7 +122,7 @@ describe("control-relay command mapping", () => {
   });
 
   it("refuses to mutate a silently discovered live app", async () => {
-    await expect(runControlOmb(["new-bot", "--name", "Probe"], {
+    await expect(runControlRelay(["new-bot", "--name", "Probe"], {
       callTool: vi.fn() as any,
       env: {},
     })).rejects.toMatchObject({
@@ -133,12 +133,12 @@ describe("control-relay command mapping", () => {
   it("maps bounded reads and dry-run actions without reimplementing them", async () => {
     const callTool = vi.fn(async (name: string, args: Record<string, unknown>) => ({ name, args }));
     const env = { RELAY_URL: "http://127.0.0.1:19999" };
-    await expect(runControlOmb(["messages", "--channel", "room-1", "--limit", "20"], {
+    await expect(runControlRelay(["messages", "--channel", "room-1", "--limit", "20"], {
       callTool: callTool as any,
       env,
     })).resolves.toEqual({ name: "get_channel_messages", args: { channel_id: "room-1", limit: 20 } });
 
-    await expect(runControlOmb(["send", "--bot", "bot-1", "--text", "hello", "--dry-run"], {
+    await expect(runControlRelay(["send", "--bot", "bot-1", "--text", "hello", "--dry-run"], {
       callTool: callTool as any,
       env: {},
     })).resolves.toMatchObject({
@@ -155,14 +155,14 @@ describe("control-relay command mapping", () => {
     // a cleanly resumed turn never compacts.
     const callTool = vi.fn(async (name: string, args: Record<string, unknown>) => ({ name, args }));
     const env = { RELAY_URL: "http://127.0.0.1:19999" };
-    await expect(runControlOmb(
+    await expect(runControlRelay(
       ["edit", "--bot", "bot-1", "--message", "msg-9", "--text", "say that again"],
       { callTool: callTool as any, env },
     )).resolves.toEqual({
       name: "edit_bot_message",
       args: { bot_id: "bot-1", message_id: "msg-9", text: "say that again" },
     });
-    await expect(runControlOmb(
+    await expect(runControlRelay(
       ["edit", "--bot", "bot-1", "--message", "msg-9", "--text", "again", "--task", "task-2", "--dry-run"],
       { callTool: callTool as any, env: {} },
     )).resolves.toMatchObject({
@@ -176,7 +176,7 @@ describe("control-relay command mapping", () => {
   it("treats edit as mutating, so it cannot reach a silently discovered app", async () => {
     // it forks a live conversation and starts a turn; it must never land on
     // whatever instance happened to be running
-    await expect(runControlOmb(["edit", "--bot", "b", "--message", "m", "--text", "x"], {
+    await expect(runControlRelay(["edit", "--bot", "b", "--message", "m", "--text", "x"], {
       callTool: vi.fn() as any,
       env: {},
     })).rejects.toMatchObject({
@@ -192,14 +192,14 @@ describe("control-relay command mapping", () => {
       ["edit", "--bot", "b", "--text", "x"],
       ["edit", "--bot", "b", "--message", "m"],
     ]) {
-      await expect(runControlOmb(args, { callTool: callTool as any, env })).rejects.toThrow(/is required/);
+      await expect(runControlRelay(args, { callTool: callTool as any, env })).rejects.toThrow(/is required/);
     }
     expect(callTool).not.toHaveBeenCalled();
   });
 
   it("rejects invalid bounds before the shared tool is called", async () => {
     const callTool = vi.fn();
-    await expect(runControlOmb(["wait", "--bot", "bot-1", "--timeout", "0"], {
+    await expect(runControlRelay(["wait", "--bot", "bot-1", "--timeout", "0"], {
       callTool: callTool as any,
       env: {},
     })).rejects.toThrow("--timeout must be an integer from 1 to 120");
@@ -216,13 +216,13 @@ describe("control-relay command mapping", () => {
       ["interrupt", "interrupt_conversation", []],
       ["set-model", "set_bot_model", ["--instance", "claude", "--model", "model-b", "--effort", "high"]],
     ] as const) {
-      await expect(runControlOmb([command, "--bot", "bot-1", "--task", "task-a", ...extra], dependencies))
+      await expect(runControlRelay([command, "--bot", "bot-1", "--task", "task-a", ...extra], dependencies))
         .resolves.toMatchObject({ name: tool, args: { task_id: "task-a" } });
     }
     expect(callTool.mock.calls.at(-1)?.[1]).toEqual({
       bot_id: "bot-1", task_id: "task-a", instance_id: "claude", model: "model-b", effort: "high",
     });
-    await expect(runControlOmb(["set-model", "--bot", "bot-1", "--instance", "claude", "--model", "model-b"], {
+    await expect(runControlRelay(["set-model", "--bot", "bot-1", "--instance", "claude", "--model", "model-b"], {
       callTool: callTool as any, env: {},
     })).rejects.toThrow("explicit Relay instance");
   });
@@ -240,16 +240,16 @@ describe("control-relay isolated verification loop", () => {
     const session = await launchVerificationServer(parentEnv);
     const env = { RELAY_URL: session.info.url };
     try {
-      const doctor = await runControlOmb(["doctor"], { env }) as any;
+      const doctor = await runControlRelay(["doctor"], { env }) as any;
       expect(doctor.ok).toBe(true);
       expect(doctor.availableEngines).toEqual(["claude"]);
 
-      const created = await runControlOmb(["new-bot", "--name", "Verification Probe"], { env }) as any;
+      const created = await runControlRelay(["new-bot", "--name", "Verification Probe"], { env }) as any;
       const botId = created.bot.id as string;
-      await runControlOmb(["send", "--bot", botId, "--text", "hello from the verification test"], { env });
-      const settled = await runControlOmb(["wait", "--bot", botId, "--timeout", "20"], { env }) as any;
+      await runControlRelay(["send", "--bot", botId, "--text", "hello from the verification test"], { env });
+      const settled = await runControlRelay(["wait", "--bot", botId, "--timeout", "20"], { env }) as any;
       expect(settled.status).toBe("settled");
-      const transcript = await runControlOmb(["messages", "--bot", botId, "--limit", "10"], { env }) as any;
+      const transcript = await runControlRelay(["messages", "--bot", botId, "--limit", "10"], { env }) as any;
       expect(transcript.messages.some((message: { role?: string }) => message.role === "bot")).toBe(true);
       const fixtureEnv = JSON.parse(readFileSync(session.fixtureDumpPath, "utf8")).env as Record<string, string>;
       expect(fixtureEnv).not.toHaveProperty("COMPOSIO_API_KEY");
@@ -273,12 +273,12 @@ describe("control-relay isolated verification loop", () => {
     });
     const env = { RELAY_URL: session.info.url };
     try {
-      const created = await runControlOmb(["new-bot", "--name", "Tool Script Probe"], { env }) as any;
+      const created = await runControlRelay(["new-bot", "--name", "Tool Script Probe"], { env }) as any;
       const botId = created.bot.id as string;
-      await runControlOmb(["send", "--bot", botId, "--text", "run both commands"], { env });
-      const settled = await runControlOmb(["wait", "--bot", botId, "--timeout", "20"], { env }) as any;
+      await runControlRelay(["send", "--bot", botId, "--text", "run both commands"], { env });
+      const settled = await runControlRelay(["wait", "--bot", botId, "--timeout", "20"], { env }) as any;
       expect(settled.status).toBe("settled");
-      const transcript = await runControlOmb(["messages", "--bot", botId, "--limit", "10"], { env }) as any;
+      const transcript = await runControlRelay(["messages", "--bot", botId, "--limit", "10"], { env }) as any;
       const tools = transcript.messages
         .filter((message: { kind?: string }) => message.kind === "activity")
         .map((message: { tool?: { name?: string; ok?: boolean } }) => ({ name: message.tool?.name, ok: message.tool?.ok }));

@@ -15,7 +15,6 @@
 FROM node:24-bookworm-slim AS build
 WORKDIR /src
 RUN npm install -g pnpm@10.33.0
-ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 # Every workspace manifest must exist before the filtered install resolves the
 # lockfile (the root + the Scribe subtree + the vendored @vexa modules).
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./

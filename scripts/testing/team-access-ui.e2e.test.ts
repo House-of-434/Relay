@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { waitForExit } from "../../server/testing/cleanup.ts";
 import { registerOwnerFetch } from "../../server/testing/owner.ts";
-import { runControlOmb } from "../control-relay.ts";
+import { runControlRelay } from "../control-relay.ts";
 import { uiE2eEnabled } from "./control-relay-ui.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -34,7 +34,7 @@ const enabled = uiE2eEnabled();
       if (!response.ok) throw new Error(JSON.stringify(result));
       return result;
     };
-    const ui = (verb: string, ...args: string[]) => runControlOmb(["ui", verb, "--ui", info.ui, ...args]) as Promise<any>;
+    const ui = (verb: string, ...args: string[]) => runControlRelay(["ui", verb, "--ui", info.ui, ...args]) as Promise<any>;
     const click = (name: string) => ui("click", "--name", name);
     // The browser harness does not assign refs to native <summary> nodes.
     // The disclosure remounts closed on save, so open it idempotently.

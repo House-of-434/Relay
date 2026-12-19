@@ -57,7 +57,7 @@ export function BotSettingsDialog({ bot }: { bot: Bot }) {
     // Model selection lives in the chat header; showing it here too is the
     // same control twice in one workflow.
     .filter((entry) => entry.id !== "model")
-    .filter((entry) => entry.id !== "visibility" || (!window.ogb && ownerOrAdmin === true));
+    .filter((entry) => entry.id !== "visibility" || ownerOrAdmin === true);
   const visibleSections = sections.filter((entry) => sectionMatches(entry, q));
 
   const [historyRows, setHistoryRows] = useState<HistoryRow[] | null>(null);

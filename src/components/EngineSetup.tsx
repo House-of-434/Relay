@@ -2,7 +2,7 @@
 // errors. The command has one inline copy action and one primary next step;
 // unusable model lists stay out of the way until the engine is ready.
 import { useEffect, useState } from "react";
-import { AlertTriangle, Check, Copy, Download, ExternalLink, Loader2, LogIn, TerminalSquare } from "lucide-react";
+import { AlertTriangle, Check, Copy, Download, ExternalLink, Loader2, LogIn } from "lucide-react";
 import { api, type EngineInstall, type InstanceInfo, useStore } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -12,8 +12,6 @@ import { ClaudeSignIn } from "./ClaudeSignIn";
 type Platform = "darwin" | "win32" | "linux";
 
 function hostPlatform(): Platform {
-  const platform = window.ogb?.platform;
-  if (platform === "darwin" || platform === "win32" || platform === "linux") return platform;
   const userAgent = navigator.userAgent;
   if (userAgent.includes("Mac")) return "darwin";
   if (userAgent.includes("Win")) return "win32";
@@ -39,33 +37,21 @@ export function needsCli(instance: InstanceInfo | undefined): boolean {
 
 export function CommandRow({
   command,
-  actionLabel,
   compact = false,
 }: {
   command: string;
-  actionLabel: string;
   compact?: boolean;
 }) {
-  const [status, setStatus] = useState<"copied" | "opened" | null>(null);
-  const canOpen = typeof window !== "undefined" && Boolean(window.ogb?.openInstallTerminal);
-
-  const settle = (next: "copied" | "opened") => {
-    setStatus(next);
-    window.setTimeout(() => setStatus(null), 2200);
-  };
+  const [copied, setCopied] = useState(false);
 
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(command);
-      settle("copied");
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2200);
     } catch {
       // The command remains selectable when clipboard access is blocked.
     }
-  };
-
-  const openTerminal = async () => {
-    const opened = await window.ogb!.openInstallTerminal!(command);
-    settle(opened ? "opened" : "copied");
   };
 
   if (compact) {
@@ -81,24 +67,9 @@ export function CommandRow({
           title={t("engineSetup.copyCommand")}
           className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-ink-secondary hover:bg-control hover:text-ink"
         >
-          {status === "copied" ? <Check size={12} className="text-success" /> : <Copy size={12} />}
-          {status === "copied" ? t("engineSetup.copied") : t("engineSetup.copy")}
+          {copied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
+          {copied ? t("engineSetup.copied") : t("engineSetup.copy")}
         </button>
-        {canOpen && (
-          <button
-            type="button"
-            onClick={() => void openTerminal()}
-            aria-label={actionLabel}
-            title={actionLabel}
-            className="flex shrink-0 items-center gap-1 rounded-md bg-accent px-2 py-1 text-[11px] font-semibold text-white hover:brightness-110"
-          >
-            {status === "opened" ? <Check size={12} /> : <TerminalSquare size={12} />}
-            {status === "opened" ? t("engineSetup.opened") : t("engineSetup.terminal")}
-          </button>
-        )}
-        <span aria-live="polite" className="sr-only">
-          {status === "opened" ? t("engineSetup.openedHint") : ""}
-        </span>
       </div>
     );
   }
@@ -109,44 +80,15 @@ export function CommandRow({
         <code className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-secondary" title={command}>
           {command}
         </code>
-        {canOpen && (
-          <button
-            type="button"
-            onClick={() => void copy()}
-            aria-label={t("engineSetup.copyCommand")}
-            title={t("engineSetup.copyCommand")}
-            className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[11.5px] font-medium text-ink-secondary hover:bg-control hover:text-ink"
-          >
-            {status === "copied" ? <Check size={12} className="text-success" /> : <Copy size={12} />}
-            {status === "copied" ? t("engineSetup.copied") : t("engineSetup.copy")}
-          </button>
-        )}
       </div>
-
-      {canOpen ? (
-        <>
-          <button
-            type="button"
-            onClick={() => void openTerminal()}
-            className="mt-2 flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-accent px-3 py-2 text-[12.5px] font-semibold text-white hover:brightness-110"
-          >
-            {status === "opened" ? <Check size={14} /> : <TerminalSquare size={14} />}
-            {status === "opened" ? t("engineSetup.terminalOpened") : actionLabel}
-          </button>
-          <p aria-live="polite" className="mt-1.5 text-center text-[11px] text-ink-tertiary">
-            {status === "opened" ? t("engineSetup.pasteHint") : t("engineSetup.copyOnOpenHint")}
-          </p>
-        </>
-      ) : (
-        <button
-          type="button"
-          onClick={() => void copy()}
-          className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-control px-3 py-2 text-[12.5px] font-semibold text-ink hover:bg-raised-hover"
-        >
-          {status === "copied" ? <Check size={14} className="text-success" /> : <Copy size={14} />}
-          {status === "copied" ? t("engineSetup.commandCopied") : t("engineSetup.copyCommand")}
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={() => void copy()}
+        className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-control px-3 py-2 text-[12.5px] font-semibold text-ink hover:bg-raised-hover"
+      >
+        {copied ? <Check size={14} className="text-success" /> : <Copy size={14} />}
+        {copied ? t("engineSetup.commandCopied") : t("engineSetup.copyCommand")}
+      </button>
     </div>
   );
 }
@@ -196,7 +138,7 @@ function ServerEngineInstall({ instance, mode, command }: { instance: InstanceIn
       {command && (
         <details className="rounded-lg border border-hairline/50 bg-app px-2.5 py-2 text-[11.5px] text-ink-secondary">
           <summary className="cursor-pointer select-none">{t("engineSetup.preferTerminal")}</summary>
-          <CommandRow command={command} actionLabel={t(mode === "update" ? "engineSetup.openUpdate" : "engineSetup.openInstall")} compact />
+          <CommandRow command={command} compact />
         </details>
       )}
     </div>
@@ -228,7 +170,7 @@ export function EngineUpdateNotice({
       </div>
       {instance?.install?.server
         ? <ServerEngineInstall instance={instance} mode="update" command={update.command} />
-        : <CommandRow command={update.command} actionLabel={t("engineSetup.openUpdate")} compact />}
+        : <CommandRow command={update.command} compact />}
     </div>
   );
 }
@@ -299,8 +241,7 @@ function ManagedEngineSetup({ instance, signInOnly }: { instance: InstanceInfo; 
     }
     if (!auth.flowId || !auth.authorizationUrl) throw new Error(t("engineSetup.googleNoLink"));
     setFlow({ flowId: auth.flowId, authorizationUrl: auth.authorizationUrl });
-    if (window.ogb?.openExternal) await window.ogb.openExternal(auth.authorizationUrl);
-    else window.open(auth.authorizationUrl, "_blank", "noopener,noreferrer");
+    window.open(auth.authorizationUrl, "_blank", "noopener,noreferrer");
   });
 
   const complete = () => run("complete", async () => {
@@ -473,10 +414,7 @@ export function EngineSetup({
       ) : install.managed ? (
         <ManagedEngineSetup instance={instance} signInOnly={signInOnly} />
       ) : command ? (
-        <CommandRow
-          command={command}
-          actionLabel={signInOnly ? t("engineSetup.openSignIn") : t("engineSetup.openInstall")}
-        />
+        <CommandRow command={command} />
       ) : (
         <p className="mt-3 rounded-lg bg-inset px-2.5 py-2 text-[12px] leading-relaxed text-ink-secondary">
           {t("engineSetup.noInstaller")}

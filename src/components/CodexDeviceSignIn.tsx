@@ -88,9 +88,7 @@ export function DeviceSignInProgress({ auth, browserPkce = false }: { auth: Devi
           {copied ? <Check size={15} className="text-success" /> : <Copy size={15} />}
         </button>
       </div></>}
-      <a href={link} target="_blank" rel="noopener noreferrer" onClick={(event) => {
-        if (window.ogb?.openExternal) { event.preventDefault(); void openExternalLink(link); }
-      }} className={browserPkce ? chatgptButton : "flex items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2 text-[12.5px] font-semibold text-white hover:brightness-110"}>
+      <a href={link} target="_blank" rel="noopener noreferrer" className={browserPkce ? chatgptButton : "flex items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2 text-[12.5px] font-semibold text-white hover:brightness-110"}>
         {browserPkce && <CodexMark size={16} className="fill-current" />}
         {t(browserPkce ? "engineSetup.chatgpt.start" : "engineSetup.device.openChatGPT")} <ExternalLink size={13} />
       </a>

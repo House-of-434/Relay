@@ -77,8 +77,7 @@ export function WelcomeFlow({
   /** The seeded bot the exit beat names; null when the roster is empty. */
   bot: Bot | null;
   onDone: () => void;
-  /** Open on a given beat: the preview, and resuming after the engines beat
-   * sent the person to Settings → Organisation. */
+  /** Open on a given beat: the preview. */
   initialBeat?: BeatId;
   /** Preview only: fill the parent instead of the viewport. */
   embedded?: boolean;
@@ -244,7 +243,7 @@ export function WelcomeFlow({
           {beat === "hello" && <HelloBeat {...beatProps} hosted={hosted} sharedWorkspace={sharedWorkspace} />}
           {beat === "team" && <TeamBeat {...beatProps} />}
           {beat === "reel" && <FeatureReel {...beatProps} />}
-          {beat === "engines" && <EnginesBeat {...beatProps} hosted={hosted} />}
+          {beat === "engines" && <EnginesBeat {...beatProps} />}
           {beat === "bot" && (
             <MeetYourBotBeat
               bot={bot}

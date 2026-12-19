@@ -1,14 +1,12 @@
-// The two connection surfaces in the real renderer: the Connections
-// marketplace and the Settings → Servers card. Only the Google connection
-// inventory and the desktop's saved-servers bridge are simulated; the panels,
-// the store, the confirm dialog and every fetch below them are the shipping
-// code.
+// The Connections marketplace in the real renderer. Only the Google
+// connection inventory is simulated; the panel, the store, the confirm dialog
+// and every fetch below it are the shipping code.
 import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { waitForExit } from "../../server/testing/cleanup.ts";
-import { runControlOmb } from "../control-relay.ts";
+import { runControlRelay } from "../control-relay.ts";
 import { resolveUiChrome , uiE2eEnabled } from "./control-relay-ui.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -48,39 +46,11 @@ const GOOGLE_FIXTURE = `(() => {
   return true;
 })()`;
 
-/** A saved-servers bridge that answers on command: `mode` picks whether the
- *  privileged list read succeeds, hangs or refuses. */
-const SERVERS_FIXTURE = `(() => {
-  const calls = [];
-  const saved = { activeId: "local", environments: [
-    { id: "srv_ada", name: "Ada's VPS", origin: "https://relay.ada.houseof434.com" },
-    { id: "srv_lab", name: "Lab", origin: "https://lab.houseof434.com" }
-  ] };
-  window.ogb = Object.assign(window.ogb || {}, {
-    environments: {
-      state: async () => {
-        calls.push("state");
-        const mode = window.serversMode;
-        if (mode === "hang") return new Promise(() => {});
-        if (mode === "fail") throw new Error("the privileged read refused");
-        return structuredClone(saved);
-      },
-      switch: async (id) => { calls.push("switch:" + id); },
-      forget: async (id) => { calls.push("forget:" + id); saved.environments = saved.environments.filter((e) => e.id !== id); },
-      addFromLink: async (link, name) => { calls.push("add:" + link + ":" + name); },
-      onOpenSettings: () => () => {}
-    }
-  });
-  window.serversFixture = { calls, saved };
-  window.serversMode = "ok";
-  return true;
-})()`;
-
-describe("Connections marketplace and the Servers settings card", () => {
+describe("Connections marketplace", () => {
   let child: ChildProcess | undefined;
   afterAll(async () => { await waitForExit(child, { signal: "SIGINT", graceMs: 30_000 }); });
 
-  (enabled ? it : it.skip)("offers one Disconnect per service and marketplace-style server rows", async () => {
+  (enabled ? it : it.skip)("offers one Disconnect per service", async () => {
     let stdout = "";
     let stderr = "";
     let info: { ui: string; url: string; dataDir: string; logPath: string };
@@ -94,7 +64,7 @@ describe("Connections marketplace and the Servers settings card", () => {
       if (child!.exitCode !== null || child!.signalCode !== null) throw new Error(`UI launcher exited: ${stderr}`);
       try { info = JSON.parse(stdout); return Boolean(info.ui); } catch { return false; }
     }, { timeout: launchTimeout, interval: 250 }).toBe(true);
-    const ui = (verb: string, ...args: string[]) => runControlOmb(["ui", verb, "--ui", info!.ui, ...args]) as Promise<Record<string, any>>;
+    const ui = (verb: string, ...args: string[]) => runControlRelay(["ui", verb, "--ui", info!.ui, ...args]) as Promise<Record<string, any>>;
     const evaluate = async (js: string) => (await ui("eval", "--js", js)).result;
     const snapshot = async () => (await ui("snapshot")).snapshot as string;
     const clickText = (label: string) => evaluate(`(() => { const b = Array.from(document.querySelectorAll('button')).find((n) => n.textContent.trim() === ${JSON.stringify(label)}); if (!b) throw new Error("no button " + ${JSON.stringify(label)}); b.click(); return true; })()`);
@@ -158,47 +128,5 @@ describe("Connections marketplace and the Servers settings card", () => {
     expect(await evaluate("window.googleFixtureConfirm")).toBe("Disconnect Gmail? Relay will lose access to your Gmail data until you connect again.");
     await closePanel();
 
-    // The Servers card: a logo tile and a status pill per row, a spinner while
-    // the privileged list is in flight, and its own failure sentence with a
-    // Retry that recovers.
-    await evaluate(SERVERS_FIXTURE);
-    await evaluate(`document.querySelector('button[aria-label="You"]').click(); true`);
-    await clickText("Settings");
-    await clickText("Servers");
-    await expect.poll(() => evaluate(`document.querySelector('[role=dialog]').innerText`), { timeout: 10_000 }).toContain("This computer");
-    // A logo tile per row: the local one is this app's icon, and a saved server
-    // that cannot serve its own falls back to a letter rather than an empty box.
-    await expect.poll(() => evaluate(`Array.from(document.querySelectorAll('[role=dialog] li')).map((row) => row.querySelector('img') ? 'logo-tile' : 'letter-tile')`), { timeout: 10_000 })
-      .toEqual(["logo-tile", "letter-tile", "letter-tile"]);
-    expect(await evaluate(`Array.from(document.querySelectorAll('[role=dialog] span')).filter((n) => n.textContent.trim() === 'Current').length`)).toBe(1);
-    await ui("screenshot", "--out", evidence("servers-rows"));
-
-    // A list read that never lands leaves a spinner, not an empty card.
-    await evaluate(`(() => { window.serversMode = "hang"; document.querySelector('[role=dialog] button[aria-label="Close settings"]').click(); return true; })()`);
-    await evaluate(`document.querySelector('button[aria-label="You"]').click(); true`);
-    await clickText("Settings");
-    await clickText("Servers");
-    await expect.poll(() => evaluate(`document.querySelector('[role=dialog]').innerText`), { timeout: 10_000 }).toContain("Loading servers");
-    await ui("screenshot", "--out", evidence("servers-loading"));
-
-    // A list read that fails says so on its own terms and offers Retry, which
-    // brings the rows back once the bridge answers.
-    await evaluate(`(() => { window.serversMode = "fail"; document.querySelector('[role=dialog] button[aria-label="Close settings"]').click(); return true; })()`);
-    await evaluate(`document.querySelector('button[aria-label="You"]').click(); true`);
-    await clickText("Settings");
-    await clickText("Servers");
-    await expect.poll(() => evaluate(`document.querySelector('[role=dialog]').innerText`), { timeout: 10_000 }).toContain("Saved servers could not be loaded.");
-    await ui("screenshot", "--out", evidence("servers-load-failed"));
-    await evaluate(`window.serversMode = "ok"; true`);
-    await clickText("Retry");
-    await expect.poll(() => evaluate(`document.querySelector('[role=dialog]').innerText`), { timeout: 10_000 }).toContain("Ada's VPS");
-
-    // A forget that works, whose read-back then refuses, must say the list may
-    // be stale rather than leave a row that looks un-forgotten.
-    await evaluate(`(() => { const real = window.ogb.environments.forget; window.ogb.environments.forget = async (id) => { await real(id); window.serversMode = "fail"; }; return true; })()`);
-    await evaluate(`(() => { document.querySelector('button[aria-label="Forget Lab"]').click(); return true; })()`);
-    await expect.poll(() => evaluate(`Array.from(document.querySelectorAll('[role=alert]')).map((n) => n.textContent)`), { timeout: 10_000 })
-      .toEqual(["Saved servers could not be refreshed."]);
-    expect(await evaluate("window.serversFixture.calls")).toContain("forget:srv_lab");
   }, launchTimeout + 120_000);
 });

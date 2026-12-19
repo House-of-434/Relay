@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import type { WireMessage } from "../../shared/wire.ts";
-import { launchVerificationServer, runControlOmb } from "../control-relay.ts";
+import { launchVerificationServer, runControlRelay } from "../control-relay.ts";
 import { driverCall, ensureUiChrome, startUiDriver , uiE2eEnabled } from "./control-relay-ui.ts";
 import { fixtureApi, mountPreview, type MountedPreview } from "./preview-fixture.ts";
 
@@ -31,7 +31,7 @@ it.skipIf(!enabled)("drains pending text and reasoning with rAF paused, then set
     if (verb === "console") return driverCall(driver.url, "console", {});
     throw new Error(`unsupported browser verb: ${verb}`);
   };
-  const control = (...args: string[]) => runControlOmb([...args, "--url", fixture.info.url]) as Promise<any>;
+  const control = (...args: string[]) => runControlRelay([...args, "--url", fixture.info.url]) as Promise<any>;
   const evidence: unknown[] = [{ fixture: fixture.info }];
   let preview: MountedPreview | undefined;
   let target: string[] | undefined;

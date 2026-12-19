@@ -83,9 +83,7 @@ describe("PhoneSecretBridge", () => {
     });
     bridge = new PhoneSecretBridge(send, 200);
     // Fixed vector for the phone's key, sealed with the current
-    // PHONE_SECRET_INFO and AAD prefix. Re-sealed when the module rename
-    // changed those strings: the previous bytes authenticated the old
-    // "OpenMausBot phone credential v1" prefix and no longer open.
+    // PHONE_SECRET_INFO and AAD prefix.
     bridge.receive({
       type: "relay:phone-secret-key",
       version: 1,

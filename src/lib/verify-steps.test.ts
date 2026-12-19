@@ -70,7 +70,7 @@ describe("parseControlCommand", () => {
     ["node scripts\\control-relay.ts doctor", "doctor"],
     ["FOO=1 pnpm control:relay wait --bot b", "wait"],
     ["timeout 30 npx tsx ./scripts/control-relay.ts screenshot > out.png 2>&1", "screenshot"],
-    ["sudo -u maus pnpm control:relay doctor", "doctor"],
+    ["sudo -u relay pnpm control:relay doctor", "doctor"],
   ])("accepts %s as a control-CLI invocation of %s", (command, subcommand) => {
     expect(parseControlCommand(command)).toEqual({ subcommand, dryRun: false });
   });
@@ -140,7 +140,7 @@ describe("parseRunCommand", () => {
     ["npx tsx scripts/x.ts", "npx"],
     ["./node_modules/.bin/vitest run", "vitest"],
     ["FOO=1 timeout 30 git push", "git push"],
-    ["sudo -u maus systemctl restart relay", "systemctl"],
+    ["sudo -u relay systemctl restart relay", "systemctl"],
   ])("%s is a step labelled %s", (command, label) => {
     expect(parseRunCommand(command)).toEqual({ label, verified: false, dryRun: false });
   });

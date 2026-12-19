@@ -25,7 +25,7 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { removeTempDir, waitForExit } from "../../server/testing/cleanup.ts";
 import { registerOwnerFetch } from "../../server/testing/owner.ts";
-import { runControlOmb } from "../control-relay.ts";
+import { runControlRelay } from "../control-relay.ts";
 import { uiE2eEnabled } from "./control-relay-ui.ts";
 import { fixtureApi } from "./preview-fixture.ts";
 
@@ -101,7 +101,7 @@ function launch(args: string[]): Promise<Launched> {
 }
 
 const ui = (verb: string, handle: string, ...args: string[]) =>
-  runControlOmb(["ui", verb, "--ui", handle, ...args]) as Promise<Record<string, any>>;
+  runControlRelay(["ui", verb, "--ui", handle, ...args]) as Promise<Record<string, any>>;
 
 /** "42s" / "1m 05s" → seconds, so the readout can be compared to the stamp. */
 function elapsedSeconds(text: string): number {

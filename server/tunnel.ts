@@ -1,7 +1,7 @@
 // Rung three of the hosting ladder: `relay serve --tunnel` gives a
 // server a public HTTPS address (https://c-<id>.relay.com) with no
-// domain, no proxy and no open port, through the same control plane and
-// Cloudflare tunnel the desktop app already uses. Headless, so:
+// domain, no proxy and no open port, through the control plane and
+// Cloudflare tunnel. Headless, so:
 //
 //   - the account and connector credentials live in a 0600 JSON file under
 //     the data dir instead of the OS keychain (a server has none; a key kept
@@ -15,10 +15,9 @@
 //     request is "through a proxy" by construction and needs a paired
 //     session — the loopback bind and its owner trust are untouched.
 //
-// Everything network- and process-shaped is the desktop's own code
-// (control-plane-client.mjs, companion-account-service.mjs,
-// managed-companion-tunnel.mjs and the connector guardian): one
-// implementation, so a fix lands in both.
+// Everything network- and process-shaped lives in control-plane-client.mjs,
+// companion-account-service.mjs, managed-companion-tunnel.mjs and the
+// connector guardian.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
@@ -139,7 +138,7 @@ export function platformName(platform: NodeJS.Platform = process.platform): "dar
 export interface TunnelAccount {
   service: CompanionAccountService;
   credentials: TunnelCredentials;
-  /** "" when RELAY_CONTROL_PLANE_URL is set to something unusable. */
+  /** "" when RELAY_CONTROL_PLANE_URL is unset or unusable. */
   controlPlane: string;
 }
 
@@ -155,7 +154,7 @@ export function createTunnelAccount(options: {
 }): TunnelAccount {
   const env = options.env ?? process.env;
   const credentials = openTunnelCredentials(options.dataDir);
-  const controlPlane = resolveCompanionControlPlaneURL({ isPackaged: true, environment: env });
+  const controlPlane = resolveCompanionControlPlaneURL({ environment: env });
   const client = controlPlane ? createControlPlaneClient({ baseURL: controlPlane, fetchImpl: options.fetchImpl }) : null;
   const service = createCompanionAccountService({
     client,
@@ -180,8 +179,8 @@ export function fleetCredential(env: NodeJS.ProcessEnv = process.env): string | 
 
 export async function fleetAccess(options: { credential: string; env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch }): Promise<ManagedTunnelAccess> {
   const env = options.env ?? process.env;
-  const controlPlane = resolveCompanionControlPlaneURL({ isPackaged: true, environment: env });
-  if (!controlPlane) throw new Error("RELAY_CONTROL_PLANE_URL is set but is not an https address");
+  const controlPlane = resolveCompanionControlPlaneURL({ environment: env });
+  if (!controlPlane) throw new Error("RELAY_CONTROL_PLANE_URL must be set to an https control-plane origin");
   const client = createControlPlaneClient({ baseURL: controlPlane, fetchImpl: options.fetchImpl });
   try {
     const { endpoint, connectorToken } = await client.ensureEndpoint(options.credential);

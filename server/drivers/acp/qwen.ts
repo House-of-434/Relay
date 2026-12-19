@@ -224,7 +224,7 @@ const support: AcpSupport = {
     docsUrl: "https://qwenlm.github.io/qwen-code-docs/en/users/overview/",
   },
   // A raw -m only changes the model within the saved provider. ACP switches
-  // the complete route and confirms it before any prompt leaves OMB.
+  // the complete route and confirms it before any prompt leaves Relay.
   spawnArgs: (config, turn) => ["--acp", ...qwenApprovalArgs(config.fullAuto, turn.approvalMode)],
   // Qwen's live session/load returns its cached MCP clients, ignoring fresh
   // credentials. Cold-load the same conversation when those inputs change.

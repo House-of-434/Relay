@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-relay.ts";
+import { launchVerificationServer, runControlRelay, type VerificationServer } from "../scripts/control-relay.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 describe("spend cap inside a team goal run", () => {
@@ -40,7 +40,7 @@ describe("spend cap inside a team goal run", () => {
     await removeTempDir(layerDir);
   });
 
-  const control = (args: string[]) => runControlOmb([...args, "--url", session.info.url]) as Promise<any>;
+  const control = (args: string[]) => runControlRelay([...args, "--url", session.info.url]) as Promise<any>;
   const api = (path: string, init: RequestInit = {}) => fetch(`${session.info.url}${path}`, init);
   const put = (body: unknown) => api("/api/config", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 

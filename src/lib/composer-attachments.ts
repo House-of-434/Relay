@@ -402,8 +402,8 @@ export const INLINE_DROP_LIMIT = 512 * 1024;
 export type DroppedFile = Pick<File, "name" | "size" | "type" | "text"> &
   Partial<Pick<File, "arrayBuffer">>;
 
-/** Turn a browser drop into composer attachments. Electron-backed files
- * keep their disk path; small pathless text drops keep their contents.
+/** Turn a browser drop into composer attachments. Files with a known disk
+ * path keep it; small pathless text drops keep their contents.
  * Promise.all preserves the user's drop order even when text reads finish
  * in a different order. */
 export async function attachmentsFromDroppedFiles<T extends DroppedFile>(

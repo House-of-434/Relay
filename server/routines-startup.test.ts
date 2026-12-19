@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
-import { launchVerificationServer, runControlOmb } from "../scripts/control-relay.ts";
+import { launchVerificationServer, runControlRelay } from "../scripts/control-relay.ts";
 import { RoutineManager, type RoutineRun } from "./routines.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { prepareOwnerSession, registerOwnerFetch } from "./testing/owner.ts";
@@ -32,7 +32,7 @@ it("recovers queued/due work without resurrecting an interrupted routine after r
     const reusedBot = (await api("POST", "/api/bots", { name: "Reused routine conversation" })).bot;
     const reusedPeer = (await api("POST", "/api/bots", { name: "New user handoff peer" })).bot;
     await api("POST", `/api/bots/${reusedBot.id}/messages`, { text: "A later user request that owns its own pending handoff." });
-    await runControlOmb(["wait", "--bot", reusedBot.id, "--task", reusedBot.threadId, "--url", url]);
+    await runControlRelay(["wait", "--bot", reusedBot.id, "--task", reusedBot.threadId, "--url", url]);
     const scheduled = (await api("POST", "/api/routines", {
       name: "Due at startup", prompt: "Report after the restart", botId: scheduledBot.id,
       schedule: { type: "once", at: Date.now() + 60 * 60_000 },
@@ -154,8 +154,8 @@ it("recovers queued/due work without resurrecting an interrupted routine after r
       { timeout: 10_000 },
     ).toEqual({});
     const scheduledRun = runs.find((run) => run.routineId === scheduled.id)!;
-    const wait = await runControlOmb(["wait", "--bot", scheduledBot.id, "--task", scheduledRun.threadId!, "--url", url]);
-    const messages = await runControlOmb(["messages", "--bot", scheduledBot.id, "--task", scheduledRun.threadId!, "--url", url]);
+    const wait = await runControlRelay(["wait", "--bot", scheduledBot.id, "--task", scheduledRun.threadId!, "--url", url]);
+    const messages = await runControlRelay(["messages", "--bot", scheduledBot.id, "--task", scheduledRun.threadId!, "--url", url]);
     expect(wait).toMatchObject({ status: "settled" });
     const evidence = { fixture: fixture.info, restartPid: restarted.pid, runs, wait, messages };
     writeFileSync(`${logPath}.routines-restart.json`, JSON.stringify(evidence, null, 2));

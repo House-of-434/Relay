@@ -1,6 +1,5 @@
-// Paste-a-key rows. Packaged Electron saves secrets in the OS-backed store;
-// browser development falls back to PUT /api/config. Secrets are write-only
-// either way — GET /api/config returns configured flags, never values.
+// Paste-a-key rows. Secrets are saved through PUT /api/config. They are
+// write-only — GET /api/config returns configured flags, never values.
 import { useEffect, useId, useRef, useState } from "react";
 import { Check, CircleHelp, ExternalLink, Loader2, TriangleAlert } from "lucide-react";
 import { api, useStore, type ConfigStatus } from "@/state/store";
@@ -9,7 +8,7 @@ import { useMenuMotion } from "./MenuMotion";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 
-export type ConfigSection = "composio" | "opencodeGo" | "anthropic" | "openaiCompat" | "xai" | "mistral";
+export type ConfigSection = "opencodeGo" | "anthropic" | "openaiCompat" | "xai" | "mistral";
 /** Sections whose key can be tried against the provider from the server. */
 export type TestableProvider = "anthropic" | "openaiCompat" | "xai" | "mistral";
 
@@ -23,22 +22,11 @@ const SECTIONS: Record<
     included?: (config: ConfigStatus) => boolean;
   }
 > = {
-  composio: {
-    body: (v) => ({ composio: { apiKey: v } }),
-    flag: (c) => c.composio.configured,
-  },
   opencodeGo: { body: (v) => ({ opencodeGo: { apiKey: v } }), flag: (c) => c.opencodeGo?.configured ?? false },
   anthropic: { body: (v) => ({ anthropic: { key: v } }), flag: (c) => c.anthropic?.configured ?? false },
   openaiCompat: { body: (v) => ({ openaiCompat: { key: v } }), flag: (c) => c.openaiCompat?.configured ?? false },
   mistral: { body: (v) => ({ mistral: { key: v } }), flag: (c) => c.mistral?.configured ?? false },
   xai: { body: (v) => ({ xai: { key: v } }), flag: (c) => c.xai?.configured ?? false },
-};
-
-// Provider keys have no desktop-shell slot yet and go through the server's
-// own 0600 config, the same place they live on a hosted server.
-const ELECTRON_CREDENTIAL: Partial<Record<ConfigSection, "composioApiKey" | "opencodeGoApiKey">> = {
-  composio: "composioApiKey",
-  opencodeGo: "opencodeGoApiKey",
 };
 
 const CREDENTIALS: Record<
@@ -55,14 +43,6 @@ const CREDENTIALS: Record<
     warningKey?: LocaleKey;
   }
 > = {
-  composio: {
-    labelKey: "keys.composio.label",
-    placeholder: "ak_…",
-    descriptionKey: "keys.composio.desc",
-    href: "https://dashboard.composio.dev",
-    linkLabelKey: "keys.composio.link",
-    optional: true,
-  },
   opencodeGo: {
     labelKey: "keys.opencode.label",
     placeholderKey: "keys.opencode.placeholder",
@@ -225,15 +205,11 @@ export function ApiKeyRow({
     setSaving(true);
     setError(null);
     testGeneration.current++;
-    const electronSlot = ELECTRON_CREDENTIAL[section];
     setVerdict(null);
-    const request = window.ogb?.setCredential && electronSlot
-      ? window.ogb.setCredential(electronSlot, value.trim())
-      : api("/api/config", {
-          method: "PUT",
-          body: JSON.stringify(SECTIONS[section].body(value.trim())),
-        });
-    request
+    api("/api/config", {
+      method: "PUT",
+      body: JSON.stringify(SECTIONS[section].body(value.trim())),
+    })
       .then((status: ConfigStatus) => {
         dispatch({ type: "configStatus", config: status });
         setValue("");

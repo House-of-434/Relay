@@ -8,7 +8,6 @@ import {
   APP_REPOSITORY,
   appVersion,
   openExternalLink,
-  platformLabel,
 } from "@/lib/app-links";
 
 export function AboutDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -29,8 +28,6 @@ export function AboutDialog({ open, onClose }: { open: boolean; onClose: () => v
 
   if (!open) return null;
 
-  const platform = platformLabel(window.ogb?.platform);
-
   return (
     <div
       className="tactile-backdrop fixed inset-0 z-50 flex items-center justify-center p-6 max-md:items-end max-md:p-0"
@@ -48,10 +45,7 @@ export function AboutDialog({ open, onClose }: { open: boolean; onClose: () => v
           {APP_NAME}
         </h2>
         <p className="mt-1 flex items-center justify-center gap-1.5 text-[13px] leading-5 text-ink-secondary">
-          <span>
-            Version {appVersion()}
-            {platform ? ` · ${platform}` : ""}
-          </span>
+          <span>Version {appVersion()}</span>
           <span aria-hidden="true">·</span>
           <AboutLink href={APP_REPOSITORY} label="GitHub" />
         </p>

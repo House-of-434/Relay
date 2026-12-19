@@ -22,7 +22,7 @@ import { isAbsolute, join, parse, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-const MAGIC = Buffer.from("OMB-WORKSPACE-1\n");
+const MAGIC = Buffer.from("RELAY-WORKSPACE-1\n");
 const MIN_BYTES = MAGIC.length + 16 + 12 + 16;
 /** The largest backup a Cloud accepts (server/cloud-move.ts CLOUD_MOVE_MAX_BYTES). */
 export const CLOUD_MOVE_MAX_BYTES = 10 * 1024 ** 3 + 256 * 1024 ** 2;
@@ -135,8 +135,8 @@ export function createCloudMove({ localRequest, pairHome, fetchImpl = fetch, tem
   // ── The Cloud session ────────────────────────────────────────────────
   async function openSession(signal) {
     let grant;
-    try { grant = await pairHome(); } catch { fail("cloud_unavailable", "Your Cloud is not ready. Check it in Settings → OMB Cloud, then try again."); }
-    if (!record(grant) || typeof grant.origin !== "string" || typeof grant.code !== "string") fail("cloud_unavailable", "Your Cloud is not ready. Check it in Settings → OMB Cloud, then try again.");
+    try { grant = await pairHome(); } catch { fail("cloud_unavailable", "Your Cloud is not ready. Check it in Settings → Relay Cloud, then try again."); }
+    if (!record(grant) || typeof grant.origin !== "string" || typeof grant.code !== "string") fail("cloud_unavailable", "Your Cloud is not ready. Check it in Settings → Relay Cloud, then try again.");
     const response = await fetchImpl(`${grant.origin}/api/auth/pair`, {
       method: "POST", redirect: "error", credentials: "omit", cache: "no-store",
       headers: { accept: "application/json", "content-type": "application/json" },
@@ -208,7 +208,7 @@ export function createCloudMove({ localRequest, pairHome, fetchImpl = fetch, tem
       const response = await localRequest(`/api/workspace-backup/download/${exported.id}`, { method: "GET", signal, redirect: "error" });
       const declared = response.headers.get("content-length");
       if (!response.ok || !response.body || (declared !== null && Number(declared) !== exported.bytes)) { await discard(response); fail("export_failed", "This computer's workspace could not be prepared for the move."); }
-      const file = join(directory, "workspace.ombbackup"), hash = createHash("sha256"), header = Buffer.alloc(MAGIC.length);
+      const file = join(directory, "workspace.relaybackup"), hash = createHash("sha256"), header = Buffer.alloc(MAGIC.length);
       let bytes = 0;
       await pipeline(Readable.fromWeb(response.body), async function* (source) {
         for await (const chunk of source) {

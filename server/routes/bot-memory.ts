@@ -40,7 +40,7 @@ export interface BotMemoryRouteDeps {
   /** The task a thread belongs to; its title names the chat in a journal row. */
   taskByThread(botId: string, threadId: string): { title?: string } | undefined;
   upkeep: Pick<MemoryUpkeep, "status" | "tidy">;
-  /** On an OMB Cloud home (server/lending-memory.ts), absent elsewhere:
+  /** On a Relay Cloud home (server/lending-memory.ts), absent elsewhere:
    * - `needed`: when this bot's memory was changed where the owner did not
    *   write, which files changed and a token for exactly what is there now;
    * - `accept`: the owner accepts it exactly as the token describes (false

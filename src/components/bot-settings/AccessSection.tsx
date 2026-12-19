@@ -1,7 +1,7 @@
 // Access: where this bot runs, its working folder, Google connections,
 // its webhooks, and the standing "always allowed" grants.
 import { useState } from "react";
-import { FolderOpen, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 
 import { useStore, type Bot } from "@/state/store";
 import { useBotEditor } from "./BotEditorContext";
@@ -24,7 +24,6 @@ function WorkingFolder({ bot }: { bot: Bot }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const canPick = Boolean(window.ogb?.pickFolder);
   const task = bot.tasks?.find((t) => t.threadId === bot.threadId);
   const pinned = task?.cwd; // undefined = not yet, null = legacy home, string = folder
   const pinnedElsewhere = pinned !== undefined && (pinned ?? undefined) !== bot.cwd;
@@ -41,50 +40,30 @@ function WorkingFolder({ bot }: { bot: Bot }) {
       setSaving(false);
     }
   };
-  const pick = async () => {
-    const chosen = await window.ogb?.pickFolder?.(bot.cwd);
-    if (chosen) void save(chosen);
-  };
 
   return (
     <div className="rounded-xl bg-card p-4">
       <div className="text-[15px] font-medium text-ink">Working folder</div>
       <div className="mt-0.5 text-[13px] text-ink-secondary">Where this bot runs its shell and file tools.</div>
       <ProposalStatus bot={bot} kind="chief" />
-      {canPick ? (
-        <div className="mt-3 flex items-center gap-2">
-          <div className="min-w-0 flex-1 truncate rounded-lg border border-hairline/40 bg-inset px-3 py-2 font-mono text-[12.5px] text-ink" title={bot.cwd}>
-            {bot.cwd ? shortPath(bot.cwd, home) : <span className="text-ink-secondary">Private bot folder</span>}
-          </div>
-          <button onClick={() => void pick()} disabled={saving} className="flex shrink-0 items-center gap-1.5 rounded-lg bg-control px-3 py-2 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-50">
-            <FolderOpen size={14} /> Choose…
-          </button>
-          {bot.cwd && (
-            <button onClick={() => void save(null)} disabled={saving} className="shrink-0 rounded-lg px-2 py-2 text-[13px] text-ink-secondary hover:text-ink disabled:opacity-50">
-              Clear
-            </button>
-          )}
-        </div>
-      ) : (
-        <form
-          className="mt-3 flex items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            // an emptied field clears the folder — the server wants null
-            void save((draft ?? bot.cwd ?? "").trim() || null);
-          }}
-        >
-          <input
-            className={cn(inputCls, "font-mono text-[12.5px]")}
-            placeholder="Private bot folder — or an absolute path"
-            value={draft ?? bot.cwd ?? ""}
-            onChange={(e) => setDraft(e.target.value)}
-          />
-          <button type="submit" disabled={saving || draft === null} className="shrink-0 rounded-lg bg-control px-3 py-2 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-50">
-            Save
-          </button>
-        </form>
-      )}
+      <form
+        className="mt-3 flex items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          // an emptied field clears the folder — the server wants null
+          void save((draft ?? bot.cwd ?? "").trim() || null);
+        }}
+      >
+        <input
+          className={cn(inputCls, "font-mono text-[12.5px]")}
+          placeholder="Private bot folder — or an absolute path"
+          value={draft ?? bot.cwd ?? ""}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <button type="submit" disabled={saving || draft === null} className="shrink-0 rounded-lg bg-control px-3 py-2 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-50">
+          Save
+        </button>
+      </form>
       {error && <div className="mt-2 text-[12px] text-danger">{error}</div>}
       {pinnedElsewhere && (
         <div className="mt-2 text-[12px] text-ink-secondary">

@@ -14,7 +14,6 @@ import { MessageActions, messageActionClass } from "@/components/MessageActions"
 import { useCaptionChrome } from "@/components/DesktopCapabilities";
 import { contextChip, contextDetail, contextShare, lastTurnDetail, usageDetail } from "@/lib/usage";
 import {
-  api,
   currentTaskBot,
   useStore,
   useStreaming,
@@ -48,7 +47,6 @@ import { QuestionCard } from "./QuestionCard";
 import { Composer } from "./Composer";
 import { ReplyQuote } from "./ReplyQuote";
 import { ReplyIcon } from "./ReplyIcon";
-import { ConnectorCard } from "./ConnectorCard";
 import { hasRoutineExecutionTask, RoutineRunCard } from "./RoutineRunCard";
 import { MessageAttachments, collectMessageFiles, splitMessageAttachments } from "./AttachmentGallery";
 import { CompactionChip, DigestChip } from "./DigestChip";
@@ -547,13 +545,7 @@ const MessagesList = memo(function MessagesList({
           <RenameTitle
             value={bot.name}
             onCommit={(name) => {
-              if (window.ogb?.remoteClient?.active) {
-                void api(`/api/bots/${bot.id}/profile`, { method: "PATCH", body: JSON.stringify({ name }) })
-                  .then(({ bot: updated }) => dispatch({ type: "botPatched", bot: updated }))
-                  .catch((cause) => dispatch({ type: "error", message: cause instanceof Error ? cause.message : String(cause) }));
-              } else {
-                dispatch({ type: "updateBot", botId: bot.id, patch: { name } });
-              }
+              dispatch({ type: "updateBot", botId: bot.id, patch: { name } });
             }}
             className="text-[17px] font-semibold text-ink"
             inputClassName="rounded bg-inset px-1.5 py-0.5 text-center text-[17px] font-semibold"
@@ -618,7 +610,7 @@ const MessagesList = memo(function MessagesList({
             case "takeover":
               return m.takeover ? <TakeoverCard botId={bot.id} threadId={bot.threadId} message={m} /> : null;
             case "connector":
-              return m.connector ? <ConnectorCard botId={bot.id} threadId={bot.threadId} message={m} /> : null;
+              return null;
             case "options": {
               // a live permission ask gets the approval box; a structured
               // ask gets the question box; anything else keeps the list
@@ -725,10 +717,6 @@ export function ChatView({ bot: profile, filesQuery = "", onFilesQueryChange }: 
 }) {
   const bot = useMemo(() => currentTaskBot(profile), [profile]);
   const { state, dispatch } = useStore();
-  const remoteClient = window.ogb?.remoteClient?.active === true;
-  // Windows has no native caption buttons (renderer-drawn, see
-  // WindowCaptionButtons); this header is the window drag region, and the
-  // icon row shifts below the 26px-tall corner the buttons occupy.
   const { dragStyle: headerDragStyle, noDragStyle: headerNoDragStyle, controlsShiftStyle } = useCaptionChrome();
   const scrollRef = useRef<HTMLDivElement>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
@@ -755,7 +743,7 @@ export function ChatView({ bot: profile, filesQuery = "", onFilesQueryChange }: 
       root.style.removeProperty("--relay-chat-header-height");
     };
   }, []);
-  // A guest on an OMB Cloud home writes only in conversations it opened.
+  // A guest on a Relay Cloud home writes only in conversations it opened.
   const canWrite = useCanWriteIn(bot.threadId);
 
   const stream = useStreaming();
@@ -1095,8 +1083,8 @@ export function ChatView({ bot: profile, filesQuery = "", onFilesQueryChange }: 
           style={controlsShiftStyle}
         >
           <UsageChip bot={bot} />
-          <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} claudeOnly minimal={state.filesOpen && !remoteClient} />
-          {state.filesOpen && !remoteClient && onFilesQueryChange && (
+          <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} claudeOnly minimal={state.filesOpen} />
+          {state.filesOpen && onFilesQueryChange && (
             <div className="hidden min-w-0 items-center gap-2 rounded-full border border-hairline/40 bg-inset px-2.5 py-1.5 focus-within:border-focus lg:ml-4 lg:flex lg:w-[calc(min(380px,40vw)-4.375rem)]">
               <Search size={13} className="shrink-0 text-ink-secondary" aria-hidden="true" />
               <input
@@ -1108,21 +1096,19 @@ export function ChatView({ bot: profile, filesQuery = "", onFilesQueryChange }: 
               />
             </div>
           )}
-          {!remoteClient && (
-            <button
-              type="button"
-              onClick={() => dispatch({ type: "toggleFiles", open: !state.filesOpen })}
-              aria-label={t("files.open")}
-              title={t("files.open")}
-              aria-pressed={state.filesOpen}
-              className={cn(
-                "rounded-md p-1.5 text-ink-secondary hover:bg-raised hover:text-ink",
-                state.filesOpen && "bg-raised text-ink",
-              )}
-            >
-              <ThreadFilesIcon size={18} />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => dispatch({ type: "toggleFiles", open: !state.filesOpen })}
+            aria-label={t("files.open")}
+            title={t("files.open")}
+            aria-pressed={state.filesOpen}
+            className={cn(
+              "rounded-md p-1.5 text-ink-secondary hover:bg-raised hover:text-ink",
+              state.filesOpen && "bg-raised text-ink",
+            )}
+          >
+            <ThreadFilesIcon size={18} />
+          </button>
         </div>
         </div>
       </div>
@@ -1151,7 +1137,7 @@ export function ChatView({ bot: profile, filesQuery = "", onFilesQueryChange }: 
 
       {/* Messages + composer share one pane so bubbles scroll into the pill
           instead of dying on a rectangular clip above a black dock. */}
-      <div className={cn("relative min-h-0 flex-1", state.filesOpen && !remoteClient && "lg:pr-[min(380px,40vw)]")}>
+      <div className={cn("relative min-h-0 flex-1", state.filesOpen && "lg:pr-[min(380px,40vw)]")}>
       <div
         ref={scrollRef}
         className="h-full overflow-x-hidden overflow-y-auto overscroll-y-contain px-5 [overflow-anchor:none]"
@@ -1287,7 +1273,7 @@ export function ChatView({ bot: profile, filesQuery = "", onFilesQueryChange }: 
           request can restore the old task without spilling into the newly
           selected one. ArrowUp-to-edit stays gated on busy because editing
           rewinds the thread, which a live turn forbids (the server 409s it). */}
-      <div ref={composerDockRef} className={cn("pointer-events-none absolute inset-x-0 bottom-0 z-[2]", state.filesOpen && !remoteClient && "lg:right-[min(380px,40vw)]")}>
+      <div ref={composerDockRef} className={cn("pointer-events-none absolute inset-x-0 bottom-0 z-[2]", state.filesOpen && "lg:right-[min(380px,40vw)]")}>
       {/* The bot's run in this ask as a checklist, once it is worth one (a
           verified step, or more than one command). Save fills this thread's
           composer with the run and the person's request and hands the caret
@@ -1333,7 +1319,7 @@ export function ChatView({ bot: profile, filesQuery = "", onFilesQueryChange }: 
   );
 }
 
-/** In place of the composer, for a guest on an OMB Cloud home in a
+/** In place of the composer, for a guest on a Relay Cloud home in a
  * conversation it did not open: it can only start its own. One click, no
  * dialog. */
 export function NewConversationInstead({ onNew }: { onNew: () => void }) {

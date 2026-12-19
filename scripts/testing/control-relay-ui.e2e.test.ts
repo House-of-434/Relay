@@ -15,7 +15,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { removeTempDir, waitForExit } from "../../server/testing/cleanup.ts";
 import { registerOwnerFetch } from "../../server/testing/owner.ts";
-import { runControlOmb } from "../control-relay.ts";
+import { runControlRelay } from "../control-relay.ts";
 import { uiE2eEnabled } from "./control-relay-ui.ts";
 import { fixtureApi } from "./preview-fixture.ts";
 
@@ -102,7 +102,7 @@ function launch(args: string[]): Promise<Launched> {
 }
 
 const ui = (verb: string, handle: string, ...args: string[]) =>
-  runControlOmb(["ui", verb, "--ui", handle, ...args]) as Promise<Record<string, any>>;
+  runControlRelay(["ui", verb, "--ui", handle, ...args]) as Promise<Record<string, any>>;
 
 /** Interactive refs by accessible name, from a snapshot's `refs` table. */
 const refsNamed = (snapshot: Record<string, any>, name: string, role?: string) =>
@@ -256,7 +256,7 @@ describe("control-relay ui drives the real renderer", () => {
     };
     const originalBot = await savedBot();
     const originalModel = originalBot.modelSelection.model;
-    const models = await runControlOmb(["models", "--url", info.url]) as any;
+    const models = await runControlRelay(["models", "--url", info.url]) as any;
     const options = models.instances.find((instance: any) => instance.instanceId === originalBot.modelSelection.instanceId).models.options;
     const nextModel = options.find((option: any) => option.id !== originalModel);
     await switchModel(nextModel.id, true);
@@ -326,7 +326,7 @@ describe("control-relay ui drives the real renderer", () => {
 
     // These are real control operations: the fixture health check succeeds
     // and a deliberately missing UI target rejects instead of reporting green.
-    expect(await runControlOmb(["doctor", "--url", info.url])).toMatchObject({ ok: true });
+    expect(await runControlRelay(["doctor", "--url", info.url])).toMatchObject({ ok: true });
     await expect(ui("click", info.ui, "--name", "Deliberately missing QA control")).rejects.toThrow("no element is named");
 
     // A control the app paints after its data arrives must still be

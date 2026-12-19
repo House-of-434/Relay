@@ -52,8 +52,8 @@ writeFileSync(
       bin: { relay: "cli.js" },
       files: ["cli.js", "dist-server", "dist", "skills", "enterprise", "LICENSE", "README.md"],
       engines: { node: ">=24" },
-      repository: { type: "git", url: "https://github.com/milind-soni/Relay.git" },
-      homepage: "https://github.com/milind-soni/Relay#readme",
+      repository: { type: "git", url: "https://github.com/House-of-434/Relay.git" },
+      homepage: "https://github.com/House-of-434/Relay#readme",
       keywords: ["relay", "agents", "self-hosted", "server"],
     },
     null,
@@ -130,18 +130,18 @@ ChatGPT/Claude subscriptions. New API keys in config.json and managed
 account credentials in tunnel-account.json are plaintext, not encrypted,
 with owner-only permissions (0600 on Unix). Keep these files private.
 
-Ctrl-C before saving AI setup leaves its pending OMB changes unapplied.
+Ctrl-C before saving AI setup leaves its pending setup changes unapplied.
 During the later phone step, it keeps the AI setup already saved and exits
 without starting a server. Completed installs and sign-ins remain; run
 \`relay setup\` to continue without deleting your data.
 
 For a service, use \`serve --tunnel\` after \`login\` for managed HTTPS,
 \`serve --tailscale\` for your tailnet, or your own reverse proxy. The
-\`login\` command signs in to an Relay account, not an AI provider;
+\`login\` command signs in to a Relay account, not an AI provider;
 it does not start the tunnel itself.
 
-[Setup guide](https://github.com/milind-soni/Relay/blob/main/docs/cli-onboarding.md)
-· [Hosting guide](https://github.com/milind-soni/Relay/blob/main/docs/self-hosting.md)
+[Setup guide](https://github.com/House-of-434/Relay/blob/main/docs/cli-onboarding.md)
+· [Hosting guide](https://github.com/House-of-434/Relay/blob/main/docs/self-hosting.md)
 `,
 );
 console.log(`npm package assembled at ${out} (relay@${app.version})`);

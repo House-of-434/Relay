@@ -31,8 +31,6 @@ jobs:
         with:
           node-version: 24
       - run: pnpm install --frozen-lockfile
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - run: pnpm build:server && pnpm exec vite build && node scripts/build-npm-package.mjs
       - name: Prove the packed tarball runs with no node_modules at all
         run: |
@@ -92,7 +90,7 @@ jobs:
       # OIDC token, so no registry token is stored
       # anywhere and no one-time password is asked for. One-time setup on
       # npmjs.com: package → Settings → Publishing access → GitHub Actions,
-      # owner milind-soni, repository Relay, workflow npm-package.yml.
+      # owner House-of-434, repository Relay, workflow npm-package.yml.
       # Needs npm ≥ 11.5 (Node 24 ships it).
       - name: Publish to npm
         run: |
@@ -124,10 +122,10 @@ jobs:
             printf '\n\n**npm:** `npx relay@%s` · https://www.npmjs.com/package/relay/v/%s\n' "$version" "$version" >> "$RUNNER_TEMP/notes.md"
             gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
           fi
-      # The same tarball beside the desktop installers on the GitHub release,
-      # for people who install from a download rather than the registry. The
-      # release exists by the time the tag does (publishing it is what creates
-      # the tag); a tag pushed without one is left alone.
+      # Attach the same tarball to the GitHub release, for people who install
+      # from a download rather than the registry. The release exists by the
+      # time the tag does (publishing it is what creates the tag); a tag
+      # pushed without one is left alone.
       - name: Attach the tarball to the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

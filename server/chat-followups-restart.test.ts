@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 
-import { launchVerificationServer, runControlOmb, verificationServerEnvironment } from "../scripts/control-relay.ts";
+import { launchVerificationServer, runControlRelay, verificationServerEnvironment } from "../scripts/control-relay.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { prepareOwnerSession, registerOwnerFetch, TEST_OWNER_EMAIL } from "./testing/owner.ts";
 
@@ -184,7 +184,7 @@ it("survives a real server crash: queued sends keep receipts, cancellation and u
     expect((await messages(stoppedTask.threadId)).some((message) => message.queueId === stoppedReceipt.queueId && message.kind === "activity")).toBe(false);
     expect(prompts(stoppedTask.threadId)).toHaveLength(1);
     await expect.poll(async () => (await messages(bot.threadId)).filter((message) => message.sendId === body.sendId).length, { timeout: 15_000 }).toBe(1);
-    const settled = await runControlOmb(["wait", "--bot", bot.id, "--task", bot.threadId, "--url", url]);
+    const settled = await runControlRelay(["wait", "--bot", bot.id, "--task", bot.threadId, "--url", url]);
     expect(settled).toMatchObject({ status: "settled" });
     expect((await api("POST", `/api/bots/${bot.id}/messages`, body, 202)).message).toMatchObject({
       sendId: body.sendId, queueId: queued.queueId, replyToId, text, sender: PAIRED,
@@ -206,7 +206,7 @@ it("survives a real server crash: queued sends keep receipts, cancellation and u
       text: channelBody.text, queueId: channelQueued.queueId, replyToId: initial.message.id, channelMode: "chat",
     });
     expect((await api("POST", `/api/groups/${channel.id}/messages`, channelCancelledBody, 409)).error).toContain("cancelled");
-    const channelSettled = await runControlOmb(["wait", "--channel", channel.id, "--url", url]);
+    const channelSettled = await runControlRelay(["wait", "--channel", channel.id, "--url", url]);
     expect(channelSettled).toMatchObject({ status: "settled" });
     await expect.poll(() => journal().some((row) => row.id === queued.queueId || row.id === channelQueued.queueId)).toBe(false);
     const interrupted = await messages(later.threadId);

@@ -51,7 +51,7 @@ const CONFIG: RelayBffConfig = {
   relayBffCapability: BFF_CAPABILITY,
   relayBffPublicUrl: "http://localhost:8798",
   bffPort: 8798,
-  ombPort: 8799,
+  harnessPort: 8799,
   uiPort: 5199,
 };
 

@@ -845,7 +845,6 @@ describe("config status frames", () => {
     expect(
       configStatusFromFrame({
         xai: { configured: true },
-        composio: { configured: true, mode: "managed" },
         rooms: { turnTimeoutMinutes: 20 },
         threads: { maxConcurrentPerBot: 10 },
         opencodeGo: { configured: true },
@@ -854,7 +853,6 @@ describe("config status frames", () => {
       }),
     ).toMatchObject({
       xai: { configured: true },
-      composio: { configured: true, mode: "managed" },
       rooms: { turnTimeoutMinutes: 20 },
       threads: { maxConcurrentPerBot: 10 },
       opencodeGo: { configured: true },
@@ -917,7 +915,6 @@ describe("task rename", () => {
 
 describe("config status", () => {
   const config = configStatusFromFrame({
-    composio: { configured: false },
     rooms: { turnTimeoutMinutes: 5 },
     features: { skillAuthoring: true },
   });
@@ -2015,7 +2012,6 @@ describe("bot settings section", () => {
 
 describe("live config frames", () => {
   const baseFrame: ConfigStatusFrame = {
-    composio: { configured: false },
     rooms: { turnTimeoutMinutes: 10 },
   };
 
@@ -2025,7 +2021,7 @@ describe("live config frames", () => {
     expect(configStatusFromFrame({ ...baseFrame, automaticRecovery: { enabled: false } }).automaticRecovery).toEqual({ enabled: false });
   });
 
-  it("keeps an OMB Cloud home's flag through live config refreshes, and adds none elsewhere", () => {
+  it("keeps a Relay Cloud home's flag through live config refreshes, and adds none elsewhere", () => {
     expect(configStatusFromFrame({ ...baseFrame, cloudHome: true }).cloudHome).toBe(true);
     expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("cloudHome");
   });

@@ -38,7 +38,6 @@ describe("t", () => {
   it("renders the Relay product name in legacy catalog strings", () => {
     const downloadNote = t("engineSetup.downloadNote", { mb: 10 });
     expect(downloadNote).toContain("Relay");
-    expect(downloadNote).not.toContain("OpenMausBot");
   });
 
   it("keeps new team lifecycle labels available in partial packs, with interpolated names and counts", () => {
@@ -87,10 +86,10 @@ describe("t", () => {
     }
   });
 
-  it("ships translated model and trusted-access help for threads", () => {
+  it("ships translated model help for threads", () => {
     for (const [code, pack] of Object.entries(locales)) {
       if (code === "en") continue;
-      for (const key of ["model.threadBusy", "model.chooseThreadHint", "approvalMode.threadTrustedNotice"] as const) {
+      for (const key of ["model.threadBusy", "model.chooseThreadHint"] as const) {
         expect(pack[key], `${code}: ${key}`).toBeTruthy();
         expect(pack[key], `${code}: ${key}`).not.toBe(en[key]);
       }

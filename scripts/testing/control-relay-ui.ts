@@ -16,11 +16,11 @@ import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  ControlOmbError,
+  ControlRelayError,
   HELP_UI,
   launchVerificationServer,
   parse,
-  runControlOmb,
+  runControlRelay,
   type VerificationServer,
 } from "../control-relay.ts";
 import { fixtureApi, mountPreview, type MountedPreview } from "./preview-fixture.ts";
@@ -85,7 +85,7 @@ export function uiE2eEnabled(parentEnv: NodeJS.ProcessEnv = process.env): boolea
 export function ensureUiChrome(parentEnv: NodeJS.ProcessEnv = process.env): string {
   const chrome = resolveUiChrome(parentEnv);
   if (!chrome) {
-    throw new ControlOmbError(
+    throw new ControlRelayError(
       "ui runs need system Chrome and none resolves",
       "install Google Chrome, or set CHROME_PATH to its executable",
     );
@@ -121,14 +121,14 @@ export async function startUiDriver(options: {
   );
   let output = "";
   const ready = new Promise<string>((done, fail) => {
-    const timer = setTimeout(() => fail(new ControlOmbError("ui driver did not start", "check that system Chrome launches headlessly on this machine")), 60_000);
+    const timer = setTimeout(() => fail(new ControlRelayError("ui driver did not start", "check that system Chrome launches headlessly on this machine")), 60_000);
     timer.unref?.();
     child.stdout?.on("data", (chunk: Buffer) => {
       output += String(chunk);
       if (output.length > OUTPUT_LIMIT) {
         clearTimeout(timer);
         child.kill("SIGKILL");
-        fail(new ControlOmbError("ui driver printed too much before going ready"));
+        fail(new ControlRelayError("ui driver printed too much before going ready"));
         return;
       }
       const line = output.split("\n").find((candidate) => candidate.trim().startsWith("{"));
@@ -145,11 +145,11 @@ export async function startUiDriver(options: {
     child.stderr?.on("data", (chunk: Buffer) => log(`ui driver: ${String(chunk).trim()}`));
     child.on("error", (error) => {
       clearTimeout(timer);
-      fail(new ControlOmbError(`could not start the ui driver: ${error.message}`));
+      fail(new ControlRelayError(`could not start the ui driver: ${error.message}`));
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      fail(new ControlOmbError(`ui driver exited before going ready (code ${code ?? "signal"})`));
+      fail(new ControlRelayError(`ui driver exited before going ready (code ${code ?? "signal"})`));
     });
   });
   const url = await ready;
@@ -171,7 +171,7 @@ export async function startUiDriver(options: {
   };
 }
 
-/** One driver verb. Throws ControlOmbError with the driver's message. */
+/** One driver verb. Throws ControlRelayError with the driver's message. */
 export async function driverCall(
   driverUrl: string,
   verb: "open" | "snapshot" | "click" | "hover" | "type" | "press" | "eval" | "console" | "screenshot" | "wait-fn" | "wait-load" | "close",
@@ -187,7 +187,7 @@ export async function driverCall(
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
-    throw new ControlOmbError(
+    throw new ControlRelayError(
       `ui driver ${verb} did not finish within ${timeoutMs}ms`,
       "check the page with `ui screenshot` or `ui console`",
     );
@@ -195,7 +195,7 @@ export async function driverCall(
   if (verb === "screenshot") {
     if (!response.ok) {
       const reason = await response.text().catch(() => `status ${response.status}`);
-      throw new ControlOmbError(`ui driver screenshot failed: ${reason.slice(0, 300)}`);
+      throw new ControlRelayError(`ui driver screenshot failed: ${reason.slice(0, 300)}`);
     }
     return { bytes: Buffer.from(await response.arrayBuffer()) };
   }
@@ -203,11 +203,11 @@ export async function driverCall(
   try {
     result = (await response.json()) as typeof result;
   } catch {
-    throw new ControlOmbError(`ui driver ${verb} answered non-JSON (status ${response.status})`);
+    throw new ControlRelayError(`ui driver ${verb} answered non-JSON (status ${response.status})`);
   }
   if (!response.ok || result.ok !== true) {
     const reason = typeof result.error === "string" ? result.error : `status ${response.status}`;
-    throw new ControlOmbError(
+    throw new ControlRelayError(
       `ui driver ${verb} failed: ${reason.slice(0, 300)}`,
       "take a fresh `ui snapshot`; refs change after the page updates",
     );
@@ -218,19 +218,19 @@ export async function driverCall(
 
 function loadHandle(raw: unknown, verb: string): UiHandle {
   if (typeof raw !== "string" || !raw.trim()) {
-    throw new ControlOmbError(`ui ${verb} requires --ui HANDLE`, "run `ui launch` again and use the handle it prints");
+    throw new ControlRelayError(`ui ${verb} requires --ui HANDLE`, "run `ui launch` again and use the handle it prints");
   }
   const path = resolve(raw.trim());
   let handle: Partial<UiHandle>;
   try {
     handle = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
-    throw new ControlOmbError(`could not read the ui handle ${path}: ${error instanceof Error ? error.message : String(error)}`, "the launch that wrote it may have stopped; run `ui launch` again");
+    throw new ControlRelayError(`could not read the ui handle ${path}: ${error instanceof Error ? error.message : String(error)}`, "the launch that wrote it may have stopped; run `ui launch` again");
   }
   for (const key of ["url", "previewUrl", "home", "botId", "logPath", "token", "chrome", "driverUrl"] as const) {
-    if (typeof handle[key] !== "string" || !handle[key]) throw new ControlOmbError(`the ui handle ${path} lacks ${key}`, "run `ui launch` again and use the handle it prints");
+    if (typeof handle[key] !== "string" || !handle[key]) throw new ControlRelayError(`the ui handle ${path} lacks ${key}`, "run `ui launch` again and use the handle it prints");
   }
-  if (!existsSync(handle.home!)) throw new ControlOmbError(`the ui session's data directory is gone: ${handle.home}`, "its launch was stopped; run `ui launch` again");
+  if (!existsSync(handle.home!)) throw new ControlRelayError(`the ui session's data directory is gone: ${handle.home}`, "its launch was stopped; run `ui launch` again");
   return handle as UiHandle;
 }
 
@@ -242,7 +242,7 @@ async function requireLiveSession(handle: UiHandle): Promise<void> {
     alive = response.ok;
   } catch { /* dead below */ }
   if (!alive) {
-    throw new ControlOmbError(`the ui driver for ${handle.home} is not running`, "its launch was stopped or crashed; run `ui launch` again and use the new handle");
+    throw new ControlRelayError(`the ui driver for ${handle.home} is not running`, "its launch was stopped or crashed; run `ui launch` again and use the new handle");
   }
 }
 
@@ -257,9 +257,9 @@ const TARGET_WAIT_MS = 5_000;
 async function resolveTarget(handle: UiHandle, values: Record<string, unknown>, verb: string): Promise<{ target: string; name?: string }> {
   const ref = typeof values.ref === "string" ? values.ref.trim() : "";
   const name = typeof values.name === "string" ? values.name : "";
-  if (Boolean(ref) === Boolean(name)) throw new ControlOmbError(`ui ${verb} needs exactly one of --ref @eN or --name NAME`);
+  if (Boolean(ref) === Boolean(name)) throw new ControlRelayError(`ui ${verb} needs exactly one of --ref @eN or --name NAME`);
   if (ref) {
-    if (!/^@?e\d+$/.test(ref)) throw new ControlOmbError(`--ref must look like @e12, got ${JSON.stringify(ref)}`, "refs come from `ui snapshot`");
+    if (!/^@?e\d+$/.test(ref)) throw new ControlRelayError(`--ref must look like @e12, got ${JSON.stringify(ref)}`, "refs come from `ui snapshot`");
     return { target: ref.startsWith("@") ? ref : `@${ref}` };
   }
   // An element appears when React renders it, not when the previous command
@@ -279,8 +279,8 @@ async function resolveTarget(handle: UiHandle, values: Record<string, unknown>, 
     if (matches.length > 1 || Date.now() >= deadline) break;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  if (matches.length === 0) throw new ControlOmbError(`no element is named ${JSON.stringify(name)}`, "run `ui snapshot` and use the exact accessible name, or --ref");
-  throw new ControlOmbError(
+  if (matches.length === 0) throw new ControlRelayError(`no element is named ${JSON.stringify(name)}`, "run `ui snapshot` and use the exact accessible name, or --ref");
+  throw new ControlRelayError(
     `${matches.length} elements are named ${JSON.stringify(name)}: ${matches.map(([id, element]) => `@${id} (${String(element.role)})`).join(", ")}`,
     "pass --ref to pick one",
   );
@@ -288,7 +288,7 @@ async function resolveTarget(handle: UiHandle, values: Record<string, unknown>, 
 
 function parseFlagPatch(raw: unknown): { features: Record<string, boolean | number | string> } {
   const assignments = Array.isArray(raw) ? raw.filter((value): value is string => typeof value === "string") : [];
-  if (!assignments.length) throw new ControlOmbError("ui flag requires --set features.NAME=VALUE", "example: --set features.showToolCalls=true");
+  if (!assignments.length) throw new ControlRelayError("ui flag requires --set features.NAME=VALUE", "example: --set features.showToolCalls=true");
   const features: Record<string, boolean | number | string> = {};
   for (const assignment of assignments) {
     const separator = assignment.indexOf("=");
@@ -296,7 +296,7 @@ function parseFlagPatch(raw: unknown): { features: Record<string, boolean | numb
     const value = separator === -1 ? "" : assignment.slice(separator + 1);
     const [scope, name, ...rest] = path.split(".");
     if (scope !== "features" || !name || rest.length || !/^[A-Za-z][\w-]*$/.test(name) || separator === -1) {
-      throw new ControlOmbError(`--set must be features.NAME=VALUE, got ${JSON.stringify(assignment)}`, "example: --set features.showToolCalls=true");
+      throw new ControlRelayError(`--set must be features.NAME=VALUE, got ${JSON.stringify(assignment)}`, "example: --set features.showToolCalls=true");
     }
     features[name] = value === "true" ? true : value === "false" ? false : /^-?\d+(\.\d+)?$/.test(value) ? Number(value) : value;
   }
@@ -320,7 +320,7 @@ async function waitSettle(handle: UiHandle, timeoutSeconds: number): Promise<Rec
   let browser: Record<string, unknown> = { state: "unknown" };
   const state = () => ({ status: "timed-out", bots, renderer, browser, wait });
   for (;;) {
-    wait = await runControlOmb(["wait", "--bot", handle.botId, "--timeout", String(Math.min(120, remaining())), "--url", handle.url]) as Record<string, unknown>;
+    wait = await runControlRelay(["wait", "--bot", handle.botId, "--timeout", String(Math.min(120, remaining())), "--url", handle.url]) as Record<string, unknown>;
     if (wait.status !== "settled") return { ok: false, ...state(), status: wait.status };
     bots = summarizeBots(((await api("GET", "/api/bots?messages=0")) as { bots: Array<Record<string, unknown>> }).bots);
     if (!bots.some((bot) => bot.busy || bot.waitingForTeammates)) break;
@@ -350,11 +350,11 @@ async function waitSettle(handle: UiHandle, timeoutSeconds: number): Promise<Rec
 }
 
 /** The `ui` verbs other than launch. Every one takes the explicit handle. */
-export async function runControlOmbUi(args: string[]): Promise<unknown> {
+export async function runControlRelayUi(args: string[]): Promise<unknown> {
   const [verb = "help", ...rest] = args;
   if (verb === "help" || verb === "--help" || verb === "-h") return HELP_UI;
   if (verb === "launch") {
-    throw new ControlOmbError("ui launch is available only from the executable CLI", "run `node --experimental-strip-types scripts/control-relay.ts ui launch`");
+    throw new ControlRelayError("ui launch is available only from the executable CLI", "run `node --experimental-strip-types scripts/control-relay.ts ui launch`");
   }
   const command = `ui ${verb}`;
   const ui = { ui: { type: "string" } } as const;
@@ -370,7 +370,7 @@ export async function runControlOmbUi(args: string[]): Promise<unknown> {
     const values = parse(command, rest, { ...ui, ref: { type: "string" }, name: { type: "string" }, text: { type: "string" } });
     const handle = loadHandle(values.ui, verb);
     const text = verb === "type" ? values.text : undefined;
-    if (verb === "type" && typeof text !== "string") throw new ControlOmbError("ui type requires --text TEXT");
+    if (verb === "type" && typeof text !== "string") throw new ControlRelayError("ui type requires --text TEXT");
     await requireLiveSession(handle);
     const { target, name } = await resolveTarget(handle, values, verb);
     const data = await driverCall(handle.driverUrl, verb, verb === "type" ? { ref: target, text: text as string } : { ref: target });
@@ -383,7 +383,7 @@ export async function runControlOmbUi(args: string[]): Promise<unknown> {
   if (verb === "press") {
     const values = parse(command, rest, { ...ui, keys: { type: "string" } });
     const handle = loadHandle(values.ui, verb);
-    if (typeof values.keys !== "string" || !values.keys.trim()) throw new ControlOmbError("ui press requires --keys KEYS", "example: --keys Enter or --keys Meta+k");
+    if (typeof values.keys !== "string" || !values.keys.trim()) throw new ControlRelayError("ui press requires --keys KEYS", "example: --keys Enter or --keys Meta+k");
     await requireLiveSession(handle);
     return { ok: true, pressed: values.keys.trim(), ...(await driverCall(handle.driverUrl, "press", { keys: values.keys.trim() })) };
   }
@@ -391,7 +391,7 @@ export async function runControlOmbUi(args: string[]): Promise<unknown> {
   if (verb === "screenshot") {
     const values = parse(command, rest, { ...ui, out: { type: "string" } });
     const handle = loadHandle(values.ui, verb);
-    if (typeof values.out !== "string" || extname(values.out).toLowerCase() !== ".png") throw new ControlOmbError("ui screenshot requires --out PATH.png");
+    if (typeof values.out !== "string" || extname(values.out).toLowerCase() !== ".png") throw new ControlRelayError("ui screenshot requires --out PATH.png");
     const out = resolve(values.out);
     mkdirSync(dirname(out), { recursive: true });
     await requireLiveSession(handle);
@@ -402,7 +402,7 @@ export async function runControlOmbUi(args: string[]): Promise<unknown> {
     try {
       size = statSync(out).size;
     } catch { /* reported as 0 */ }
-    if (!size) throw new ControlOmbError(`the ui driver wrote no screenshot: ${out}`);
+    if (!size) throw new ControlRelayError(`the ui driver wrote no screenshot: ${out}`);
     return { ok: true, path: out, bytes: size };
   }
 
@@ -416,7 +416,7 @@ export async function runControlOmbUi(args: string[]): Promise<unknown> {
   if (verb === "eval") {
     const values = parse(command, rest, { ...ui, js: { type: "string" } });
     const handle = loadHandle(values.ui, verb);
-    if (typeof values.js !== "string" || !values.js.trim()) throw new ControlOmbError("ui eval requires --js CODE");
+    if (typeof values.js !== "string" || !values.js.trim()) throw new ControlRelayError("ui eval requires --js CODE");
     await requireLiveSession(handle);
     return { ok: true, ...(await driverCall(handle.driverUrl, "eval", { js: values.js })) };
   }
@@ -434,12 +434,12 @@ export async function runControlOmbUi(args: string[]): Promise<unknown> {
     const values = parse(command, rest, { ...ui, timeout: { type: "string" } });
     const handle = loadHandle(values.ui, verb);
     const timeout = values.timeout === undefined ? 30 : Number(values.timeout);
-    if (!Number.isInteger(timeout) || timeout < 1 || timeout > 600) throw new ControlOmbError("--timeout must be an integer from 1 to 600");
+    if (!Number.isInteger(timeout) || timeout < 1 || timeout > 600) throw new ControlRelayError("--timeout must be an integer from 1 to 600");
     await requireLiveSession(handle);
     return waitSettle(handle, timeout);
   }
 
-  throw new ControlOmbError(`unknown ui command ${JSON.stringify(verb)}`, "run control-relay ui help");
+  throw new ControlRelayError(`unknown ui command ${JSON.stringify(verb)}`, "run control-relay ui help");
 }
 
 function parkUntilSignalOrExit(child: ChildProcess, stopRequested: () => boolean): Promise<"signal" | "exit"> {
@@ -470,7 +470,7 @@ export async function launchUi(
   const values = parse("ui launch", args, { entry: { type: "string" }, "tool-calls": { type: "string" }, mode: { type: "string" } });
   const entryName = typeof values.entry === "string" ? values.entry : "threads";
   if (!Object.hasOwn(ENTRIES, entryName)) {
-    throw new ControlOmbError(`unknown --entry ${JSON.stringify(entryName)}`, `available entries: ${Object.keys(ENTRIES).join(", ")}`);
+    throw new ControlRelayError(`unknown --entry ${JSON.stringify(entryName)}`, `available entries: ${Object.keys(ENTRIES).join(", ")}`);
   }
   const entry = ENTRIES[entryName as keyof typeof ENTRIES];
   const fakeEnv: NodeJS.ProcessEnv = {};
@@ -478,12 +478,12 @@ export async function launchUi(
     let calls: unknown;
     try { calls = JSON.parse(String(values["tool-calls"])); } catch { calls = undefined; }
     if (!Array.isArray(calls) || !calls.every((call) => call && typeof call === "object" && typeof (call as { name?: unknown }).name === "string")) {
-      throw new ControlOmbError("--tool-calls must be a JSON array of {name, input?, ok?}", 'example: --tool-calls \'[{"name":"Bash","input":{"command":"echo hi"},"ok":true}]\'');
+      throw new ControlRelayError("--tool-calls must be a JSON array of {name, input?, ok?}", 'example: --tool-calls \'[{"name":"Bash","input":{"command":"echo hi"},"ok":true}]\'');
     }
     fakeEnv.FAKE_CLAUDE_TOOL_CALLS = JSON.stringify(calls);
   }
   if (values.mode !== undefined) {
-    if (!FAKE_MODES.includes(String(values.mode))) throw new ControlOmbError(`unknown --mode ${JSON.stringify(values.mode)}`, `fake engine modes: ${FAKE_MODES.join(", ")}`);
+    if (!FAKE_MODES.includes(String(values.mode))) throw new ControlRelayError(`unknown --mode ${JSON.stringify(values.mode)}`, `fake engine modes: ${FAKE_MODES.join(", ")}`);
     fakeEnv.FAKE_CLAUDE_MODE = String(values.mode);
   }
   const note = (line: string) => io.stderr.write(`ui launch: ${line}\n`);
@@ -495,7 +495,7 @@ export async function launchUi(
   const requestStop = () => { stopRequested = true; startup.abort(); };
   process.once("SIGINT", requestStop);
   process.once("SIGTERM", requestStop);
-  const checkpoint = () => { if (stopRequested) throw new ControlOmbError("ui launch cancelled"); };
+  const checkpoint = () => { if (stopRequested) throw new ControlRelayError("ui launch cancelled"); };
 
   let fixture: VerificationServer | undefined;
   let preview: MountedPreview | undefined;
@@ -508,7 +508,7 @@ export async function launchUi(
     checkpoint();
     const api = fixtureApi(fixture.info.url);
     await api("PATCH", "/api/config", { language: "en" });
-    const created = await runControlOmb(["new-bot", "--name", SEEDED_BOT, "--url", fixture.info.url]) as { bot: { id: string } };
+    const created = await runControlRelay(["new-bot", "--name", SEEDED_BOT, "--url", fixture.info.url]) as { bot: { id: string } };
     checkpoint();
     // The browser's page loads authenticated as the fixture owner: same
     // cookie shape the server sets at sign-in (name from sessionCookieName

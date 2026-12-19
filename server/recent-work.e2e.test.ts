@@ -5,7 +5,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { launchVerificationServer, runControlOmb } from "../scripts/control-relay.ts";
+import { launchVerificationServer, runControlRelay } from "../scripts/control-relay.ts";
 
 /** Every memory/log/*.md under the fixture's data dir, with contents. */
 function dailyLogs(root: string): Array<{ path: string; text: string }> {
@@ -48,13 +48,13 @@ it("carries a bot's recent 1:1 work into a room turn, tells the room, logs the t
   };
   try {
     // SAFETY: control-relay returns the created bot record under `bot`
-    const { bot: lead } = await runControlOmb(["new-bot", "--name", "Lead"], { env }) as { bot: { id: string; threadId: string } };
+    const { bot: lead } = await runControlRelay(["new-bot", "--name", "Lead"], { env }) as { bot: { id: string; threadId: string } };
     // SAFETY: same shape as above
-    const { bot: helper } = await runControlOmb(["new-bot", "--name", "Helper"], { env }) as { bot: { id: string } };
+    const { bot: helper } = await runControlRelay(["new-bot", "--name", "Helper"], { env }) as { bot: { id: string } };
 
     // The first 1:1 turn: nothing said anywhere else yet, so no brief.
-    await runControlOmb(["send", "--bot", lead.id, "--text", "Please reconcile the September invoices."], { env });
-    await runControlOmb(["wait", "--bot", lead.id, "--timeout", "30"], { env });
+    await runControlRelay(["send", "--bot", lead.id, "--text", "Please reconcile the September invoices."], { env });
+    await runControlRelay(["wait", "--bot", lead.id, "--timeout", "30"], { env });
     const first = dump()?.systemPrompt ?? "";
     expect(first).not.toContain("Your recent work");
 
@@ -74,7 +74,7 @@ it("carries a bot's recent 1:1 work into a room turn, tells the room, logs the t
       const text = dump()?.systemPrompt ?? "";
       return text.includes("Reply to the conversation above as") || JSON.stringify(dump()?.prompt ?? "").includes("Reply to the conversation above as");
     }, { timeout: 30_000 }).toBe(true);
-    await runControlOmb(["wait", "--bot", lead.id, "--timeout", "30"], { env });
+    await runControlRelay(["wait", "--bot", lead.id, "--timeout", "30"], { env });
     const room = dump()?.systemPrompt ?? "";
     expect(room).toContain("Your recent work");
     expect(room).toMatch(/- today \d{2}:\d{2} · 1:1 with User · (?:"[^"]*" · )?you said: "/);
@@ -84,8 +84,8 @@ it("carries a bot's recent 1:1 work into a room turn, tells the room, logs the t
     expect(chips[0]!.tool!.name).toBe("Lead's recent-work brief covers 1 private chat with you");
 
     // Back the other way: Lead's next 1:1 turn knows what it said in the room.
-    await runControlOmb(["send", "--bot", lead.id, "--text", "And now?"], { env });
-    await runControlOmb(["wait", "--bot", lead.id, "--timeout", "30"], { env });
+    await runControlRelay(["send", "--bot", lead.id, "--text", "And now?"], { env });
+    await runControlRelay(["wait", "--bot", lead.id, "--timeout", "30"], { env });
     const second = dump()?.systemPrompt ?? "";
     expect(second).toContain("Your recent work");
     expect(second).toContain('room "Standup" · you said: "');

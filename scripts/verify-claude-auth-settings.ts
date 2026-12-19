@@ -1,4 +1,4 @@
-// Real Claude CLI through the OMB driver, synthetic account and loopback API.
+// Real Claude CLI through the Relay driver, synthetic account and loopback API.
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";

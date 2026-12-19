@@ -110,7 +110,7 @@ export function ClaudeAccountSettings({ instance }: { instance: InstanceInfo }) 
   const assigned = assignedCount > 0;
   const authenticated = instance.snapshot.authenticated === true;
   // Only a hosted server that can run `claude auth logout` for this account
-  // offers it; the desktop app keeps the CLI's own sign-out.
+  // offers it; the CLI keeps its own sign-out.
   // On the workspace API key there is no personal login to sign out of;
   // removing the key in Settings → Connections is the way back.
   const onApiKey = instance.snapshot.account?.method === "api-key";

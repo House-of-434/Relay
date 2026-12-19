@@ -39,7 +39,7 @@ export interface TourStep {
    * did not open, a browser that is switched off). */
   skipIfMissing?: boolean;
   /** Pointed at instead when the anchor is not on screen: the Browser tab
-   * only exists in the desktop app, the row of tabs always does. */
+   * does not exist on every server, the row of tabs always does. */
   fallbackAnchor?: string;
   placement: "above" | "below" | "right";
   onEnter?: TourEffect;

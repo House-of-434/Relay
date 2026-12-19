@@ -1,5 +1,5 @@
 // Config + data dirs. One file, ~/.relay/config.json, env fallbacks:
-//   { "xai": {"key":"xai-…"}, "composio": {"apiKey":"ak_…"},
+//   { "xai": {"key":"xai-…"}, "opencodeGo": {"apiKey":"ocg-…"},
 //     "instances": { "<instanceId>": {"driver":"grok", …} } }
 import { readFileSync, mkdirSync, existsSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
@@ -200,9 +200,6 @@ const appConfigSchema = z.object({
   openaiCompat: z
     .object({ key: optionalText, url: optionalText, model: optionalText, provider: optionalText })
     .optional(),
-  /** Project key used for Sessions, catalog and agent tools. userId/sessionId
-   * are non-secret local identifiers used to reuse one Composio Session. */
-  composio: z.object({ apiKey: optionalText, userId: optionalText, sessionId: optionalText }).optional(),
   /** Optional OpenCode key; persisted write-only and passed only to its child. */
   opencodeGo: z.object({ apiKey: optionalText }).optional(),
   /** The decision model (server/decider): a fast classifier that picks
@@ -308,7 +305,6 @@ export interface AppConfig {
   decisions?: { retentionDays?: number };
   billing?: { currency?: string; prices?: Record<string, { inputPerMillion: number; outputPerMillion: number; cachedInputPerMillion?: number }> };
   openaiCompat?: { key?: string; url?: string; model?: string; provider?: string };
-  composio?: { apiKey?: string; userId?: string; sessionId?: string };
   opencodeGo?: { apiKey?: string };
   /** The decision model; see the schema above and server/decider. */
   decider?: { enabled?: boolean; provider?: "jev" | "off"; key?: string; baseUrl?: string; jobs?: { roomRouting?: boolean } };
@@ -559,8 +555,6 @@ export function loadConfig(): AppConfig {
   if (process.env.OPENAI_COMPAT_URL !== undefined) cfg.openaiCompat.url = process.env.OPENAI_COMPAT_URL;
   if (process.env.OPENAI_COMPAT_MODEL !== undefined) cfg.openaiCompat.model = process.env.OPENAI_COMPAT_MODEL;
   if (process.env.OPENAI_COMPAT_PROVIDER !== undefined) cfg.openaiCompat.provider = process.env.OPENAI_COMPAT_PROVIDER;
-  cfg.composio = { ...cfg.composio };
-  if (process.env.COMPOSIO_API_KEY !== undefined) cfg.composio.apiKey = process.env.COMPOSIO_API_KEY;
   cfg.opencodeGo = { ...cfg.opencodeGo };
   if (process.env.OPENCODE_API_KEY !== undefined) cfg.opencodeGo.apiKey = process.env.OPENCODE_API_KEY;
   cfg.decider = { ...cfg.decider };
@@ -606,7 +600,6 @@ export function syncCredentialEnv(patch: Partial<Omit<AppConfig, "threads" | "ne
     [patch.mistral?.key, "MISTRAL_API_KEY"],
     [patch.anthropic?.key, "RELAY_ANTHROPIC_API_KEY"],
     [patch.openaiCompat?.key, "OPENAI_COMPAT_API_KEY"],
-    [patch.composio?.apiKey, "COMPOSIO_API_KEY"],
     [patch.opencodeGo?.apiKey, "OPENCODE_API_KEY"],
     [patch.decider?.key, "RELAY_JEV_API_KEY"],
     [patch.imageGen?.key, "RELAY_OPENAI_IMAGE_KEY"],
@@ -650,8 +643,6 @@ export const WORKSPACE_CREDENTIAL_ENV = [
   "RELAY_JEV_API_KEY",
   "RELAY_OPENAI_IMAGE_KEY",
   "RELAY_CUSTOM_IMAGE_KEY",
-  "COMPOSIO_API_KEY",
-  "RELAY_COMPOSIO_BROKER_TOKEN",
   // Cloud Pro's included voice and decision relay tokens
   // (included-services.ts), used only in-process by the voice and decider
   // modules.
@@ -742,7 +733,7 @@ export function saveConfig(
   }
   const checkedPatch = appConfigSchema.partial().extend({ threads: threadsPatchSchema.optional(), newBots: newBotsPatchSchema.optional() }).parse(patch);
   const before = configSaveListeners.size ? structuredClone(disk) : disk;
-  for (const key of ["xai", "anthropic", "mistral", "openaiCompat", "composio", "opencodeGo", "decider", "imageGen", "profile", "rooms", "threads", "context", "memory", "features", "budgets", "billing", "decisions", "onboarding", "newBots"] as const) {
+  for (const key of ["xai", "anthropic", "mistral", "openaiCompat", "opencodeGo", "decider", "imageGen", "profile", "rooms", "threads", "context", "memory", "features", "budgets", "billing", "decisions", "onboarding", "newBots"] as const) {
     const section = checkedPatch[key];
     if (!section) continue;
     const current = jsonObjectSchema.safeParse(disk[key]);

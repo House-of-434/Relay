@@ -1,14 +1,14 @@
-// Offline end-to-end Qwen selection, using the standard isolated OMB launcher.
+// Offline end-to-end Qwen selection, using the standard isolated Relay launcher.
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { launchVerificationServer, runControlOmb } from "./control-relay.ts";
+import { launchVerificationServer, runControlRelay } from "./control-relay.ts";
 import { readQwenModelCatalog } from "../server/drivers/acp/qwen.ts";
 
 const fixture = await launchVerificationServer();
 const { url, dataDir } = fixture.info;
-const control = (args: string[]) => runControlOmb([...args, "--url", url]);
+const control = (args: string[]) => runControlRelay([...args, "--url", url]);
 const evidence: unknown[] = [];
 try {
   mkdirSync(join(dataDir, ".qwen"));

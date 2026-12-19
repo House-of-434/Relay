@@ -14,7 +14,6 @@ import {
   Compass,
   Crown,
   ExternalLink,
-  FolderOpen,
   Github,
   Loader2,
   MessageSquare,
@@ -32,7 +31,7 @@ import { ShareTeamDialog } from "./ShareTeamDialog";
 import { OrgLibraryTab } from "./TeamLibraryPanelOrg";
 import { MAX_TEAM_BACKUP_BYTES, TEAM_BACKUP_EXCLUSIONS } from "../../shared/team-backup";
 import { takeImportName } from "../../shared/import-name";
-const COMMUNITY_TEAMS_REPOSITORY = "https://github.com/milind-soni/openmausbot-teams";
+const COMMUNITY_TEAMS_REPOSITORY = "https://github.com/House-of-434/relay-teams";
 
 interface TeamCatalogEntry {
   slug: string;
@@ -101,10 +100,6 @@ const TEAM_GLYPHS = [
 ] as const;
 
 async function openExternal(url: string): Promise<void> {
-  if (window.ogb?.openExternal) {
-    await window.ogb.openExternal(url);
-    return;
-  }
   const opened = window.open(url, "_blank", "noopener,noreferrer");
   if (opened) opened.opener = null;
 }
@@ -556,13 +551,6 @@ export function TeamLibraryPanel({
     }
   };
 
-  const pickScoutFolder = async () => {
-    const chosen = await window.ogb?.pickFolder?.(scoutTarget || undefined);
-    if (!chosen) return;
-    setScoutFolder(chosen);
-    await runScout(chosen);
-  };
-
   const createProject = async () => {
     if (!scouted || creating) return;
     setCreating(true);
@@ -1006,16 +994,6 @@ export function TeamLibraryPanel({
                       aria-label="Project folder to scout"
                       className="min-w-0 flex-1 rounded-xl bg-raised/80 px-3 py-2.5 text-[13px] text-ink placeholder:text-ink-secondary focus:outline-none"
                     />
-                    {Boolean(window.ogb?.pickFolder) && (
-                      <button
-                        onClick={() => void pickScoutFolder()}
-                        disabled={scouting}
-                        className="flex items-center justify-center gap-1.5 rounded-full bg-raised px-4 py-2.5 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-40"
-                      >
-                        <FolderOpen size={14} />
-                        Browse
-                      </button>
-                    )}
                     <button
                       onClick={() => void runScout(scoutTarget)}
                       disabled={!scoutTarget || scouting}

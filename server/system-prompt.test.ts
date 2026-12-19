@@ -10,8 +10,6 @@ import {
   cloudHomePrompt,
   userProfileSystemPrompt,
   mentionPrompt,
-  CONNECTORS_PROMPT,
-  connectorsSystemPrompt,
   mailboxSystemPrompt,
   CLARIFICATION_PROMPT,
   LEARN_PROMPT,
@@ -101,7 +99,7 @@ describe("buildSystemPrompt", () => {
 
 describe("shared sentences", () => {
   it("each begins with one space so they concatenate onto the persona line", () => {
-    for (const sentence of [CONNECTORS_PROMPT, CLARIFICATION_PROMPT, ROUTINE_PROMPT, ROUTINE_EXECUTION_PROMPT, LEARN_PROMPT, WEBHOOK_PROMPT, PROFILE_PROMPT]) {
+    for (const sentence of [CLARIFICATION_PROMPT, ROUTINE_PROMPT, ROUTINE_EXECUTION_PROMPT, LEARN_PROMPT, WEBHOOK_PROMPT, PROFILE_PROMPT]) {
       expect(sentence.startsWith(" ")).toBe(true);
       expect(sentence.startsWith("  ")).toBe(false);
     }
@@ -139,36 +137,6 @@ describe("shared sentences", () => {
   });
 });
 
-describe("connectorsSystemPrompt", () => {
-  it("keeps the generic all-tools sentence for legacy bots", () => {
-    expect(connectorsSystemPrompt(undefined)).toBe(CONNECTORS_PROMPT);
-  });
-
-  it("is absent when no tools are granted", () => {
-    expect(connectorsSystemPrompt({})).toBe("");
-  });
-
-  it("names exactly the granted services for a partial grant", () => {
-    const prompt = connectorsSystemPrompt({
-      gmail: { tools: ["GMAIL_SEND_EMAIL"] },
-      google_calendar: { tools: "*" },
-    });
-    expect(prompt).toContain("(Gmail, Google Calendar)");
-    expect(prompt).toContain("COMPOSIO_SEARCH_TOOLS");
-    expect(prompt).toContain("COMPOSIO_MULTI_EXECUTE_TOOL");
-    expect(prompt).toContain("Only the tools this bot was granted will run");
-    // a partial-grant prompt never advertises services the bot lacks
-    expect(prompt).not.toContain("Slack");
-    expect(prompt).not.toContain("Notion");
-  });
-
-  it("starts with exactly one space like every shared sentence", () => {
-    const prompt = connectorsSystemPrompt({ gmail: { tools: "*" } });
-    expect(prompt.startsWith(" ")).toBe(true);
-    expect(prompt.startsWith("  ")).toBe(false);
-  });
-});
-
 describe("cloudHomePrompt", () => {
   it("says the bot runs in the cloud, offers what works there, and never asks for a place that cannot exist", () => {
     for (const tools of [true, false]) {
@@ -181,7 +149,7 @@ describe("cloudHomePrompt", () => {
 
   it("points to a lent Mac only when the turn has the shared-computer tools", () => {
     expect(cloudHomePrompt(true)).toContain("check list_shared_computers: a Mac they lend to their Cloud is reachable through shared_computer");
-    expect(cloudHomePrompt(true)).toContain("turn on Let my Cloud use this Mac under Settings → Relay Cloud in the desktop app on that Mac");
+    expect(cloudHomePrompt(true)).toContain("turn on Let my Cloud use this Mac under Settings → Relay Cloud on that Mac");
     expect(cloudHomePrompt(false)).not.toMatch(/shared_computer|list_shared_computers/);
     expect(cloudHomePrompt(false)).toContain("You cannot see or use their Mac or PC, its screen or its files from here.");
   });

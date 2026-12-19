@@ -180,8 +180,8 @@ export function createControlPlaneClient({
   ) => {
     const headers = new Headers({ accept: "application/json" });
     if (token) headers.set("authorization", `Bearer ${token}`);
-    // Node's fetch sends `Sec-Fetch-Mode: cors` even though Electron is a
-    // native client. Better Auth 1.7 treats that Fetch Metadata as a
+    // Node's fetch sends `Sec-Fetch-Mode: cors` even though this is a native
+    // client. Better Auth 1.7 treats that Fetch Metadata as a
     // browser-shaped request and requires a trusted Origin. Our exact,
     // validated control-plane origin is already trusted by the Worker; send
     // it only to Better Auth routes instead of weakening server CSRF checks.

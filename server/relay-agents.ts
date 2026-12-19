@@ -78,8 +78,7 @@ export const CHIEF_SEED: {
 };
 
 /** Relay is a per-user workspace: the centrally configured roster is the only
- * code path. The RELAY_SHARED_WORKSPACE env flag is gone; removing the now
- * unreachable Composio and audience branches is a separate cleanup. */
+ * code path. */
 export function relaySharedWorkspaceEnabled(): boolean {
   return true;
 }

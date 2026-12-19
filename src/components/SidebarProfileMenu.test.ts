@@ -7,7 +7,7 @@ import {
   sessionIdentity,
   sidebarIdentity,
 } from "./SidebarProfileMenu";
-import { APP_REPOSITORY, DOCS_URL, platformLabel } from "@/lib/app-links";
+import { APP_REPOSITORY, DOCS_URL } from "@/lib/app-links";
 import type { SessionState } from "@/lib/session";
 
 
@@ -92,16 +92,6 @@ describe("sessionIdentity", () => {
     expect(sessionIdentity({ kind: "unreachable", error: "500" })).toBeNull();
     expect(sessionIdentity(null)).toBeNull();
     expect(sessionIdentity(undefined)).toBeNull();
-  });
-});
-
-describe("platformLabel", () => {
-  it("names the platforms we ship, and stays quiet otherwise", () => {
-    expect(platformLabel("darwin")).toBe("macOS");
-    expect(platformLabel("win32")).toBe("Windows");
-    expect(platformLabel("linux")).toBe("Linux");
-    expect(platformLabel("freebsd")).toBeNull();
-    expect(platformLabel(undefined)).toBeNull();
   });
 });
 

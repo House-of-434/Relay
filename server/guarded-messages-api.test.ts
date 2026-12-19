@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-relay.ts";
+import { launchVerificationServer, runControlRelay, type VerificationServer } from "../scripts/control-relay.ts";
 
 type Bot = { id: string; activeTaskId: string };
 type Message = { id: string; role: string; kind: string; text?: string; sendId?: string; steered?: boolean; turnTerminal?: boolean; tool?: { name: string; ok?: boolean } };
@@ -25,7 +25,7 @@ describe("guarded external messages through an isolated runtime", () => {
     return result;
   };
   const control = async (args: string[]) => {
-    const result = await runControlOmb([...args, "--url", fixture.info.url]);
+    const result = await runControlRelay([...args, "--url", fixture.info.url]);
     evidence.push({ command: ["control:relay", ...args, "--url", fixture.info.url], result });
     return result as any;
   };
@@ -251,7 +251,7 @@ it("refuses a parked conversation after its own provider settles while its teamm
     evidence.push({ method, path, body, result }); return result;
   };
   const control = async (args: string[]) => {
-    const result = await runControlOmb([...args, "--url", fixture.info.url]) as any;
+    const result = await runControlRelay([...args, "--url", fixture.info.url]) as any;
     evidence.push({ command: ["control:relay", ...args, "--url", fixture.info.url], result }); return result;
   };
   try {

@@ -4,11 +4,6 @@
 // they are right for this platform. A summary line says the whole story in
 // a glance and offers Check again, because the user often installs from a
 // terminal and comes back. The guide reacts to the result.
-//
-// On the packaged desktop, a first row offers organisation sign-in for
-// people who use the app at work; a signed-in Company engine then counts as
-// ready, so an employee with only company models is not told to set up
-// personal engines. Without that bridge the beat is exactly as before.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, RefreshCw } from "lucide-react";
 import { EngineSetup } from "@/components/EngineSetup";
@@ -16,7 +11,7 @@ import { engineReady } from "@/components/EngineLibrary";
 import { InstanceProviderMark } from "@/components/ProviderIcons";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { engineSummary, organisationSignIn } from "@/lib/onboarding";
+import { engineSummary } from "@/lib/onboarding";
 import { api, useStore, type InstanceInfo } from "@/state/store";
 import { PrimaryButton, staggerIndex, type BeatProps } from "./shared";
 
@@ -52,12 +47,8 @@ export function EnginesBeat({
   onNext,
   setMascot,
   bump,
-  hosted = false,
-}: BeatProps & {
-  hosted?: boolean;
-}) {
+}: BeatProps) {
   const { state, dispatch } = useStore();
-  const organisation = organisationSignIn(window.ogb, { hosted });
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const latestRequest = useRef(0);
@@ -92,7 +83,7 @@ export function EnginesBeat({
     };
   }, [refresh]);
 
-  const summary = engineSummary(instances ?? [], engineReady, { company: Boolean(organisation) });
+  const summary = engineSummary(instances ?? [], engineReady);
   const { ready, setup } = summary;
   const allReady = instances !== null && summary.allReady;
   const expanded = open;
@@ -146,9 +137,6 @@ export function EnginesBeat({
         </button>
       </div>
       {failed && instances !== null && <p role="alert" className="mt-2 text-[13px] text-danger">{t("onboarding.engines.error")}</p>}
-      {summary.company > 0 && ready.length + setup.length > 0 && (
-        <p className="mt-2 text-[12px] text-ink-secondary">{t("onboarding.org.personalOptional")}</p>
-      )}
 
       <div
         className="animate-rise mt-2.5 min-h-0 divide-y divide-hairline/40 overflow-y-auto rounded-xl border border-hairline/40 bg-card [scrollbar-width:thin]"

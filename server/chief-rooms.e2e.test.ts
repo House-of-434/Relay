@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { expect, it } from "vitest";
 import { z } from "zod";
 
-import { launchVerificationServer, runControlOmb } from "../scripts/control-relay.ts";
+import { launchVerificationServer, runControlRelay } from "../scripts/control-relay.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 
 type Bot = { id: string; threadId: string; name: string };
@@ -16,7 +16,7 @@ it("creates and manages an own-section room through the mounted Chief MCP proxy"
   const evidence: unknown[] = [{ fixture: fixture.info }];
   let proxy: ChildProcess | undefined;
   const control = async (args: string[]) => {
-    const result = await runControlOmb([...args, "--url", fixture.info.url]);
+    const result = await runControlRelay([...args, "--url", fixture.info.url]);
     evidence.push({ command: args, result });
     return result;
   };

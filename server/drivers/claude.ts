@@ -236,7 +236,7 @@ export function claudeInheritWarning(env: NodeJS.ProcessEnv): ProviderSnapshot["
 }
 
 /** Retain the selected CLI account's authentication without importing its
- * hooks, permissions, MCP servers or personal instructions. Explicit OMB
+ * hooks, permissions, MCP servers or personal instructions. Explicit Relay
  * connections/local endpoints own their entire routing + credential pair. */
 export function readClaudeAuthSettings(
   env: NodeJS.ProcessEnv,

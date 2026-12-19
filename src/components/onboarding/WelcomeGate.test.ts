@@ -55,11 +55,6 @@ function storage() {
 }
 
 const fresh = { onboarding: EMPTY_ONBOARDING };
-// The desktop app's own page: the full bridge, remoteClient included.
-const LOCAL_PAGE = { ogb: { platform: "darwin", remoteClient: { active: false }, workspaces: {} } };
-// A hosted workspace the desktop app opened (Server → Connect hosted
-// workspace…): preload exposes only its remote-safe subset, still truthy.
-const REMOTE_PAGE = { ogb: { platform: "darwin", workspaces: {}, getCapabilities: () => ({}) } };
 beforeEach(() => {
   fixture.values = [];
   fixture.index = 0;
@@ -77,11 +72,10 @@ afterEach(() => {
 });
 
 describe("who gets the welcome flow", () => {
-  it("opens the desktop flow for the desktop app's own window, exactly as before", () => {
-    vi.stubGlobal("window", LOCAL_PAGE);
+  it("opens the welcome flow for a signed-in admin", () => {
     const { tree } = gate(LOCAL_VIEWER);
     expect(tree?.type).toBe(WelcomeFlow);
-    expect(tree?.props).toMatchObject({ hosted: false, initialBeat: undefined });
+    expect(tree?.props).toMatchObject({ hosted: false });
   });
 
   it("opens the hosted beat set for a hosted workspace's admin", () => {
@@ -90,8 +84,7 @@ describe("who gets the welcome flow", () => {
     expect(tree?.props.hosted).toBe(true);
   });
 
-  it("leaves an Relay Cloud home's first run to its engine sign-in", () => {
-    vi.stubGlobal("window", REMOTE_PAGE);
+  it("leaves a Relay Cloud home's first run to its engine sign-in", () => {
     expect(gate({ hosted: false, canSave: true, cloudHome: true }).tree).toBeNull();
     // Settings → Replay welcome tour still opens it there
     store.state = { ...store.state, welcomeOpen: true };
@@ -162,8 +155,7 @@ describe("who gets the welcome flow", () => {
     expect(replay.props).toMatchObject({ hosted: false });
   });
 
-  it("treats a hosted workspace opened inside the desktop app like a browser", () => {
-    vi.stubGlobal("window", REMOTE_PAGE);
+  it("treats a hosted workspace admin and member separately", () => {
     expect(gate({ hosted: true, canSave: false }).tree?.type).toBe(SharedWorkspaceHint);
     const admin = gate({ hosted: true, canSave: true }).tree!;
     expect(admin.type).toBe(WelcomeFlow);
@@ -188,7 +180,6 @@ describe("who gets the welcome flow", () => {
   });
 
   it("opens at the first beat and never resumes after Settings", () => {
-    vi.stubGlobal("window", LOCAL_PAGE);
     const first = gate(LOCAL_VIEWER).tree!;
     expect(first.type).toBe(WelcomeFlow);
     // the engines beat no longer opens Settings, so the flow carries no such callback
@@ -215,8 +206,7 @@ describe("useWelcomeViewer", () => {
     return value;
   };
 
-  it("asks the server from a hosted page the desktop app opened, whose bridge is reduced", async () => {
-    vi.stubGlobal("window", REMOTE_PAGE);
+  it("asks the server for a hosted workspace's scope and identity", async () => {
     store.api.mockResolvedValueOnce({ kind: "session", scopes: ["client"], hosted: true });
     expect(viewer()).toBeNull();
     for (const effect of fixture.effects) effect();

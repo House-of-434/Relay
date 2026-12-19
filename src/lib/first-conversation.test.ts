@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { anchorFor, nextSpotlight, placementFor, SPOTLIGHTS, tourComplete, type ChatObservation } from "./first-conversation";
 
-const quiet: ChatObservation = { replyStarted: false, replyFinished: false, approvalVisible: false, connectorVisible: false };
+const quiet: ChatObservation = { replyStarted: false, replyFinished: false, approvalVisible: false };
 
 describe("first conversation spotlights", () => {
   it("shows nothing until the first reply starts", () => {
@@ -21,13 +21,12 @@ describe("first conversation spotlights", () => {
 
   it("lets a live card interrupt the chrome order", () => {
     expect(nextSpotlight({ ...quiet, replyStarted: true, approvalVisible: true }, [], null)).toBe("spot.approval");
-    expect(nextSpotlight({ ...quiet, replyStarted: true, connectorVisible: true }, [], null)).toBe("spot.connector");
-    expect(nextSpotlight({ ...quiet, approvalVisible: true, connectorVisible: true }, ["spot.approval"], null)).toBe("spot.connector");
+    expect(nextSpotlight({ ...quiet, replyStarted: true, approvalVisible: false }, [], null)).toBe("spot.composer");
   });
 
   it("shows each spotlight once", () => {
     const all = [...SPOTLIGHTS];
-    expect(nextSpotlight({ replyStarted: true, replyFinished: true, approvalVisible: true, connectorVisible: true }, all, null)).toBeNull();
+    expect(nextSpotlight({ replyStarted: true, replyFinished: true, approvalVisible: true }, all, null)).toBeNull();
     expect(tourComplete(all)).toBe(true);
     expect(tourComplete(all.slice(1))).toBe(false);
   });

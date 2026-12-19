@@ -54,13 +54,9 @@ const button = "rounded-md bg-accent px-3 py-1.5 text-[13px] font-medium text-ac
 const quiet = "rounded-md border border-hairline/50 px-3 py-1.5 text-[13px] text-ink hover:bg-control";
 
 /** Settings → Remote access: mint a one-time pairing code with a QR for
- * the phone app (or for a non-phone client — MCP, `relay pair`, a
- * second desktop app), and see or sign out the devices that hold a
- * session. Shown for every client of a server: a hosted server reached
- * from a browser, the desktop app's own local server (#950), and the
- * desktop app connected to a hosted workspace, whose requests reach that
- * server with the paired session — the only place its phones can be
- * paired from (MOCA-84). `canPairDevices` decides who may act. */
+ * the phone app (or another client — MCP, `relay pair`), and see or sign
+ * out the devices that hold a session. `canPairDevices` decides who may
+ * act. */
 export function ServerPairingCard({ initialSession = null, initialPairingCodes = true }: { initialSession?: SessionState | null; initialPairingCodes?: boolean }) {
   const [session, setSession] = useState<SessionState | null>(initialSession);
   // A hosted workspace refuses pairing codes: people sign in through the

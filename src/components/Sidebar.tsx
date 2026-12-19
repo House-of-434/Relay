@@ -273,7 +273,6 @@ function RoomContextMenu({
   const motion = useHeldMenuMotion(menu);
   const shown = motion.value;
   const { state, dispatch } = useStore();
-  const remoteClient = window.ogb?.remoteClient?.active === true;
   const group = shown ? state.groups.find((g) => g.id === shown.groupId) : undefined;
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(group?.name ?? "");
@@ -315,7 +314,7 @@ function RoomContextMenu({
       style={{ top, left }}
       className={cn("tactile-menu fixed z-40 w-[228px] overflow-hidden p-1.5", motion.className)} {...motion.exitProps}
     >
-      {!remoteClient && (renaming ? (
+      {renaming ? (
         <div className="flex items-center gap-1 px-2 py-1">
           <input
             autoFocus
@@ -366,8 +365,8 @@ function RoomContextMenu({
           <Pencil size={15} className="text-ink-secondary" />
           {isBotChat ? t("sidebar.room.renameChat") : t("sidebar.room.renameChannel")}
         </button>
-      ))}
-      {!remoteClient && !isBotChat && (
+      )}
+      {!isBotChat && (
         <button
           onClick={() => {
             onClose();
@@ -379,7 +378,7 @@ function RoomContextMenu({
           {t("sidebar.section.moveToContext")}
         </button>
       )}
-      {!remoteClient && <button
+      <button
         onClick={() => {
           dispatch({ type: "deleteGroup", groupId: group.id });
           onClose();
@@ -388,7 +387,7 @@ function RoomContextMenu({
       >
         <Trash2 size={15} />
         {isBotChat ? t("sidebar.room.deleteChat") : t("sidebar.room.deleteChannel")}
-      </button>}
+      </button>
     </div>,
     document.body,
   );
@@ -616,7 +615,6 @@ export function BotContextMenu({
   const motion = useHeldMenuMotion(menu);
   const shown = motion.value;
   const { state, dispatch } = useStore();
-  const remoteClient = window.ogb?.remoteClient?.active === true;
   const bot = shown ? state.bots.find((b) => b.id === shown.botId) : undefined;
   const menuRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -705,17 +703,7 @@ export function BotContextMenu({
       style={{ top: shown.y, left: shown.x }}
       className={cn("tactile-menu fixed z-40 max-h-[calc(100dvh-16px)] w-[156px] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain p-1.5", motion.className)} {...motion.exitProps}
     >
-      {remoteClient ? [
-        item(<FolderPlus size={15} className="text-ink-secondary" />, t("sidebar.bot.moveToSection"), () => {
-          onClose();
-          onMoveToSection(bot.id);
-        }),
-        markRead,
-        item(<Pencil size={15} className="text-ink-secondary" />, t("sidebar.bot.editProfile"), () => {
-          dispatch({ type: "select", id: bot.id });
-          dispatch({ type: "toggleSettings", open: true });
-        }),
-      ] : [
+      {[
         item(
           bot.pinned ? <PinOff size={15} className="text-ink-secondary" /> : <Pin size={15} className="text-ink-secondary" />,
           bot.pinned ? t("sidebar.bot.unpin") : t("sidebar.bot.pin"),
@@ -800,7 +788,6 @@ export function BotListItem({
   onMenu: (menu: MenuState) => void;
 }) {
   const { state, dispatch } = useStore();
-  const remoteClient = typeof window !== "undefined" && window.ogb?.remoteClient?.active === true;
   const [renaming, setRenaming] = useState(false);
   const selected = state.activeView === "chat" && state.selectedId === bot.id;
   const deleting = state.deletingBots[bot.id] === true;
@@ -878,13 +865,7 @@ export function BotListItem({
               key={iconOnly ? "icons" : "bot-name"}
               value={bot.name}
               onCommit={(name) => {
-                if (remoteClient) {
-                  void api(`/api/bots/${bot.id}/profile`, { method: "PATCH", body: JSON.stringify({ name }) })
-                    .then(({ bot: updated }) => dispatch({ type: "botPatched", bot: updated }))
-                    .catch((cause) => dispatch({ type: "error", message: cause instanceof Error ? cause.message : String(cause) }));
-                } else {
-                  dispatch({ type: "updateBot", botId: bot.id, patch: { name } });
-                }
+                dispatch({ type: "updateBot", botId: bot.id, patch: { name } });
               }}
               onEditingChange={setRenaming}
               className="truncate"
@@ -1027,7 +1008,6 @@ export function Sidebar({ open, onClose, desktopOpen = true, onToggleDesktop }: 
 }) {
   const { state, dispatch } = useStore();
   const cloudOwner = useCloudOwner(state.config?.cloudHome === true);
-  const remoteClient = window.ogb?.remoteClient?.active === true;
   // Every plus-menu action is admin scope: new bots need tool/DB access
   // decisions, group-chat setup needs an admin session, and teams carry
   // shared instructions. Same gate as SettingsModal/BotSettingsDialog —
@@ -1069,7 +1049,6 @@ export function Sidebar({ open, onClose, desktopOpen = true, onToggleDesktop }: 
   const plusMotion = useMenuMotion(plusOpen);
   const [newRoom, setNewRoom] = useState(false);
   const [teamLibraryOpen, setTeamLibraryOpen] = useState(false);
-  const [teamInstallUrl, setTeamInstallUrl] = useState<string | null>(null);
   const [teamFeedback, setTeamFeedback] = useState<{
     error: boolean;
     text: string;
@@ -1104,14 +1083,6 @@ export function Sidebar({ open, onClose, desktopOpen = true, onToggleDesktop }: 
   }, [open, onClose, confirm]);
 
   useEffect(() => {
-    if (remoteClient) return;
-    return window.ogb?.onPackageInstall?.((url) => {
-      setTeamInstallUrl(url);
-      setTeamLibraryOpen(true);
-    });
-  }, [remoteClient]);
-
-  useEffect(() => {
     if (!teamFeedback) return;
     const timer = window.setTimeout(() => setTeamFeedback(null), 5000);
     return () => window.clearTimeout(timer);
@@ -1130,7 +1101,7 @@ export function Sidebar({ open, onClose, desktopOpen = true, onToggleDesktop }: 
   const selectedGroupForThread = state.groups.find((group) => group.id === state.selectedId);
   const selectedThreadName = selectedBotForThread?.name ?? selectedGroupForThread?.name ?? "";
   const createNewThread = () => {
-    if (remoteClient || state.activeView !== "chat") return;
+    if (state.activeView !== "chat") return;
     if (selectedBotForThread) {
       const threadIsEmpty = !selectedBotForThread.awaitingThreadSnapshot && visibleMessages(selectedBotForThread).length === 0 && !selectedBotForThread.hasMore;
       if (threadIsEmpty) return;
@@ -1436,9 +1407,9 @@ export function Sidebar({ open, onClose, desktopOpen = true, onToggleDesktop }: 
           <button
             ref={importReturnRef}
             onClick={() => setPlusOpen((o) => !o)}
-            aria-label={remoteClient ? t("sidebar.new") : t("sidebar.newOrShare")}
+            aria-label={t("sidebar.newOrShare")}
             className="flex size-8 items-center justify-center rounded-md text-ink-secondary hover:text-ink"
-            title={remoteClient ? t("sidebar.new") : t("sidebar.newOrShare")}
+            title={t("sidebar.newOrShare")}
           >
             <Plus size={16} strokeWidth={2} />
           </button>
@@ -1469,14 +1440,14 @@ export function Sidebar({ open, onClose, desktopOpen = true, onToggleDesktop }: 
                   <Users size={15} className="text-ink-secondary" />
                   {t("sidebar.newChannel.title")}
                 </button>
-                {!remoteClient && <button
+                <button
                   onClick={() => { setPlusOpen(false); setNewTeam(true); }}
                   className="tactile-menu-item w-full text-left"
                 >
                   <FolderPlus size={15} className="text-ink-secondary" /> {t("team.create")}
-                </button>}
+                </button>
                 {/* Team library (templates) needs reworking — dev builds only. */}
-                {import.meta.env.DEV && !remoteClient && (
+                {import.meta.env.DEV && (
                 <button
                   onClick={() => {
                     setPlusOpen(false);
@@ -1551,7 +1522,7 @@ export function Sidebar({ open, onClose, desktopOpen = true, onToggleDesktop }: 
                 )}
                 <SidebarSectionHeader
                   name={sectionLabel(id)}
-                  onContextMenu={!remoteClient && layoutInteractive && sectionName ? (event) => {
+                  onContextMenu={layoutInteractive && sectionName ? (event) => {
                     event.preventDefault();
                     teamMenuReturn.current = event.currentTarget.querySelector<HTMLElement>("button") ?? event.currentTarget;
                     setTeamMenu({ name: sectionName, x: Math.max(8, Math.min(event.clientX, window.innerWidth - 230)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 150)) });
@@ -1570,7 +1541,7 @@ export function Sidebar({ open, onClose, desktopOpen = true, onToggleDesktop }: 
                   }}
                   onDragEnd={resetSectionDrag}
                   onMove={(direction) => moveSidebarSection(id, direction)}
-                  onDelete={!remoteClient && sectionName ? () => setDeletingTeam(sectionName) : undefined}
+                  onDelete={sectionName ? () => setDeletingTeam(sectionName) : undefined}
                 />
                 {!collapsed && (
                   <>
@@ -1598,7 +1569,7 @@ export function Sidebar({ open, onClose, desktopOpen = true, onToggleDesktop }: 
                         onMenu={setMenu}
                       />
                     ))}
-                    {!remoteClient && sectionName && layoutInteractive && (
+                    {sectionName && layoutInteractive && (
                       <button onClick={() => setMoveToTeam(sectionName)} aria-label={t(state.bots.some(bot => bot.section?.trim() === sectionName) ? "team.manageBotsIn" : "team.addBotsTo", { name: sectionName })}
                         className="mx-3 my-1 flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[12px] text-ink-secondary hover:text-ink">
                         <Plus size={13} /> {t(state.bots.some(bot => bot.section?.trim() === sectionName) ? "team.manageBots" : "team.addBots")}
@@ -1709,16 +1680,7 @@ export function Sidebar({ open, onClose, desktopOpen = true, onToggleDesktop }: 
           onClose={() => setSectionPicker(null)}
           onAssign={(section) => {
             if (!sectionPicker) return;
-            if (!remoteClient) {
-              dispatch({ type: "updateBot", botId: sectionPicker.botId, patch: { section } });
-              return;
-            }
-            void api("/api/sidebar-sections", {
-              method: "POST",
-              body: JSON.stringify({ name: section, botIds: [sectionPicker.botId] }),
-            })
-              .then(({ bots }) => bots.forEach((bot: Bot) => dispatch({ type: "botPatched", bot })))
-              .catch((cause) => dispatch({ type: "error", message: cause instanceof Error ? cause.message : String(cause) }));
+            dispatch({ type: "updateBot", botId: sectionPicker.botId, patch: { section } });
           }}
         />
       <RoomContextMenu
@@ -1739,17 +1701,14 @@ export function Sidebar({ open, onClose, desktopOpen = true, onToggleDesktop }: 
           }}
         />
       {newRoom && <NewRoomPanel onClose={() => setNewRoom(false)} />}
-      {!remoteClient && teamLibraryOpen && (
+      {teamLibraryOpen && (
         <TeamLibraryPanel
           returnFocusRef={importReturnRef}
-          initialUrl={teamInstallUrl ?? undefined}
           onClose={() => {
             setTeamLibraryOpen(false);
-            setTeamInstallUrl(null);
           }}
           onImported={(result) => {
             setTeamLibraryOpen(false);
-            setTeamInstallUrl(null);
             setTeamFeedback({
               error: false,
               text:

@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-relay.ts";
+import { launchVerificationServer, runControlRelay, type VerificationServer } from "../scripts/control-relay.ts";
 import { handleToolCall, request } from "../scripts/mcp-server.ts";
 import { memoryDate } from "./workspace.ts";
 import { TEST_OWNER_USER_ID } from "./testing/owner.ts";
@@ -32,7 +32,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     return result;
   };
   const control = async (args: string[]) => {
-    const result = await runControlOmb([...args, "--url", session.info.url]);
+    const result = await runControlRelay([...args, "--url", session.info.url]);
     evidence.push({ command: args, result });
     return result as any;
   };

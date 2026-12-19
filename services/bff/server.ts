@@ -88,7 +88,7 @@ export interface RelayBffConfig {
   relayBffCapability: string;
   relayBffPublicUrl: string;
   bffPort: number;
-  ombPort: number;
+  harnessPort: number;
   uiPort: number;
   sessionTtlMs?: number;
   oauthStateTtlMs?: number;
@@ -229,7 +229,7 @@ export function configFromEnvironment(env: NodeJS.ProcessEnv = process.env): Rel
     relayMailboxUserId: env.RELAY_MAILBOX_USER_ID?.trim(),
     relayBffPublicUrl: env.RELAY_BFF_PUBLIC_URL?.trim() || `http://localhost:${bffPort}`,
     bffPort,
-    ombPort: parsePort(env.RELAY_PORT, DEFAULT_RELAY_PORT, "RELAY_PORT"),
+    harnessPort: parsePort(env.RELAY_PORT, DEFAULT_RELAY_PORT, "RELAY_PORT"),
     uiPort: parsePort(env.RELAY_UI_PORT, DEFAULT_UI_PORT, "RELAY_UI_PORT"),
     googleOAuthClients: {
       gmail: {
@@ -300,7 +300,7 @@ function validateConfig(config: RelayBffConfig): RelayBffConfig {
       Buffer.byteLength(config.relayMailMirrorCapability) < 32) {
     throw new Error("RELAY_MAIL_MIRROR_CAPABILITY must be at least 32 bytes");
   }
-  for (const [name, port] of [["RELAY_BFF_PORT", config.bffPort], ["RELAY_PORT", config.ombPort], ["RELAY_UI_PORT", config.uiPort]] as const) {
+  for (const [name, port] of [["RELAY_BFF_PORT", config.bffPort], ["RELAY_PORT", config.harnessPort], ["RELAY_UI_PORT", config.uiPort]] as const) {
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`${name} must be a valid TCP port`);
   }
   if (config.sessionTtlMs !== undefined && (!Number.isFinite(config.sessionTtlMs) || config.sessionTtlMs <= 0)) {
@@ -970,7 +970,7 @@ export function createRelayBff(options: BffOptions): RelayBffApplication {
   const supabaseTokenUrl = new URL("/auth/v1/token?grant_type=pkce", config.supabaseProjectUrl);
   const supabaseAuthorizeUrl = new URL("/auth/v1/authorize", config.supabaseProjectUrl);
   const publicUrl = new URL(config.relayBffPublicUrl);
-  const harnessOrigin = `http://127.0.0.1:${config.ombPort}`;
+  const harnessOrigin = `http://127.0.0.1:${config.harnessPort}`;
   const harnessBase = new URL(harnessOrigin);
   const bffOrigin = publicUrl.origin;
   const uiLocation = isLocalHost(publicUrl.hostname)

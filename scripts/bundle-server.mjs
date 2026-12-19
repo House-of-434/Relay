@@ -1,10 +1,10 @@
 // Bundle each harness-server entry point into a self-contained ESM file.
 //
-// Why this exists: the packaged app ships ZERO node_modules (see the files:
-// exclusion in electron-builder.yml), so anything the server imports by bare
-// specifier has to be inlined — `tsc` only transpiles, it leaves
-// `import { z } from "zod"` verbatim and the packaged server dies at startup
-// with ERR_MODULE_NOT_FOUND. That shipped once, in 0.1.24.
+// Why this exists: the packaged server (npm tarball and container image)
+// ships ZERO node_modules, so anything the server imports by bare specifier
+// has to be inlined — `tsc` only transpiles, it leaves `import { z } from
+// "zod"` verbatim and the packaged server dies at startup with
+// ERR_MODULE_NOT_FOUND. That shipped once, in 0.1.24.
 //
 // Bundling every entry point rather than only index.ts is deliberate: the
 // proxies are spawned as their own processes and today import nothing from
@@ -47,8 +47,8 @@ const ENTRY_POINTS = [
   "relay.ts",
   "pair-cli.ts",
   "workspace-backup.worker.ts",
-  // the OMB Cloud Pro home image's entry point (deploy/fly/Dockerfile): it
-  // spawns index.js beside it and the Caddy edge
+  // the Relay Cloud Pro home image's entry point: it spawns index.js beside
+  // it and the Caddy edge
   "cloud-home-start.ts",
   // The packaged smoke probe imports this manifest directly. Importing the
   // shared avatar contract widens TypeScript's inferred emit root to the repo,
@@ -58,7 +58,6 @@ const ENTRY_POINTS = [
   // the hook helper Claude Code runs at PostToolUse/PreCompact/SessionStart/Stop
   "hooks/relay-hook.ts",
   "permission-proxy.ts",
-  "connector-proxy.ts",
   "relay-tool-proxy.ts",
   "mcp-gate.ts",
   "drivers/agents-proxy.ts",
@@ -98,8 +97,7 @@ await build({
 // `relay serve --tunnel` (server/tunnel.ts) spawns the connector guardian
 // as its own process, so it has to exist as a file beside the server, not only
 // as code inlined into the bundle that imports its neighbours. Bundled under
-// its own name: the same code the desktop app runs from
-// server/managed-companion-guardian-main.mjs.
+// its own name from server/managed-companion-guardian-main.mjs.
 await build({
   entryPoints: [join(root, "server", "managed-companion-guardian-main.mjs")],
   bundle: true,
@@ -129,7 +127,7 @@ await build({
 // The enterprise layer (enterprise/LICENSE; delete the folder for pure OSS).
 // A package or image has no TypeScript runtime, so ship it bundled to
 // dist-server/enterprise/server/index.js, where server/enterprise.ts finds it
-// inside the server root: the Docker image and the packaged desktop carry
+// inside the server root: the Docker image and the npm package carry
 // dist-server/ alone. The npm package also copies it to
 // <package>/enterprise/server/index.js, beside the server. Its own license
 // travels with it either way.
@@ -147,7 +145,7 @@ if (existsSync(join(root, "enterprise", "server", "index.ts"))) {
   copyFileSync(join(root, "enterprise", "LICENSE"), join(root, "dist-server", "enterprise", "LICENSE"));
 }
 
-// pi-mcp-extension.ts is NOT an Relay entry point: it is loaded by the
+// pi-mcp-extension.ts is NOT a Relay entry point: it is loaded by the
 // external `pi` process (pi's own jiti), which resolves its
 // @earendil-works/pi-coding-agent and typebox imports from pi's install. Ship
 // it verbatim as .ts so the packaged app has it too — never bundle it, or

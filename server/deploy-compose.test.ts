@@ -70,7 +70,7 @@ describe("deploy image — bundled skills", () => {
   const dockerfile = readFileSync(join(ROOT, "deploy/local/Dockerfile"), "utf8");
 
   it("copies the bundled skills into the runtime image", () => {
-    expect(dockerfile).toContain("COPY --from=build --chown=maus:maus /src/skills ./skills");
+    expect(dockerfile).toContain("COPY --from=build --chown=relay:relay /src/skills ./skills");
   });
 
   it("fails the build when /app/skills is missing", () => {

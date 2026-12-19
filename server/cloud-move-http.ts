@@ -43,7 +43,7 @@ export type CloudMoveJob =
 export function createCloudMoveRoutes(options: {
   dataDir: string;
   appVersion: string;
-  /** Only an OMB Cloud home receives a move. */
+  /** Only a Relay Cloud home receives a move. */
   cloudHome: boolean;
   readBody: (req: IncomingMessage, limit?: number) => Promise<unknown>;
   /** The workspace-backup maintenance gate (quiet bots, writers flushed). */

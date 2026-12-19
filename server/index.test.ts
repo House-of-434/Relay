@@ -48,7 +48,7 @@ async function mintTestCapability(
   baseUrl: string,
   botId: string,
   threadId: string,
-  options: { kind?: "agents" | "connectors" | "computer" | "relay-tool"; skillAuthoring?: boolean; mailRouted?: boolean } = {},
+  options: { kind?: "agents" | "computer" | "relay-tool"; skillAuthoring?: boolean; mailRouted?: boolean } = {},
 ): Promise<string> {
   const response = await fetch(`${baseUrl}/api/testing/internal-capability`, {
     method: "POST",
@@ -306,7 +306,7 @@ beforeAll(async () => {
     '  const spec = JSON.parse(readFileSync(vpsFixture, "utf8"));',
     '  if (args[2] === "container" && args[3] === "ls") { process.stdout.write(`${spec.id.slice(0, 12)}\\n`); process.exit(0); }',
     '  if (args[2] === "container" && args[3] === "inspect") {',
-    '    process.stdout.write(JSON.stringify([{ Id: spec.id, Name: `/${spec.name}`, Config: { Labels: { "com.openmausbot.vps": "1", "com.openmausbot.container": spec.name } }, State: { Status: "exited", Running: false } }]));',
+    '    process.stdout.write(JSON.stringify([{ Id: spec.id, Name: `/${spec.name}`, Config: { Labels: { "com.relay.vps": "1", "com.relay.container": spec.name } }, State: { Status: "exited", Running: false } }]));',
     '    process.exit(0);',
     '  }',
     '  if (args[2] === "rm" && args[3] === "-f" && args[4] === spec.id) { rmSync(vpsFixture, { force: true }); process.exit(0); }',
@@ -319,7 +319,7 @@ beforeAll(async () => {
     '  const expected = spec?.name ?? raw;',
     '  if (args[0] === "info") { process.stdout.write("29\\n"); process.exit(0); }',
     '  if (args[0] === "inspect" && args[1] === expected) {',
-    '    const labels = spec?.managed ? { "com.openmausbot.local-vm": "1", "com.openmausbot.workspace": "1", "com.openmausbot.local-vm-target": spec.targetLabel } : {};',
+    '    const labels = spec?.managed ? { "com.relay.local-vm": "1", "com.relay.workspace": "1", "com.relay.local-vm-target": spec.targetLabel } : {};',
     '    process.stdout.write(JSON.stringify([{ Config: { Image: "fixture", Labels: labels }, State: { Running: false }, Mounts: spec?.workspace ? [{ Type: "bind", Source: spec.workspace, Destination: "/home/cua/workspace", RW: true }] : [] }]));',
     '    process.exit(0);',
     '  }',
@@ -2263,8 +2263,6 @@ describe("harness HTTP API", () => {
         expect(expired.body.error).toMatch(/expired/);
         held.close();
         held = undefined;
-        token = await mintTestCapability(BASE, chief.id, chief.threadId, { kind: "connectors" });
-        expect((await chiefRoomRequest(BASE, token, route, body)).status).toBe(403);
       }
       const token = await mintTestCapability(BASE, chief.id, chief.threadId);
       held = await delayedJsonBody("POST", "/api/internal/manage-room", { roomId: room.id, action: "rename", name: "Demoted" }, { authorization: `Bearer ${token}` });
@@ -2591,29 +2589,6 @@ describe("harness HTTP API", () => {
     expect((await api("PATCH", `/api/bots/${bot.id}`, { description: "D".repeat(4001) })).status).toBe(400);
     expect((await api("PATCH", `/api/bots/${bot.id}`, { description: 7 })).status).toBe(400);
 
-    // the per-bot composio gate is a boolean, and it round-trips
-    expect((await api("PATCH", `/api/bots/${bot.id}`, { composio: "yes" })).status).toBe(400);
-    const gated = await api("PATCH", `/api/bots/${bot.id}`, { composio: false });
-    expect(gated.status).toBe(200);
-
-    // connector tool grants: valid shapes still validate, but the shared
-    // workspace retires Connected Apps (server/index.ts RELAY_SHARED_WORKSPACE
-    // strips connectorTools from the wire, new bots default composio:false),
-    // so a successful patch is accepted yet absent from the response; null
-    // still returns the bot to boolean-only legacy behavior
-    const granted = await api("PATCH", `/api/bots/${bot.id}`, {
-      connectorTools: { gmail: { tools: ["GMAIL_SEND_EMAIL", "GMAIL_SEND_EMAIL"] }, github: { tools: "*" } },
-    });
-    expect(granted.status).toBe(200);
-    expect(granted.body.bot.connectorTools).toBeUndefined();
-    expect((await api("PATCH", `/api/bots/${bot.id}`, { connectorTools: { gmail: { tools: [] } } })).status).toBe(400);
-    expect((await api("PATCH", `/api/bots/${bot.id}`, { connectorTools: { Gmail: { tools: "*" } } })).status).toBe(400);
-    expect((await api("PATCH", `/api/bots/${bot.id}`, { connectorTools: { gmail: { tools: "*", accountId: "x" } } })).status).toBe(400);
-    expect((await api("PATCH", `/api/bots/${bot.id}`, { connectorTools: "gmail" })).status).toBe(400);
-    const grantsCleared = await api("PATCH", `/api/bots/${bot.id}`, { connectorTools: null });
-    expect(grantsCleared.status).toBe(200);
-    expect(grantsCleared.body.bot.connectorTools).toBeUndefined();
-
     // sidebar sections: assign, round-trip, trim, clear — and the field
     // drops off the record entirely once cleared rather than lingering
     // as an empty string through exports and wire frames
@@ -2655,10 +2630,6 @@ describe("harness HTTP API", () => {
     expect(roomSectionEmpty.status).toBe(200);
     expect(roomSectionEmpty.body.group).not.toHaveProperty("section");
     expect((await api("DELETE", `/api/groups/${sectionRoom.id}`)).status).toBe(200);
-    expect(gated.body.bot.composio).toBe(false);
-    // Enabling Connected Apps is retired in the shared workspace.
-    expect((await api("PATCH", `/api/bots/${bot.id}`, { composio: true })).status).toBe(403);
-
     const deleted = await api("DELETE", `/api/bots/${bot.id}`);
     expect(deleted.status).toBe(200);
     const after = await api("GET", "/api/bots");
@@ -3749,8 +3720,6 @@ describe("harness HTTP API", () => {
     // re-import after the user edited their copy: the edit survives, the
     // second import creates another fresh record and never reaches back
     expect((await api("PATCH", `/api/bots/${impostor.id}`, { description: "edited after import" })).status).toBe(200);
-    // Enabling Connected Apps stays retired.
-    expect((await api("PATCH", `/api/bots/${impostor.id}`, { composio: true })).status).toBe(403);
     const second = await api("POST", "/api/teams/import", smuggled);
     expect(second.status).toBe(201);
     const secondBot = second.body.bots[0];
@@ -6334,143 +6303,6 @@ describe("harness HTTP API", () => {
     }
   });
 
-      it("validates a Composio project key, creates a Session, and keeps externally stored secrets off disk", async () => {
-    // Connected Apps are retired in the shared workspace (#11): any non-empty
-    // project key is refused (server/index.ts 403), the inventory routes are
-    // gone (404), and new bots default composio:false.
-    const oldKey = await api("PUT", "/api/config", { composio: { apiKey: "old_key" } });
-    expect(oldKey.status).toBe(403);
-    expect(oldKey.body.error).toMatch(/shared workspace/i);
-
-    const rejected = await api("PUT", "/api/config", { composio: { apiKey: "ak_wrong" } });
-    expect(rejected.status).toBe(403);
-
-    const cleared = await api("PUT", "/api/config", { composio: { apiKey: "" } });
-    expect(cleared.status).toBe(200);
-    expect((await api("GET", "/api/config")).body.composio).toEqual({ configured: false, mode: "unavailable" });
-
-    // With connectors retired, the overview never claims connected apps and
-    // new bots default to composio:false.
-    const kiwi = (await api("POST", "/api/bots", { name: "Kiwi" })).body.bot;
-    try {
-      expect(kiwi.composio).toBe(false);
-      const overview = await api("GET", `/api/bots/${kiwi.id}/overview`);
-      expect(overview.status).toBe(200);
-      // Whatever the stub reports, the page never contradicts itself.
-      const claimsApps = overview.body.reaches.some((line: string) => line.startsWith("Can use"));
-      const deniesApps = overview.body.wont.includes("Has no connected apps.");
-      expect(claimsApps && deniesApps).toBe(false);
-      expect(deniesApps).toBe(true);
-    } finally {
-      await api("DELETE", `/api/bots/${kiwi.id}`);
-    }
-  });
-
-  it("keeps second-account cards separate and waits for the requested alias, not an existing account", async () => {
-    // Retired with Connected Apps: project keys are refused and the internal
-    // connector routes stay gone (404).
-    expect((await api("PUT", "/api/config", { composio: { apiKey: "ak_good" } })).status).toBe(403);
-    const bot = (await api("POST", "/api/bots")).body.bot;
-    try {
-      const token = await mintTestCapability(BASE, bot.id, bot.threadId, { kind: "connectors" });
-      const response = await fetch(`${BASE}/api/internal/connectors/request`, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify({ botId: bot.id, threadId: bot.threadId, resumeKey: "alias-fixture-123", items: [{ slug: "gmail", alias: "work" }] }),
-      });
-      expect(response.status).toBe(404);
-    } finally {
-      connectorAccounts = [];
-      await api("DELETE", `/api/bots/${bot.id}`);
-    }
-  });
-
-  it("does not relay a slow connector request after Connected Apps is disabled", async () => {
-    // Retired: enabling per-bot Connected Apps is refused and the relay route
-    // stays gone, so there is nothing to relay after disable.
-    const bot = (await api("POST", "/api/bots")).body.bot;
-    try {
-      expect((await api("PATCH", `/api/bots/${bot.id}`, { composio: true })).status).toBe(403);
-      const token = await mintTestCapability(BASE, bot.id, bot.threadId, { kind: "connectors" });
-      const response = await fetch(`${BASE}/api/internal/connectors/mcp`, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
-      });
-      expect(response.status).toBe(404);
-    } finally {
-      await api("DELETE", `/api/bots/${bot.id}`);
-    }
-  });
-
-  it("enforces per-bot connector tool grants on relayed tool calls", async () => {
-    // Retired with Connected Apps: per-bot grants are refused at the patch
-    // boundary and the relay route stays gone (404), so nothing relays.
-    expect((await api("PUT", "/api/config", { composio: { apiKey: "" } })).status).toBe(200);
-    const bot = (await api("POST", "/api/bots")).body.bot;
-    try {
-      expect((await api("PATCH", `/api/bots/${bot.id}`, {
-        composio: true,
-        connectorTools: { gmail: { tools: ["GMAIL_SEND_EMAIL"] } },
-      })).status).toBe(403);
-      const token = await mintTestCapability(BASE, bot.id, bot.threadId, { kind: "connectors" });
-      const response = await fetch(`${BASE}/api/internal/connectors/mcp`, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "GMAIL_SEND_EMAIL", arguments: {} } }),
-      });
-      expect(response.status).toBe(404);
-    } finally {
-      await api("DELETE", `/api/bots/${bot.id}`);
-    }
-  });
-
-  it("refuses MULTI_EXECUTE shapes it cannot read and writes connector-scope denial rows", async () => {
-    // Retired with Connected Apps: the relay route stays gone.
-    expect((await api("PUT", "/api/config", { composio: { apiKey: "" } })).status).toBe(200);
-    const bot = (await api("POST", "/api/bots")).body.bot;
-    try {
-      expect((await api("PATCH", `/api/bots/${bot.id}`, {
-        composio: true,
-        connectorTools: { gmail: { tools: "*" } },
-      })).status).toBe(403);
-      const token = await mintTestCapability(BASE, bot.id, bot.threadId, { kind: "connectors" });
-      const response = await fetch(`${BASE}/api/internal/connectors/mcp`, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 31, method: "tools/call", params: { name: "COMPOSIO_MULTI_EXECUTE_TOOL", arguments: { tools: [{ arguments: {} }] } } }),
-      });
-      expect(response.status).toBe(404);
-    } finally {
-      await api("DELETE", `/api/bots/${bot.id}`);
-    }
-  });
-
-  it("validates connector grant patches against connected services and the catalog", async () => {
-    // Retired: project keys are refused; shape validation still applies for
-    // stored grants, which stay absent from the wire in the shared workspace.
-    expect((await api("PUT", "/api/config", { composio: { apiKey: "ak_good" } })).status).toBe(403);
-    const bot = (await api("POST", "/api/bots")).body.bot;
-    try {
-      // Shape errors still 400; semantic checks step aside with no backend.
-      expect((await api("PATCH", "/api/bots/" + bot.id, { connectorTools: { gmail: { tools: [] } } })).status).toBe(400);
-      expect((await api("PATCH", "/api/bots/" + bot.id, { connectorTools: { gmail: { tools: ["GMAIL_SEND_EMAIL"] } } })).status).toBe(200);
-      expect((await api("PUT", "/api/config", { composio: { apiKey: "" } })).status).toBe(200);
-    } finally {
-      connectorAccounts = [];
-      connectorCatalogToolkits = [];
-      await api("PUT", "/api/config", { composio: { apiKey: "" } });
-      await api("DELETE", "/api/bots/" + bot.id);
-    }
-  });
-  it("serves the grant editor's tool inventory grouped by service", async () => {
-    // Retired with Connected Apps: the inventory routes stay gone (404).
-    // Clearing a project key is still accepted.
-    expect((await api("PUT", "/api/config", { composio: { apiKey: "" } })).status).toBe(200);
-    const response = await api("GET", "/api/connectors/tools");
-    expect(response.status).toBe(404);
-  });
-
   it.skipIf(process.platform === "win32")("stores the credentials file with owner-only permissions", () => {
     expect(statSync(join(home, ".relay", "config.json")).mode & 0o777).toBe(0o600);
   });
@@ -7584,9 +7416,7 @@ describe("bot memory API", () => {
       // Force the two settings-dependent won't sentences that a bare
       // freshly-created record would not otherwise guarantee (no other
       // bot need exist in this section, and computer defaults to "auto").
-      // composio: false makes "Has no connected apps." definite whatever the
-      // harness connector reports (an earlier test configures it).
-      await api("PATCH", `/api/bots/${bot.id}`, { computer: "off", peers: [], composio: false });
+      await api("PATCH", `/api/bots/${bot.id}`, { computer: "off", peers: [] });
 
       const fresh = await api("GET", `/api/bots/${bot.id}/overview`);
       expect(fresh.status).toBe(200);

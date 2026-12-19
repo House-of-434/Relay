@@ -13,7 +13,7 @@ export interface EnvironmentDescriptor {
 export type SessionState =
   // `service`: a shared server that does not treat this machine as its owner
   | { kind: "loopback"; trust?: "service" }
-  // `cloudGuest`: on an OMB Cloud home, a device that is not one of the
+  // `cloudGuest`: on a Relay Cloud home, a device that is not one of the
   // owner's own; it writes only in `openedThreads`, the conversations it opened.
   // `displayName`/`avatarUrl` are what the identity provider said at sign-in:
   // display-only, never access-relevant.
@@ -78,7 +78,7 @@ export function takePairingCodeFromLocation(): string | null {
   return decodeURIComponent(m[1]);
 }
 
-/** The OMB Cloud page's "Use in your browser" link, `/pair#signin=relay_pair_…`:
+/** The Relay Cloud page's "Use in your browser" link, `/pair#signin=relay_pair_…`:
  * a single-use browser sign-in the Cloud's Admin opened on this machine. Taken
  * off the address bar and out of this tab's history entry before anything
  * renders, and never shown. */
@@ -166,7 +166,7 @@ export function signInWithBrowserGrant(credential: string, attemptId: string, fe
   return pairWithCode({ code: credential, label: defaultDeviceLabel(), attemptId, browser: true }, fetchImpl);
 }
 
-/** Whose OMB Cloud this browser signed in to, from `GET /api/auth/session`:
+/** Whose Relay Cloud this browser signed in to, from `GET /api/auth/session`:
  * only a browser sign-in's session on a Cloud home says. */
 export function cloudOwnerOf(session: unknown): string | null {
   const record = Object(session) as { cloudHome?: unknown; owner?: unknown }; // SAFETY: read with typeof checks below

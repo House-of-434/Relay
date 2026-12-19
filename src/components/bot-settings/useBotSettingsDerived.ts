@@ -3,11 +3,9 @@
 // consume them (Identity, Soul, and — in later commits — the rest) can
 // stay pure prop-takers. This hook is the one place in the bot settings
 // dialog that still reaches into useStore.
-import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { stateForBot } from "@/lib/mascot";
 import { useStore, type Bot } from "@/state/store";
 import { approvalModeFor } from "../../../shared/approval-mode";
-import { connectorGrantsState, type ConnectorGrantsState } from "@/lib/connector-grants";
 
 export type BotPatch = Partial<
   Pick<
@@ -32,13 +30,9 @@ export type BotPatch = Partial<
     | "chiefOfStaff"
     | "managedSections"
     | "approvePeerComms"
-    | "composio"
     | "modelSelection"
   >
 > & {
-  /** null drops the explicit record and returns the bot to the legacy
-   * all-tools boolean. */
-  connectorTools?: Bot["connectorTools"] | null;
   acknowledgeLocalAuto?: boolean;
   confirmFullAccess?: boolean;
   acknowledgePeerScope?: boolean;
@@ -46,7 +40,6 @@ export type BotPatch = Partial<
 
 export function useBotSettingsDerived(bot: Bot) {
   const { state, dispatch } = useStore();
-  const { capabilities } = useDesktopCapabilities();
   const patch = (p: BotPatch) => dispatch({ type: "updateBot", botId: bot.id, patch: p });
   const activeState = stateForBot(bot);
   const mascotMotion = state.mascotMotion?.botId === bot.id ? state.mascotMotion : null;
@@ -54,14 +47,10 @@ export function useBotSettingsDerived(bot: Bot) {
   // The approval level (ask / auto / full / custom) as the shared rule reads
   // it from the record — bots saved before approvalMode existed still carry
   // only autoApprove. Full and Custom need the packaged desktop's trusted
-  // channel (SettingsPanel used the same test before the dialog replaced it).
+  // channel, which this website does not have.
   const approvalMode = approvalModeFor(bot);
-  const trustedModesAvailable = Boolean(window.ogb?.approvals && capabilities.host.packaged);
+  const trustedModesAvailable = false;
   const canCoordinate = engine?.capabilities?.agentsMcp === true;
-  const canUseConnectedApps = engine?.capabilities?.composioMcp === true;
-  const connectedAppsConfigured = state.config?.composio?.configured === true;
-  const connectedAppsEnabled = bot.composio !== false;
-  const connectorGrantState: ConnectorGrantsState = connectorGrantsState(bot);
   const sectionName = bot.section?.trim() || "General";
   const currentChief = state.bots.find(
     (candidate) =>
@@ -77,10 +66,6 @@ export function useBotSettingsDerived(bot: Bot) {
     approvalMode,
     trustedModesAvailable,
     canCoordinate,
-    canUseConnectedApps,
-    connectedAppsConfigured,
-    connectedAppsEnabled,
-    connectorGrantState,
     sectionName,
     currentChief,
     botRoutines,

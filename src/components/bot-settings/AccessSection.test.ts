@@ -10,18 +10,16 @@ vi.mock("@/state/store", async (importOriginal) => {
   return { ...original, useStore: () => ({ state: { ...original.initialState, config: fixture.config ?? original.initialState.config }, dispatch: fixture.dispatch }) };
 });
 
-// DesktopCapabilities reads `window.ogb` at module scope for its context
-// default; the src test suite runs under vitest's "node" environment (no
-// window), so it must be stubbed the same way SidebarBotListItem.test.ts does.
+// The src test suite runs under vitest's "node" environment (no window), so
+// the capabilities module is stubbed for rendering.
 vi.mock("../DesktopCapabilities", () => ({
   useDesktopCapabilities: () => ({ capabilities: { host: { homeDir: undefined } } }),
 }));
 
 const { AccessSection } = await import("./AccessSection");
 
-// WorkingFolder (moved into this file) reads window.ogb?.pickFolder directly
-// at render time, same "node" environment gap as above — stub per test, the
-// way desktop.test.ts and EngineUpdateNotice.test.ts do.
+// WorkingFolder renders in the same "node" environment; give it a window
+// object per test.
 beforeEach(() => { vi.stubGlobal("window", {}); fixture.dispatch.mockReset(); fixture.config = null; });
 afterEach(() => vi.unstubAllGlobals());
 

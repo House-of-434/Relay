@@ -1,5 +1,5 @@
 // Move to Cloud end to end (docs/cloud-pro.md): a desktop-like server and an
-// OMB Cloud home, each a real server process over HTTP, driven by the
+// Relay Cloud home, each a real server process over HTTP, driven by the
 // desktop's own orchestrator (server/testing/cloud-move.mjs — the shared move client). The test plays the
 // Admin (it signs the Cloud's pairing requests), Caddy (every Cloud request
 // arrives forwarded, never as the loopback owner) and the launcher (it starts
@@ -260,7 +260,7 @@ it("the bundle a move sends carries no key, sign-in, credential or session of th
   const password = "fixture bundle password";
   const exported = await api(source, "POST", "/api/workspace-backup/export", { token: source.ownerToken, body: { password, clientState: {} } });
   expect(exported.status, JSON.stringify(exported.body)).toBe(200);
-  const archive = join(scratch, "bundle.ombbackup");
+  const archive = join(scratch, "bundle.relaybackup");
   writeFileSync(archive, Buffer.from(await (await fetch(`${source.base}/api/workspace-backup/download/${exported.body.id}`, { headers: { authorization: `Bearer ${source.ownerToken}` } })).arrayBuffer()));
   const inspect = mkdtempSync(join(scratch, "bundle-"));
   const staged = await stageWorkspaceBackup(inspect, archive, { password });
@@ -300,7 +300,7 @@ it("backs up a Cloud that has work before replacing it; swapping back keeps what
   const backups = join(cloud.dataDir, ".backups");
   expect(readdirSync(backups).filter((name) => name.startsWith("safety-") || /^[0-9a-f-]{36}$/.test(name) || name === "cloud-previous.next")).toEqual([]);
   const held = (await api(cloud, "GET", "/api/cloud-move", { token: cloud.ownerToken })).body;
-  const archive = lstatSync(join(backups, "cloud-previous", "workspace.ombbackup")).size;
+  const archive = lstatSync(join(backups, "cloud-previous", "workspace.relaybackup")).size;
   expect(held.previous.bytes).toBe(archive);
   expect(held.heldBytes).toBeLessThan(archive + 256 * 1024);
   const config = JSON.parse(readFileSync(join(cloud.dataDir, "config.json"), "utf8"));

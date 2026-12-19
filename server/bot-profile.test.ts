@@ -79,7 +79,7 @@ describe("parseBotProfilePatch (both modes)", () => {
     expect(parseBotProfilePatch({ name: "Señora Ops — 2nd shift", title: "Lead (EU)" }, true).ok).toBe(true);
   });
 
-  it("lenient mode drops unknown keys instead of failing — the desktop PATCH mixes fields", () => {
+  it("lenient mode drops unknown keys instead of failing — broad PATCH mixes fields", () => {
     const result = parseBotProfilePatch({ name: "Mira", color: "red" } as never, false);
     expect(result).toEqual({ ok: true, patch: { name: "Mira" } });
   });

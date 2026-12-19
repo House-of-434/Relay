@@ -3,7 +3,7 @@ import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync } 
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { launchVerificationServer, runControlOmb, verificationServerEnvironment } from "../scripts/control-relay.ts";
+import { launchVerificationServer, runControlRelay, verificationServerEnvironment } from "../scripts/control-relay.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { prepareOwnerSession, registerOwnerFetch } from "./testing/owner.ts";
 
@@ -26,7 +26,7 @@ it("preserves peer approval expiry through real HTTP responses and durable deleg
     else expect(response.ok, `${method} ${path}: ${JSON.stringify(result)}`).toBe(true);
     return result as any;
   };
-  const cli = (...args: string[]) => runControlOmb([...args, "--url", url]) as Promise<any>;
+  const cli = (...args: string[]) => runControlRelay([...args, "--url", url]) as Promise<any>;
   const messages = async (threadId: string) => (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).messages as any[];
   const card = async (threadId: string) => {
     let found: any;
