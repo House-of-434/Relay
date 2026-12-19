@@ -7,9 +7,28 @@ import test from "node:test";
 import { WORKER_BOOT_ID } from "./boot.js";
 import { workerConfig } from "./config.js";
 import type { IngestClient } from "./ingest-client.js";
-import { selectRoomDuplicate, SessionController, voiceIdleExpired, wallClockDurationSeconds } from "./session.js";
+import { raceWithStop, selectRoomDuplicate, SessionController, voiceIdleExpired, wallClockDurationSeconds } from "./session.js";
 
 const ENABLED = () => ({ ...workerConfig({ RELAY_SCRIBE_ENABLED: "1" } as NodeJS.ProcessEnv), workerCapability: "test-capability-that-is-long-enough-000000" });
+
+test("raceWithStop resolves null when stop fires first", async () => {
+  let stop!: () => void;
+  const stopSignal = new Promise<void>((r) => { stop = r; });
+  const never = new Promise<string>(() => {});
+  const raced = raceWithStop(never, stopSignal);
+  stop();
+  assert.equal(await raced, null);
+});
+
+test("raceWithStop resolves the work value when work finishes first", async () => {
+  const neverStop = new Promise<void>(() => {});
+  assert.equal(await raceWithStop(Promise.resolve("admitted"), neverStop), "admitted");
+});
+
+test("raceWithStop propagates work rejection", async () => {
+  const neverStop = new Promise<void>(() => {});
+  await assert.rejects(raceWithStop(Promise.reject(new Error("boom")), neverStop), /boom/);
+});
 
 test("a booted controller sweeps orphaned live rows once, before the first join", async () => {
   const reasons: string[] = [];

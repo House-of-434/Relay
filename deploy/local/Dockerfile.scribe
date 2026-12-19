@@ -30,6 +30,7 @@ COPY scripts/install-git-hooks.mjs ./scripts/install-git-hooks.mjs
 RUN pnpm install --frozen-lockfile --filter @relay/scribe-capture...
 COPY services/scribe-capture ./services/scribe-capture
 COPY third_party/vexa-capture ./third_party/vexa-capture
+COPY third_party/broski-persona-web ./third_party/broski-persona-web
 # Bundle the page-side Meet capture glue (esbuild) → dist/gmeet-capture.bundle.js.
 RUN pnpm --filter @relay/scribe-capture build:capture
 
