@@ -25,69 +25,64 @@ const done = { completedAt: "2026-09-09T10:00:00.000Z", version: WELCOME_VERSION
 
 describe("welcomeDue", () => {
   it("waits for the server before deciding", () => {
-    expect(welcomeDue(null, { remoteClient: false, legacyDone: false })).toBe(false);
-    expect(welcomeDue(undefined, { remoteClient: false, legacyDone: false })).toBe(false);
+    expect(welcomeDue(null, { legacyDone: false })).toBe(false);
+    expect(welcomeDue(undefined, { legacyDone: false })).toBe(false);
   });
 
   it("shows the tour to a fresh workspace", () => {
-    expect(welcomeDue({}, { remoteClient: false, legacyDone: false })).toBe(true);
-    expect(welcomeDue({ onboarding: EMPTY_ONBOARDING }, { remoteClient: false, legacyDone: false })).toBe(true);
-  });
-
-  it("never shows it to a paired remote client", () => {
-    expect(welcomeDue({}, { remoteClient: true, legacyDone: false })).toBe(false);
+    expect(welcomeDue({}, { legacyDone: false })).toBe(true);
+    expect(welcomeDue({ onboarding: EMPTY_ONBOARDING }, { legacyDone: false })).toBe(true);
   });
 
   it("respects a completion at the current version", () => {
-    expect(welcomeDue({ onboarding: done }, { remoteClient: false, legacyDone: false })).toBe(false);
+    expect(welcomeDue({ onboarding: done }, { legacyDone: false })).toBe(false);
   });
 
   it("re-shows a flow completed at an older version", () => {
-    expect(welcomeDue({ onboarding: { ...done, version: WELCOME_VERSION - 1 } }, { remoteClient: false, legacyDone: false })).toBe(true);
+    expect(welcomeDue({ onboarding: { ...done, version: WELCOME_VERSION - 1 } }, { legacyDone: false })).toBe(true);
   });
 
   it("honours the old localStorage gate for one release", () => {
-    expect(welcomeDue({}, { remoteClient: false, legacyDone: true })).toBe(false);
+    expect(welcomeDue({}, { legacyDone: true })).toBe(false);
     // but a server record, once present, wins over the browser
-    expect(welcomeDue({ onboarding: { ...done, version: 0 } }, { remoteClient: false, legacyDone: true })).toBe(true);
+    expect(welcomeDue({ onboarding: { ...done, version: 0 } }, { legacyDone: true })).toBe(true);
   });
 
   it("decides who gets the tour on a fresh workspace", () => {
     const fresh = { onboarding: EMPTY_ONBOARDING };
     const cases = [
-      // the desktop app's own window: exactly as before
-      { who: "local desktop", options: { remoteClient: false, legacyDone: false, ...LOCAL_VIEWER }, due: true },
-      { who: "remote client", options: { remoteClient: true, legacyDone: false, ...LOCAL_VIEWER }, due: false },
-      { who: "hosted admin", options: { remoteClient: false, legacyDone: false, hosted: true, canSave: true }, due: true },
+      // a signed-in admin
+      { who: "admin", options: { legacyDone: false, ...LOCAL_VIEWER }, due: true },
+      { who: "hosted admin", options: { legacyDone: false, hosted: true, canSave: true }, due: true },
       // PUT /api/config is admin-only: a member could never finish it
-      { who: "hosted member", options: { remoteClient: false, legacyDone: false, hosted: true, canSave: false }, due: false },
-      { who: "member of a self-hosted server", options: { remoteClient: false, legacyDone: false, hosted: false, canSave: false }, due: false },
+      { who: "hosted member", options: { legacyDone: false, hosted: true, canSave: false }, due: false },
+      { who: "member of a self-hosted server", options: { legacyDone: false, hosted: false, canSave: false }, due: false },
       // a hosted session that has not proved it may save waits
-      { who: "hosted, scope unknown", options: { remoteClient: false, legacyDone: false, hosted: true }, due: false },
+      { who: "hosted, scope unknown", options: { legacyDone: false, hosted: true }, due: false },
       // Relay's shared workspace: everyone signs in with client scope, so
       // without the exception nobody would ever see the flow
       {
         who: "shared workspace member",
-        options: { remoteClient: false, legacyDone: false, hosted: false, canSave: false, sharedWorkspace: true },
+        options: { legacyDone: false, hosted: false, canSave: false, sharedWorkspace: true },
         due: true,
       },
       {
         who: "shared workspace member, second visit",
-        options: { remoteClient: false, legacyDone: true, hosted: false, canSave: false, sharedWorkspace: true },
+        options: { legacyDone: true, hosted: false, canSave: false, sharedWorkspace: true },
         due: false,
       },
       // the workspace record belongs to whoever could write it, so it must
       // not silence a colleague who has not seen the flow in this browser
       {
         who: "shared workspace member, owner already finished",
-        options: { remoteClient: false, legacyDone: false, hosted: false, canSave: false, sharedWorkspace: true },
+        options: { legacyDone: false, hosted: false, canSave: false, sharedWorkspace: true },
         due: true,
         config: { onboarding: done },
       },
       // a genuinely hosted workspace still waits for an admin
       {
         who: "hosted member of a shared deployment",
-        options: { remoteClient: false, legacyDone: false, hosted: true, canSave: false, sharedWorkspace: true },
+        options: { legacyDone: false, hosted: true, canSave: false, sharedWorkspace: true },
         due: false,
       },
     ];
@@ -140,7 +135,7 @@ describe("first run on an OMB Cloud home", () => {
 
   it("routes the connected app to the engine sign-in, not the welcome flow", () => {
     expect(cloudSignInDue(connected, { connected: true, instances: signedOut }, ready)).toBe(true);
-    expect(welcomeDue({ onboarding: EMPTY_ONBOARDING }, { remoteClient: false, legacyDone: false, ...connected })).toBe(false);
+    expect(welcomeDue({ onboarding: EMPTY_ONBOARDING }, { legacyDone: false, ...connected })).toBe(false);
   });
 
   it("hands over to the chat once any engine can run", () => {
@@ -157,7 +152,7 @@ describe("first run on an OMB Cloud home", () => {
     expect(cloudSignInDue({ ...connected, canSave: false }, { connected: true, instances: signedOut }, ready)).toBe(false);
     for (const viewer of [LOCAL_VIEWER, { hosted: true, canSave: true }, welcomeViewer({ kind: "session", scopes: ["admin", "client"] })]) {
       expect(cloudSignInDue(viewer, { connected: true, instances: signedOut }, ready)).toBe(false);
-      expect(welcomeDue({ onboarding: EMPTY_ONBOARDING }, { remoteClient: false, legacyDone: false, ...viewer })).toBe(true);
+      expect(welcomeDue({ onboarding: EMPTY_ONBOARDING }, { legacyDone: false, ...viewer })).toBe(true);
     }
   });
 });
@@ -235,11 +230,11 @@ describe("persistence patches", () => {
 
 describe("beat machine", () => {
   it("lists beats for the desktop app with the reel off", () => {
-    expect(beatsFor({ reel: false })).toEqual(["hello", "engines", "phone", "bot"]);
+    expect(beatsFor({ reel: false })).toEqual(["hello", "engines", "bot"]);
   });
 
   it("slots the reel after hello when enabled", () => {
-    expect(beatsFor({ reel: true })).toEqual(["hello", "reel", "engines", "phone", "bot"]);
+    expect(beatsFor({ reel: true })).toEqual(["hello", "reel", "engines", "bot"]);
   });
 
   it("always ends on the bot beat", () => {
@@ -251,7 +246,7 @@ describe("beat machine", () => {
 
   it("gives a hosted workspace a greeting and the bot, nothing about this computer", () => {
     expect(beatsFor({ reel: true, hosted: true })).toEqual(["hello", "bot"]);
-    expect(beatsFor({ reel: true, hosted: false })).toEqual(["hello", "reel", "engines", "phone", "bot"]);
+    expect(beatsFor({ reel: true, hosted: false })).toEqual(["hello", "reel", "engines", "bot"]);
   });
 
   it("gives a shared workspace the greeting and the roster, and nothing else", () => {
@@ -264,8 +259,6 @@ describe("beat machine", () => {
     const beats = beatsFor({ reel: true, sharedWorkspace: true });
     expect(beats).not.toContain("bot");
     expect(beats).not.toContain("engines");
-    expect(beats).not.toContain("permissions");
-    expect(beats).not.toContain("phone");
     expect(beats).not.toContain("reel");
   });
 

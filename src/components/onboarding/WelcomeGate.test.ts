@@ -170,11 +170,8 @@ describe("who gets the welcome flow", () => {
     expect(admin.props.hosted).toBe(true);
   });
 
-  it("shows nothing to a remote client member or while a browser's session is unknown", () => {
+  it("shows nothing while a browser's session is unknown", () => {
     expect(gate(null).tree).toBeNull();
-    vi.stubGlobal("window", { ogb: { remoteClient: { active: true } } });
-    expect(gate({ hosted: true, canSave: false }).tree).toBeNull();
-    expect(gate(LOCAL_VIEWER).tree).toBeNull();
   });
 
   it("stays closed after the admin finished it", () => {
@@ -183,15 +180,10 @@ describe("who gets the welcome flow", () => {
     expect(gate(LOCAL_VIEWER).tree).toBeNull();
   });
 
-  it("steps aside for the Servers settings page, not for other sections", () => {
-    vi.stubGlobal("window", LOCAL_PAGE);
+  it("keeps the welcome flow through ordinary settings sections", () => {
     store.state = { ...store.state, appSettingsOpen: true, appSettingsSection: "general" };
     expect(gate(LOCAL_VIEWER).tree).not.toBeNull();
-    store.state = { ...store.state, appSettingsSection: "desktopWorkspaces" };
-    expect(gate(LOCAL_VIEWER).tree).toBeNull();
-    store.state = { ...store.state, appSettingsSection: "general" };
-    expect(gate(LOCAL_VIEWER).tree).not.toBeNull();
-    store.state = { ...store.state, appSettingsOpen: false, appSettingsSection: "desktopWorkspaces" };
+    store.state = { ...store.state, appSettingsOpen: false };
     expect(gate(LOCAL_VIEWER).tree).not.toBeNull();
   });
 
@@ -222,13 +214,6 @@ describe("useWelcomeViewer", () => {
     });
     return value;
   };
-
-  it("knows the desktop app's own window without asking", () => {
-    vi.stubGlobal("window", LOCAL_PAGE);
-    expect(viewer()).toEqual(LOCAL_VIEWER);
-    for (const effect of fixture.effects) effect();
-    expect(store.api).not.toHaveBeenCalled();
-  });
 
   it("asks the server from a hosted page the desktop app opened, whose bridge is reduced", async () => {
     vi.stubGlobal("window", REMOTE_PAGE);

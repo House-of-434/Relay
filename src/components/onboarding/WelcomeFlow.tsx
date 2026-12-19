@@ -31,8 +31,6 @@ import { api, useStore, type Bot } from "@/state/store";
 import { EnginesBeat } from "./beats/EnginesBeat";
 import { HelloBeat } from "./beats/HelloBeat";
 import { MeetYourBotBeat } from "./beats/MeetYourBotBeat";
-import { PermissionsBeat } from "./beats/PermissionsBeat";
-import { PhoneBeat } from "./beats/PhoneBeat";
 import { TeamBeat } from "./beats/TeamBeat";
 import { QuietButton } from "./beats/shared";
 import { withViewTransition } from "./view-transition";
@@ -46,8 +44,6 @@ const MASCOT_FOR_BEAT: Record<BeatId, MausState> = {
   team: "proud",
   reel: "curious",
   engines: "searching",
-  permissions: "listening",
-  phone: "sending",
   bot: "celebrate",
 };
 
@@ -59,14 +55,10 @@ function beatTitle(beat: BeatId): string | null {
       return t("onboarding.team.title");
     case "engines":
       return t("onboarding.engines.title");
-    case "permissions":
-      return t("onboarding.perms.title");
     case "bot":
       return t("onboarding.bot.title");
     case "reel":
       return t("onboarding.reel.title");
-    case "phone":
-      return t("onboarding.phone.title");
   }
 }
 
@@ -253,8 +245,6 @@ export function WelcomeFlow({
           {beat === "team" && <TeamBeat {...beatProps} />}
           {beat === "reel" && <FeatureReel {...beatProps} />}
           {beat === "engines" && <EnginesBeat {...beatProps} hosted={hosted} />}
-          {beat === "permissions" && <PermissionsBeat {...beatProps} />}
-          {beat === "phone" && <PhoneBeat {...beatProps} />}
           {beat === "bot" && (
             <MeetYourBotBeat
               bot={bot}

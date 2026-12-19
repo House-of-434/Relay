@@ -91,21 +91,6 @@ describe("Settings → Appearance", () => {
     expect(html).not.toContain("Midnight");
   });
 
-  it("makes local appearance available remotely without exposing server settings", () => {
-    vi.stubGlobal("window", { ogb: { remoteClient: { active: true } } });
-    const html = render();
-    expect(html).toContain('<option value="appearance" selected="">Appearance</option>');
-    expect(html).toContain('<option value="companion">Remote access</option>');
-    expect(html).not.toContain('<option value="general">');
-    expect(html).not.toContain('<option value="connections">');
-    expect(html).not.toContain('<option value="engines">');
-    expect(html).not.toContain('<option value="backups">');
-    expect(html).toContain("Midnight");
-    expect(html).toContain('aria-label="Interface font"');
-    expect(html).toContain('aria-label="Notification sounds"');
-    expect(html).not.toContain('aria-label="Show tool calls in chat"');
-  });
-
   it("retired the People and Backups sections from Settings", () => {
     fixture.section = "general";
     const html = render();
@@ -123,36 +108,4 @@ describe("Settings → Appearance", () => {
     expect(html).toContain('aria-label="Notification sounds"');
   });
 
-  it("offers desktop connections as a top-level page without exposing the list remotely", () => {
-    fixture.section = "desktopWorkspaces";
-    vi.stubGlobal("window", { ogb: { environments: {} } });
-    const local = render();
-    expect(local).toContain('<option value="desktopWorkspaces" selected="">Servers</option>');
-    expect(local).toContain("Server address or pairing link");
-    expect(local).toContain("Name (optional)");
-    expect(local).toContain("Your servers");
-    expect(local).toContain("npx relay pair --label");
-    fixture.section = "general";
-    vi.stubGlobal("window", { ogb: { workspaces: {} } });
-    expect(render()).not.toContain('<option value="desktopWorkspaces"');
-  });
-
-  it("retired the Organisation settings page, even through the local desktop bridge", () => {
-    fixture.section = "organization";
-    vi.stubGlobal("window", { ogb: { organization: {} } });
-    expect(render()).not.toContain('<option value="organization"');
-    fixture.section = "appearance";
-    vi.stubGlobal("window", { ogb: { organization: {}, remoteClient: { active: true } } });
-    expect(render()).not.toContain('<option value="organization"');
-    expect(render()).toContain("Midnight");
-  });
-  it("retired the personal OMB Cloud settings page from Settings", () => {
-    fixture.section = "cloudAccount";
-    vi.stubGlobal("window", { ogb: { cloudAccount: {} } });
-    expect(render()).not.toContain('<option value="cloudAccount"');
-    expect(render()).not.toContain("OMB Cloud</option>");
-    fixture.section = "appearance";
-    vi.stubGlobal("window", { ogb: { cloudAccount: {}, remoteClient: { active: true } } });
-    expect(render()).not.toContain('<option value="cloudAccount"');
-  });
-});
+})

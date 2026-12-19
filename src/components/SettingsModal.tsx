@@ -13,15 +13,11 @@ import { clearTourSeen, tourStorage } from "@/lib/first-run";
 import { completionPatch } from "@/lib/onboarding";
 import { ApiKeyRow, OpenAiCompatUrl } from "./ApiKeys";
 import { DecisionModelSettings } from "./DecisionModelSettings";
-import { useUpdaterState } from "@/lib/updater";
 import { EnginesSettings } from "./EnginesSettings";
-import { CompanionSection } from "./CompanionSection";
 import { ServerPairingCard } from "./ServerPairingCard";
 import { ActivitySection } from "./ActivitySection";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { CustomDomainSettings } from "./CustomDomainSettings";
-import { RemoteComputerSection } from "./RemoteComputerSection";
-import { ConnectedWorkspacesSettings } from "./ConnectedWorkspacesSettings";
 import { Card, SettingRow, Switch } from "./SettingsPrimitives";
 import { useSidebarIdentity } from "./SidebarProfileMenu";
 import { effortLabel } from "./ModelPicker";
@@ -51,13 +47,12 @@ export const SECTIONS: Array<{
   keywords: string[];
 }> = [
   { id: "general", labelKey: "settings.section.general", icon: User, keywords: ["profile", "name", "email", "about me", "about", "suggestions", "suggested", "memory", "updates", "effort", "new bots", "reasoning", "threads", "parallel", "concurrency", "cleanup", "retention", "event log", "event-log", "log size", "automatic recovery", "backup model", "fallback", "routines", "conversation", "schedule"] },
-  { id: "desktopWorkspaces", labelKey: "settings.section.desktopWorkspaces", icon: Building2, keywords: ["workspace", "cloud", "hosted", "vps", "server", "servers", "connect", "pair", "switch", "local"] },
   { id: "appearance", labelKey: "settings.section.appearance", icon: Palette, keywords: ["skin", "theme", "appearance", "tools", "tool calls", "sidebar", "display", "notifications", "sound", "sounds", "mute", "silent", "chime"] },
   { id: "experimental", labelKey: "settings.section.experimental", icon: FlaskConical, keywords: ["early", "preview", "learn", "skill", "authoring"] },
   { id: "connections", labelKey: "settings.section.connections", icon: KeyRound, keywords: ["keys", "api", "composio", "box", "xai", "mistral", "vps"] },
   { id: "decisionModel", labelKey: "settings.section.decisionModel", icon: Zap, keywords: ["decision", "jev", "typesafe", "routing", "auto", "rooms", "who answers"] },
   { id: "engines", labelKey: "settings.section.engines", icon: Terminal, keywords: ["models", "claude", "grok", "providers", "cli"] },
-  { id: "companion", labelKey: "settings.section.companion", icon: TabletSmartphone, keywords: ["companion", "device", "phone", "desktop", "client", "host", "pair", "pairing", "mobile", "https", "secure", "tailscale", "wifi", "remote", "advanced", "domain", "dns", "self-hosted", "server", "caddy"] },
+  { id: "companion", labelKey: "settings.section.companion", icon: TabletSmartphone, keywords: ["remote", "pairing", "phone", "mobile", "https", "domain", "dns", "self-hosted", "server", "caddy"] },
   { id: "usage", labelKey: "settings.section.usage", icon: Coins, keywords: ["tokens", "cost", "billing"] },
   { id: "activity", labelKey: "settings.section.activity", icon: ScrollText, keywords: ["activity", "audit", "log", "history", "who changed", "approvals", "decisions", "admin"] },
   { id: "workspaces", labelKey: "settings.section.workspaces", icon: Building2, keywords: ["clients", "tenants", "fleet", "workspaces", "installation", "installations"] },
@@ -87,69 +82,6 @@ function ProfileFields() {
       </div>
       <AboutMeSettings />
     </div>
-  );
-}
-
-function UpdatesRow() {
-  const s = useUpdaterState();
-  if (!window.ogb?.updater) return null;
-  const updater = window.ogb.updater;
-  const label =
-    s?.status === "checking"
-      ? t("settings.updates.checking")
-      : s?.status === "available"
-        ? t("settings.updates.available", { version: s.version ?? "" })
-        : s?.status === "downloading"
-          ? s.percent == null
-            ? t("settings.updates.startingDownload")
-            : t("settings.updates.downloading", { percent: Math.round(s.percent) })
-          : s?.status === "preparing"
-            ? t("settings.updates.preparing")
-            : s?.status === "downloaded"
-              ? s.installMode === "handoff"
-                ? t("settings.updates.readyInstall", { version: s.version ?? "" })
-                : t("settings.updates.ready", { version: s.version ?? "" })
-              : s?.status === "installing"
-                ? s.message ||
-                  (s.installMode === "handoff"
-                    ? t("settings.updates.openingTerminal")
-                    : t("settings.updates.restarting"))
-                : s?.status === "handed-off"
-                  ? t("settings.updates.handedOff")
-                  : s?.status === "error"
-                    ? t("settings.updates.failed", { message: s.message ?? t("settings.updates.unknownError") })
-                    : t("settings.updates.latest");
-  return (
-    <SettingRow title={t("settings.updates.title")} subtitle={label}>
-      <button
-        onClick={() => {
-          if (s?.status === "available") return void updater.download();
-          if (s?.status === "downloaded") return void updater.install();
-          void updater.check();
-        }}
-        disabled={
-          s?.status === "checking" || s?.status === "downloading" || s?.status === "preparing" ||
-          s?.status === "installing" || s?.retryable === false
-        }
-        className="ui-button"
-      >
-        {s?.retryable === false
-          ? t("settings.updates.quitReopen")
-          : s?.status === "available"
-            ? t("settings.updates.download")
-            : s?.status === "downloaded"
-              ? s.installMode === "handoff"
-                ? t("settings.updates.install")
-                : t("settings.updates.restart")
-              : s?.status === "preparing"
-                ? t("settings.updates.preparingShort")
-                : s?.status === "installing"
-                  ? s.installMode === "handoff"
-                    ? t("settings.updates.opening")
-                    : t("settings.updates.restartingShort")
-                  : t("settings.updates.check")}
-      </button>
-    </SettingRow>
   );
 }
 
@@ -426,24 +358,21 @@ function ExperimentalFeaturesRow() {
 
 export function SettingsModal() {
   const { state, dispatch } = useStore();
-  const remoteActive = window.ogb?.remoteClient?.active === true;
-  const section: AppSettingsSection =
-    (remoteActive && !["appearance", "desktopWorkspaces"].includes(state.appSettingsSection)) || state.appSettingsSection === "remote"
+  const section: AppSettingsSection = state.appSettingsSection === "desktopWorkspaces" || state.appSettingsSection === "cloudAccount"
+    ? "general"
+    : state.appSettingsSection === "remote"
       ? "companion"
       : state.appSettingsSection;
   const dialogRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
-  useEffect(() => window.ogb?.environments?.onOpenSettings?.(() => setQuery("")), []);
-  useEffect(() => window.ogb?.onOpenAppSettings?.(() => setQuery("")), []);
   const q = query.trim().toLowerCase();
   const ownerOrAdmin = useOwnerOrAdmin();
-  const availableSections = SECTIONS.filter((entry) => !remoteActive || entry.id === "companion" || entry.id === "appearance" || entry.id === "desktopWorkspaces")
+  const availableSections = SECTIONS
     .filter((entry) => !state.config?.sharedWorkspace || ownerOrAdmin === true || !["connections", "engines", "decisionModel", "computer", "companion", "workspaces"].includes(entry.id))
-    .filter((entry) => entry.id !== "desktopWorkspaces" || Boolean(window.ogb?.environments))
     // the operator's screen for other workspaces exists only where a fleet agent does
     .filter((entry) => entry.id !== "workspaces" || workspacesAvailable(state.config))
     // the activity log belongs to a workspace served to a browser, and to its admins
-    .filter((entry) => entry.id !== "activity" || (!window.ogb && ownerOrAdmin === true));
+    .filter((entry) => entry.id !== "activity" || ownerOrAdmin === true);
   const visibleSections = availableSections.filter((entry) => sectionMatches(entry, q));
   const sectionLabelKey = SECTIONS.find((entry) => entry.id === section)?.labelKey;
   const nextVisibleSection = visibleSections.some((entry) => entry.id === section) ? undefined : visibleSections[0]?.id;
@@ -586,7 +515,6 @@ export function SettingsModal() {
 
           <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-3 py-4 sm:px-5 sm:pb-5">
             <LicenseExpiryBanner config={state.config} />
-            {section === "desktopWorkspaces" && <ConnectedWorkspacesSettings />}
             {section === "general" && (
               <>
                 <Card title={t("settings.profile.title")} subtitle={t("settings.profile.sharedSubtitle")}>
@@ -600,13 +528,10 @@ export function SettingsModal() {
                   <RoomTurnTimeoutSettings />
                 </Card>
                 <ThreadConcurrencySettings />
-                {!remoteActive && <RoutinesInConversationRow />}
+                <RoutinesInConversationRow />
                 <AutomaticRecoverySettings />
                 <ThreadCleanupSettings />
-                <div>
-                  {!remoteActive && <ReplayTourRow />}
-                  <UpdatesRow />
-                </div>
+                <ReplayTourRow />
               </>
             )}
 
@@ -618,7 +543,7 @@ export function SettingsModal() {
                 <div>
                   <FontRow />
                   <NotificationSoundsRow />
-                  {!remoteActive && <ToolCallsRow />}
+                  <ToolCallsRow />
                 </div>
               </>
             )}
@@ -667,16 +592,8 @@ export function SettingsModal() {
 
             {section === "companion" && (
               <>
-                <RemoteComputerSection />
-                {!remoteActive && <CustomDomainSettings />}
-                {/* mints an admin/client session token for anything that isn't the phone companion
-                    flow (MCP clients, `relay pair`, a second desktop app), and pairs phones to a
-                    hosted server. Shown for the desktop app's own server (#950) AND when this desktop is
-                    a remote client of a hosted workspace: its requests carry that server's session, and
-                    Settings there is the only place that server's phones can be paired from (MOCA-84).
-                    The server decides who may act — an owner or an admin session — not this gate. */}
+                <CustomDomainSettings />
                 <ServerPairingCard />
-                {!remoteActive && <CompanionSection profileEmail={state.config?.profile?.email} />}
               </>
             )}
 

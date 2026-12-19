@@ -18,9 +18,7 @@ vi.mock("@/state/store", async (importOriginal) => ({
   api: vi.fn(),
   useStore: () => ({ state: { appSettingsSection: fixture.section }, dispatch: vi.fn() }),
 }));
-vi.mock("./RemoteComputerSection", () => ({ RemoteComputerSection: () => null }));
 vi.mock("./CustomDomainSettings", () => ({ CustomDomainSettings: () => null }));
-vi.mock("./CompanionSection", () => ({ CompanionSection: () => null }));
 vi.mock("./ServerPairingCard", () => ({ ServerPairingCard: () => "SERVER_PAIRING_CARD_MARKER" }));
 
 beforeEach(() => {
@@ -41,17 +39,5 @@ describe("Settings → Remote access: server pairing card visibility", () => {
     expect(render()).toContain("SERVER_PAIRING_CARD_MARKER");
   });
 
-  it("is offered inside the desktop app when it owns the server being paired against", () => {
-    vi.stubGlobal("window", { ogb: {} });
-    expect(render()).toContain("SERVER_PAIRING_CARD_MARKER");
-  });
 
-  it("is offered when this desktop is a remote client of a hosted workspace, whose phones pair only here", () => {
-    // MOCA-84: a NAS-hosted server reached from the Mac app had no pairing
-    // options at all — the companion section is hidden remotely too. The
-    // desktop's requests carry the hosted server's session, so the server,
-    // not this gate, decides whether that session may mint codes.
-    vi.stubGlobal("window", { ogb: { remoteClient: { active: true } } });
-    expect(render()).toContain("SERVER_PAIRING_CARD_MARKER");
-  });
 });

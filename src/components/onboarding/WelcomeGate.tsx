@@ -15,22 +15,10 @@ import { api, useStore } from "@/state/store";
 import { SharedWorkspaceHint } from "./SharedWorkspaceHint";
 import { WelcomeFlow } from "./WelcomeFlow";
 
-/** Only the desktop app's own pages get the full bridge; `remoteClient` is
- * part of it. A remote page the desktop app loads (Server → Connect hosted
- * workspace…) gets a reduced, still truthy `window.ogb` without it, and is
- * no more the owner than a browser is. */
-export function localDesktopPage(): boolean {
-  return window.ogb?.remoteClient !== undefined;
-}
-
-/** Null while the answer is on its way. The desktop app's own page knows at
- * once: its own server's owner, or a remote client, which never gets a
- * first-run surface anyway. A failed answer keeps the old behaviour. */
+/** Null while the answer is on its way. A failed answer keeps the old behaviour. */
 export function useWelcomeViewer(): WelcomeViewer | null {
-  const local = localDesktopPage();
-  const [viewer, setViewer] = useState<WelcomeViewer | null>(local ? LOCAL_VIEWER : null);
+  const [viewer, setViewer] = useState<WelcomeViewer | null>(null);
   useEffect(() => {
-    if (local) return;
     let active = true;
     void api("/api/auth/session", { timeoutMs: 10_000 })
       .then((session) => {
@@ -42,7 +30,7 @@ export function useWelcomeViewer(): WelcomeViewer | null {
     return () => {
       active = false;
     };
-  }, [local]);
+  }, []);
   return viewer;
 }
 
@@ -55,7 +43,6 @@ export function WelcomeGate({ viewer }: { viewer: WelcomeViewer | null }) {
   // Set when the engines beat's organisation row opened Settings, so closing
   // Settings brings the person back to that beat rather than the greeting.
   const [resumeAt, setResumeAt] = useState<BeatId | undefined>(undefined);
-  const remoteClient = window.ogb?.remoteClient?.active === true;
   const sharedWorkspace = state.config?.sharedWorkspace === true;
   if (!viewer) return null;
   // OMB hosted membership is a team's by definition, and its members cannot
@@ -63,7 +50,7 @@ export function WelcomeGate({ viewer }: { viewer: WelcomeViewer | null }) {
   // not that: its members are colleagues who sign in with Google and get the
   // flow below, closed per browser by the legacyDone gate.
   if (hostedMember(viewer)) {
-    return remoteClient ? null : (
+    return (
       <SharedWorkspaceHint
         replay={state.welcomeOpen}
         onClose={() => {
@@ -75,18 +62,12 @@ export function WelcomeGate({ viewer }: { viewer: WelcomeViewer | null }) {
   const due =
     !dismissed &&
     welcomeDue(state.config, {
-      remoteClient,
       legacyDone: emailGateDone(),
       hosted: viewer.hosted,
       canSave: viewer.canSave,
       cloudHome: viewer.cloudHome,
       sharedWorkspace,
     });
-  // Explicit desktop connection Settings need no local provider onboarding.
-  // Organisation remains optional; closing Settings resumes the normal tour.
-  // OMB Cloud steps it aside too, but only when the Cloud page's "Open in the
-  // app" link opened it; a normal visit there keeps the tour as before.
-  if (state.appSettingsOpen && (["desktopWorkspaces"].includes(state.appSettingsSection))) return null;
   if (!state.welcomeOpen && !due) return null;
   const bot = state.bots.find((b) => !b.hidden) ?? null;
   const replay = state.welcomeOpen && !due;

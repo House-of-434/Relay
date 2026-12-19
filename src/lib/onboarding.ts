@@ -89,9 +89,9 @@ export function welcomeViewer(session: unknown): WelcomeViewer {
  * steps live in the browser for the same reason (lib/first-run). */
 export function welcomeDue(
   config: { onboarding?: OnboardingStatus } | null | undefined,
-  options: { remoteClient: boolean; legacyDone: boolean; hosted?: boolean; canSave?: boolean; cloudHome?: boolean; sharedWorkspace?: boolean },
+  options: { legacyDone: boolean; hosted?: boolean; canSave?: boolean; cloudHome?: boolean; sharedWorkspace?: boolean },
 ): boolean {
-  if (options.remoteClient || options.cloudHome) return false;
+  if (options.cloudHome) return false;
   // An OMB hosted member belongs to an organisation's own deployment, which
   // still waits for an admin's record. Relay's colleague is not that.
   if (options.hosted && options.canSave !== true) return false;
@@ -133,7 +133,7 @@ export function hintSeenPatch(
 
 // ── beats ──────────────────────────────────────────────────────────────
 
-export type BeatId = "hello" | "team" | "reel" | "engines" | "permissions" | "phone" | "bot";
+export type BeatId = "hello" | "team" | "reel" | "engines" | "bot";
 
 export interface BeatOptions {
   /** The feature reel ships in a later phase; it is a beat the machine
@@ -159,7 +159,7 @@ export function beatsFor(options: BeatOptions): BeatId[] {
   const beats: BeatId[] = ["hello"];
   if (options.reel) beats.push("reel");
   beats.push("engines");
-  beats.push("phone", "bot");
+  beats.push("bot");
   return beats;
 }
 
@@ -182,8 +182,6 @@ export function beatWidth(beat: BeatId): number {
   switch (beat) {
     case "engines":
       return 680;
-    case "phone":
-      return 620;
     case "reel":
       return 720;
     case "team":

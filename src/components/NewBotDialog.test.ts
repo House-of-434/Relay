@@ -24,7 +24,7 @@ vi.mock("@/state/store", async importOriginal => {
   const store = await importOriginal<typeof import("@/state/store")>();
   return { ...store, api: fixture.api, BotEditorStore: () => null, useStore: () => ({ state: store.initialState, dispatch: fixture.dispatch }) };
 });
-import { LocalNewBotDialog as NewBotDialog, CompanionNewBotDialog, NewBotDialog as RoutedNewBotDialog } from "./NewBotDialog";
+import { LocalNewBotDialog as NewBotDialog } from "./NewBotDialog";
 
 type Node = ReactElement<{ children?: ReactNode; role?: string; "aria-label"?: string; onClick?: () => void; onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void; disabled?: boolean }>;
 function nodes(value: ReactNode): Node[] {
@@ -54,9 +54,6 @@ describe("bot draft dialog", () => {
     expect(render(true).html).not.toContain("Who can see it");
     fixture.admin = false;
     expect(render().html).not.toContain("Who can see it");
-    fixture.admin = true;
-    vi.stubGlobal("window", { ogb: {} });
-    expect(render().html).not.toContain("Who can see it");
   });
   it.each([false, true])("closes after a successful creation when its caller fails (async=%s)", async asyncFailure => {
     fixture.ready = true;
@@ -69,34 +66,6 @@ describe("bot draft dialog", () => {
     expect(fixture.create).toHaveBeenCalledTimes(1);
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "botAdded", bot, preserveSelection: false });
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "error", message: "Caller failed" });
-  });
-  it("keeps initial backward keyboard navigation inside the companion dialog", () => {
-    let tree!: ReturnType<typeof CompanionNewBotDialog>;
-    function Capture() { tree = CompanionNewBotDialog(); return tree; }
-    renderToStaticMarkup(createElement(Capture));
-    const first = { focus: vi.fn() }, last = { focus: vi.fn() };
-    const root = { querySelectorAll: () => [first, last] };
-    vi.stubGlobal("document", { activeElement: root });
-    const preventDefault = vi.fn();
-    nodes(tree).find(node => node.props.role === "dialog")!.props.onKeyDown!({
-      key: "Tab", shiftKey: true, currentTarget: root, preventDefault,
-    } as unknown as KeyboardEvent<HTMLDivElement>);
-    expect(preventDefault).toHaveBeenCalledOnce();
-    expect(last.focus).toHaveBeenCalledOnce();
-    expect(first.focus).not.toHaveBeenCalled();
-  });
-  it("keeps companion creation on its permitted single-request path", () => {
-    vi.stubGlobal("window", { ogb: { remoteClient: { active: true } } });
-    const routed = RoutedNewBotDialog();
-    expect(routed.type).toBe(CompanionNewBotDialog);
-    let tree!: ReturnType<typeof CompanionNewBotDialog>;
-    function Capture() { tree = CompanionNewBotDialog(); return tree; }
-    const html = renderToStaticMarkup(createElement(Capture));
-    expect(html).toContain("Create bot");
-    const create = nodes(tree).filter(node => node.type === "button").at(-1)!;
-    create.props.onClick!();
-    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "newBot", onCreated: expect.any(Function) });
-    expect(fixture.api).not.toHaveBeenCalled();
   });
   it("opens immediately with all sections and no creation request", () => {
     const result = render();

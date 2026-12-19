@@ -9,24 +9,13 @@
 // The update entry is the one item that reports progress in place, so it
 // keeps the menu open and re-labels itself as it works.
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import {
-  ArrowDownToLine,
-  Check,
-  Info,
-  Loader2,
-  LogOut,
-  RefreshCw,
-  Settings as SettingsIcon,
-  Smartphone,
-} from "lucide-react";
+import { Info, LogOut, Settings as SettingsIcon } from "lucide-react";
 
 import { InitialsAvatar } from "./Avatar";
 import { AboutDialog } from "./AboutDialog";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
-import { phoneSettingsAction, useSidebarPhoneStatus } from "./SidebarPhoneButton";
 import { useStore } from "@/state/store";
 import { signOut, type SessionState } from "@/lib/session";
-import { useUpdaterState, type UpdaterState } from "@/lib/updater";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 
@@ -152,172 +141,20 @@ export function IdentityAvatar({ identity, size = 28 }: { identity: SidebarIdent
   return <InitialsAvatar initials={profileInitials(identity.person ? { name: identity.person } : undefined)} size={size} />;
 }
 
-export type UpdatePhase =
-  | UpdaterState["status"]
-  /** a check came back with nothing — acknowledged for three seconds so the
-   * click is never silent */
-  | "up-to-date";
-
-/** One state machine for the update entry, kept pure so the label/verb pairs
- * can be tested without a bridge. `upToDate` is the 3s acknowledgement after
- * a check that found nothing — otherwise a check is silent. */
-export function updatePhase(state: UpdaterState | null, upToDate: boolean): UpdatePhase {
-  const status = state?.status ?? "idle";
-  if (status !== "idle") return status;
-  return upToDate ? "up-to-date" : "idle";
-}
-
-export function updateLabel(phase: UpdatePhase, state: UpdaterState | null): string {
-  switch (phase) {
-    case "available":
-      // an unknown version leaves a double space behind, in every language
-      return t("sidebar.update.available", { version: state?.version ?? "" }).replace("  ", " ");
-    case "downloading":
-      return state?.percent == null
-        ? t("sidebar.update.startingDownload")
-        : t("sidebar.update.downloading", { percent: Math.round(state.percent) });
-    case "preparing":
-      return t("sidebar.update.preparing");
-    case "downloaded":
-      return (
-        state?.installMode === "handoff"
-          ? t("sidebar.update.readyInstall", { version: state?.version ?? "" })
-          : t("sidebar.update.ready", { version: state?.version ?? "" })
-      ).replace("  ", " ");
-    case "installing":
-      return (
-        state?.message ||
-        (state?.installMode === "handoff"
-          ? t("sidebar.update.openingTerminal")
-          : t("sidebar.update.installing"))
-      );
-    case "checking":
-      return t("sidebar.update.checking");
-    case "handed-off":
-      return t("sidebar.update.handedOff");
-    case "error":
-      return state?.message?.trim() || t("sidebar.update.failed");
-    case "up-to-date":
-      return t("sidebar.update.upToDate");
-    default:
-      return t("sidebar.update.check");
-  }
-}
-
-/** A phase that is mid-flight takes no further clicks. `pending` covers the
- * gap between the click and the bridge reporting the state it started: both
- * download and install round-trip through main first, and without this the
- * row would sit there looking clickable. */
-export function updateBusy(phase: UpdatePhase, pending = false): boolean {
-  return pending || phase === "checking" || phase === "downloading" || phase === "preparing" || phase === "installing";
-}
-
-function UpdateIcon({ phase, pending, size = 15 }: { phase: UpdatePhase; pending: boolean; size?: number }) {
-  if (updateBusy(phase, pending)) return <Loader2 size={size} className="animate-spin" />;
-  if (phase === "up-to-date") return <Check size={size} />;
-  if (phase === "available" || phase === "downloaded") return <ArrowDownToLine size={size} />;
-  return <RefreshCw size={size} />;
-}
-
-/** Whether the updater has something the profile row should say out loud.
- * An idle updater, and the three-second "up to date" tick that follows a
- * check the user asked for from inside the menu, both stay in the menu. */
-export function updateNoteworthy(phase: UpdatePhase, pending = false): boolean {
-  return pending || (phase !== "idle" && phase !== "up-to-date" && phase !== "checking");
-}
-
-interface UpdateEntry {
-  item: SidebarMenuItem;
-  phase: UpdatePhase;
-  pending: boolean;
-  label: string;
-}
-
-/** The updater bridge exists only in the packaged app; in dev the entry is
- * absent rather than dead. */
-function useUpdateItem(): UpdateEntry | null {
-  const state = useUpdaterState();
-  const updater = window.ogb?.updater;
-  const [pending, setPending] = useState(false);
-  const [checkedAt, setCheckedAt] = useState(0);
-  const status = state?.status ?? "idle";
-
-  // download and install both round-trip through main before the status
-  // changes — spin on the click itself, and let the new status clear it
-  useEffect(() => setPending(false), [status]);
-
-  // a check that found nothing lands back on idle — acknowledge it for 3s
-  const upToDate = Boolean(checkedAt) && (!state || state.status === "idle") && Date.now() - checkedAt < 3000;
-  useEffect(() => {
-    if (!upToDate) return;
-    const timer = setTimeout(() => setCheckedAt(0), 3000);
-    return () => clearTimeout(timer);
-  }, [upToDate]);
-
-  if (!updater) return null;
-
-  const phase = updatePhase(state, upToDate);
-  const label = updateLabel(phase, state);
-  return {
-    phase,
-    pending,
-    label,
-    item: {
-      key: "update",
-      label,
-      icon: <UpdateIcon phase={phase} pending={pending} />,
-      disabled: updateBusy(phase, pending) || state?.retryable === false,
-      // progress is reported on the row itself, so the menu stays put
-      keepOpen: true,
-      attention: phase === "downloaded" || phase === "error",
-      attentionTone: phase === "error" ? "danger" : "accent",
-      onSelect: () => {
-        if (phase === "downloaded") {
-          setPending(true);
-          return void updater.install();
-        }
-        if (phase === "available") {
-          setPending(true);
-          return void updater.download();
-        }
-        setCheckedAt(Date.now());
-        void updater.check();
-      },
-    },
-  };
-}
-
 export function SidebarProfileMenu() {
   const { dispatch } = useStore();
-  const phone = useSidebarPhoneStatus();
-  const update = useUpdateItem();
   const [aboutOpen, setAboutOpen] = useState(false);
 
   const identity = useSidebarIdentity();
   const name = identity.name.split(/\s+/)[0] || identity.name;
 
   const items: SidebarMenuItem[] = [
-    ...(phone.pairedCount
-      ? [
-          {
-            key: "phone",
-            label: t("sidebar.menu.yourPhone"),
-            icon: <Smartphone size={15} />,
-            trailing:
-              phone.kind === "connected" ? (
-                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-success" />
-              ) : undefined,
-            onSelect: () => dispatch(phoneSettingsAction()),
-          } as SidebarMenuItem,
-        ]
-      : []),
     {
       key: "settings",
       label: t("sidebar.menu.settings"),
       icon: <SettingsIcon size={15} />,
       onSelect: () => dispatch({ type: "toggleAppSettings" }),
     },
-    ...(update ? [update.item] : []),
     {
       key: "about",
       label: t("sidebar.menu.about"),
@@ -348,20 +185,6 @@ export function SidebarProfileMenu() {
           >
             <IdentityAvatar identity={identity} size={24} />
             <span className="truncate pr-2 text-[12px] leading-none text-ink">{name}</span>
-            {/* an update is the one thing worth interrupting the name for, so
-              * it sits on the row rather than waiting to be found in the menu */}
-            {update && updateNoteworthy(update.phase, update.pending) && (
-              <span
-                title={update.label}
-                aria-label={update.label}
-                className={cn(
-                  "flex size-6 shrink-0 items-center justify-center rounded-full",
-                  update.phase === "error" ? "bg-danger/15 text-danger" : "bg-accent/15 text-accent",
-                )}
-              >
-                <UpdateIcon phase={update.phase} pending={update.pending} size={14} />
-              </span>
-            )}
           </span>
         )}
       />

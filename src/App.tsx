@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Loader2, Menu } from "lucide-react";
-import { CLOUD_LINK_SETTINGS, StoreProvider, useStore } from "@/state/store";
+import { StoreProvider, useStore } from "@/state/store";
 import { useWelcomeViewer, WelcomeGate } from "@/components/onboarding/WelcomeGate";
 import { cloudSignInDue, spotlightsQuiet, type WelcomeViewer } from "@/lib/onboarding";
 import { FirstConversationTour } from "@/components/onboarding/FirstConversationTour";
@@ -10,7 +10,6 @@ import { Sidebar } from "@/components/Sidebar";
 import { ChatView } from "@/components/ChatView";
 import { GroupView } from "@/components/GroupView";
 import { BotSettingsDialog } from "@/components/BotSettingsDialog";
-import { RemoteAgentSettingsPanel } from "@/components/RemoteAgentSettingsPanel";
 import { NewBotDialog } from "@/components/NewBotDialog";
 import { PluginsPanel, type ConnectionAccount, type ConnectionService, type GithubConnection, type NotionConnection, type SlackConnection } from "@/components/PluginsPanel";
 import { DocPane } from "@/components/DocPane";
@@ -18,9 +17,7 @@ import { FilesPanel } from "@/components/FilesPanel";
 import { InspectorPanel } from "@/components/InspectorPanel";
 import { SettingsModal } from "@/components/SettingsModal";
 import { WorkspaceBackupRecovery } from "@/components/WorkspaceBackupSettings";
-import { UpdateBanner } from "@/components/UpdateBanner";
-import { DesktopCapabilitiesProvider, useDesktopCapabilities } from "@/components/DesktopCapabilities";
-import { WindowCaptionButtons } from "@/components/WindowCaptionButtons";
+import { DesktopCapabilitiesProvider } from "@/components/DesktopCapabilities";
 import { RoutinesPage } from "@/components/RoutinesPage";
 import { NoEngines } from "@/components/NoEngines";
 import { CloudEngineSignIn } from "@/components/CloudEngineSignIn";
@@ -278,39 +275,10 @@ function GoogleConnectionsDialog() {
 
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const { state, dispatch } = useStore();
-  const { capabilities } = useDesktopCapabilities();
-  const unreadCount =
-    state.bots.filter((bot) => !bot.hidden && bot.unread).length +
-    state.groups.filter((group) => group.unread).length;
-  const remoteClient = window.ogb?.remoteClient?.active === true;
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("connections") === "connected") {
       dispatch({ type: "togglePlugins", open: true });
     }
-  }, [dispatch]);
-  useEffect(() => {
-    if (!window.ogb?.environments) return;
-    const open = (computerId?: string | null) => {
-      if (computerId) {
-        const target = new URL(window.location.href);
-        target.searchParams.set("share-computer", computerId);
-        window.history.replaceState(null, "", `${target.pathname}${target.search}${target.hash}`);
-      }
-      dispatch({ type: "toggleAppSettings", open: true, section: "desktopWorkspaces" });
-    };
-    const url = new URL(window.location.href);
-    const requestedSettings = url.searchParams.get("desktop-settings");
-    if (requestedSettings === "workspaces" || (requestedSettings === "organization" && window.ogb.organization && !remoteClient) ||
-      ((requestedSettings === "cloud" || requestedSettings === "cloud-settings") && window.ogb.cloudAccount && !remoteClient)) {
-      url.searchParams.delete("desktop-settings");
-      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
-      if (requestedSettings === "organization") dispatch({ type: "toggleAppSettings", open: true, section: "organization" });
-      else if (requestedSettings === "cloud") dispatch(CLOUD_LINK_SETTINGS);
-      // The lending menu-bar item: Settings → OMB Cloud, with no automatic action.
-      else if (requestedSettings === "cloud-settings") dispatch({ type: "toggleAppSettings", open: true, section: "cloudAccount" });
-      else open();
-    }
-    return window.ogb.environments.onOpenSettings?.(open);
   }, [dispatch]);
   // Mobile-only drawer state. Above md, none of these properties are emitted
   // at all — Sidebar scopes every mobile class with max-md: rather than
@@ -370,9 +338,6 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   // its first run, and every bot until then, is the engine sign-in.
   const cloudSignIn = cloudSignInDue(viewer, state, engineReady);
 
-  useEffect(() => {
-    window.ogb?.setUnreadCount?.(unreadCount);
-  }, [unreadCount]);
 
   // Picking a conversation closes the drawer: on a phone the chat is what you
   // asked for, and leaving the list up would hide it. Watching activeView too
@@ -394,24 +359,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     dispatch({ type: "select", id });
   }, [dispatch]);
 
-  // The macOS app menu's Preferences… item lives in the desktop shell, so the
-  // shell signals the request over the bridge (Cmd+, accelerates the item).
-  // Local-shell only: remote server pages never receive the channel, and ogb
-  // is absent in the browser.
-  // "cloud" is relay://cloud (the Cloud page's "Open in the app"):
-  // OMB Cloud, marked as opened by the link so that view signs in or connects.
-  useEffect(() => {
-    return window.ogb?.onOpenAppSettings?.(section => dispatch(section === "cloud" && window.ogb?.cloudAccount && !remoteClient
-      ? CLOUD_LINK_SETTINGS
-      : section === "cloud-settings" && window.ogb?.cloudAccount && !remoteClient
-        ? { type: "toggleAppSettings", open: true, section: "cloudAccount" }
-        : { type: "toggleAppSettings", open: true, ...(section === "organization" && window.ogb?.organization && !remoteClient ? { section } : {}) }));
-  }, [dispatch]);
-
   return (
     <div className="flex h-full flex-col">
-      {/* fixed-position popup, bottom-left — outside the layout flow */}
-      <UpdateBanner />
       <div className="relative flex min-h-0 flex-1">
       {!calendarFocus && <button
         type="button"
@@ -469,14 +418,10 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
           (Computer panel, then the usage chip): every re-render mounts a
           fresh settings panel and never removes the previous one, so the
           panels pile up and Close stops working. */}
-      {state.settingsOpen && bot && (
-        remoteClient
-          ? <RemoteAgentSettingsPanel bot={bot} />
-          : <BotSettingsDialog key={`settings:${bot.id}`} bot={bot} />
-      )}
-      {!remoteClient && state.inspectorOpen && bot && <InspectorPanel key={bot.threadId} bot={bot} />}
-      {!remoteClient && state.filesOpen && bot && <FilesPanel key={`files:${bot.threadId}`} bot={bot} query={filesQuery} />}
-      {!remoteClient && state.docPane && (
+      {state.settingsOpen && bot && <BotSettingsDialog key={`settings:${bot.id}`} bot={bot} />}
+      {state.inspectorOpen && bot && <InspectorPanel key={bot.threadId} bot={bot} />}
+      {state.filesOpen && bot && <FilesPanel key={`files:${bot.threadId}`} bot={bot} query={filesQuery} />}
+      {state.docPane && (
         <DocPane
           key={`doc:${state.docPane.threadId}:${state.docPane.messageId}:${state.docPane.path}`}
           docRef={state.docPane}
@@ -490,16 +435,6 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
           palette on top when one of them is open underneath */}
       <CommandPalette />
       </div>
-      {/* Renderer-drawn caption buttons for the overlay-less frameless
-          Windows window. Deliberately the LAST child of the shell: Blink
-          resolves -webkit-app-region in DOM-walk order, so these no-drag
-          buttons must come after every drag-region header to actually
-          subtract from it — earlier placement let the header's drag region
-          swallow the buttons (dead clicks, no hover). z-40 keeps true
-          modals (z-50, later in DOM) painting above the buttons. */}
-      <WindowCaptionButtons
-        visible={capabilities.windowChrome === "win-caption" && Boolean(window.ogb?.windowControls)}
-      />
     </div>
   );
 }

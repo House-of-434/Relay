@@ -38,7 +38,7 @@ it("English copy says Organization and installation, not Organisation or workspa
 // and a few labels. Code identifiers, IPC channels, menu ids and error codes
 // keep "workspace", so the guard names the retired phrases, not the word.
 const HARDCODED = [
-  "src/components/DesktopWorkspaceSwitcher.tsx", "src/components/ConnectedWorkspacesSettings.tsx",
+  "src/components/DesktopWorkspaceSwitcher.tsx",
   "src/components/bot-settings/AccessSection.tsx",
 ];
 const RETIRED = [
