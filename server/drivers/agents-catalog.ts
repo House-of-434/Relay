@@ -806,7 +806,7 @@ const toolDefinitions = (externalRuntime: boolean) => [
   {
     name: "propose_deep_research",
     description:
-      "Propose a bounded one-shot investigation: a thorough research task the person asked for, or a question complex enough that quick inline search cannot answer it. Pass a short title plus the full brief and plan preview (which sources to check and what to compare — not a rigid query list). The confirmation card shows the plan; on Confirm Relay opens a dedicated research thread and runs the investigation there exactly once, delivering a cited report; Cancel runs nothing. This creates no routine, no schedule, and no calendar entry — never use propose_routine for one-shot research." + PROPOSAL_OUTCOME,
+      "Propose a bounded one-shot investigation: a thorough research task the person asked for, or a question complex enough that quick inline search cannot answer it. Pass a short title plus the full brief and plan preview (which sources to check and what to compare — not a rigid query list). If the person or delegator asked for a specific model for this run only, pass it as model_selection; it applies only to this research thread and never changes the bot's default model. The confirmation card shows the plan; on Confirm Relay opens a dedicated research thread and runs the investigation there exactly once, delivering a cited report; Cancel runs nothing. This creates no routine, no schedule, and no calendar entry — never use propose_routine for one-shot research." + PROPOSAL_OUTCOME,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -814,6 +814,18 @@ const toolDefinitions = (externalRuntime: boolean) => [
         title: { type: "string", minLength: 1, maxLength: 200, description: "Short investigation title, shown on the confirmation card." },
         brief: { type: "string", minLength: 1, maxLength: 24000, description: "Full investigation brief: the goal; the sub-questions or sections the report must answer; the sources to check for each section; the claims to verify with confidence labels; the comparison plan; and the output structure. The run executes this verbatim." },
         timeout_minutes: { type: "integer", minimum: 5, maximum: 1440, description: "Safety cap for active work in minutes. Omit for the default." },
+        model_selection: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            instanceId: { type: "string", minLength: 1, description: "Engine instance id, for example claude or codex." },
+            model: { type: "string", minLength: 1, description: "Exact model id on that instance." },
+            effort: { type: "string", description: "Optional effort level the instance offers; omit for the engine default." },
+            variant: { type: "string", description: "Optional explicit model variant; choose this or effort, not both." },
+          },
+          required: ["instanceId", "model"],
+          description: "Optional model for this research run only; the bot's default model stays unchanged. Use exact ids from the person or list_team_setup. Omit to use the bot's current model.",
+        },
         idempotency_key: { type: "string", maxLength: 128, description: "Stable key for this proposal (for example a turn-scoped uuid). Resubmits with the same key return the live proposal instead of creating a duplicate." },
       },
       required: ["title", "brief"],
@@ -954,7 +966,7 @@ const toolDefinitions = (externalRuntime: boolean) => [
   {
     name: "propose_model",
     description:
-      "Submit a user-requested switch of this bot's default engine and model. Use the exact instance and model ids the person named, or for a Chief the ids from the team-setup catalog. The card warns about capabilities the switch gains or loses; existing threads keep their current models." + PROPOSAL_OUTCOME,
+      "Submit a user-requested switch of this bot's DEFAULT engine and model for future sessions. Use ONLY when the person explicitly asks to change the default model or use a model going forward; never use it for a model requested for one task/run (for deep research pass model_selection to propose_deep_research instead). Use the exact instance and model ids the person named, or for a Chief the ids from the team-setup catalog. The card warns about capabilities the switch gains or loses; existing threads keep their current models." + PROPOSAL_OUTCOME,
     inputSchema: {
       type: "object",
       additionalProperties: false,

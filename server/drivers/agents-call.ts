@@ -582,6 +582,21 @@ async function driveToolCall(name: string, args: Json, context: ToolCallContext)
   return { text: `Unknown Drive tool: ${name}`, isError: true };
 }
 
+function parseModelSelection(raw: unknown, tool: string): { selection: Json } | { error: string } {
+  const fields = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+  if (!fields || typeof fields.instanceId !== "string" || !fields.instanceId.trim() || typeof fields.model !== "string" || !fields.model.trim()) {
+    return { error: `${tool} needs model_selection with instanceId and model.` };
+  }
+  if ((fields.effort !== undefined && (typeof fields.effort !== "string" || !fields.effort.trim()))
+    || (fields.variant !== undefined && (typeof fields.variant !== "string" || !fields.variant.trim()))) {
+    return { error: `${tool} effort and variant must be non-empty strings when supplied.` };
+  }
+  const selection: Json = { instanceId: fields.instanceId.trim(), model: fields.model.trim() };
+  if (typeof fields.effort === "string" && fields.effort.trim()) selection.effort = fields.effort.trim();
+  if (typeof fields.variant === "string" && fields.variant.trim()) selection.variant = fields.variant.trim();
+  return { selection };
+}
+
 export async function callTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
   if (DRIVE_TOOL_NAMES.has(name)) return driveToolCall(name, args, context);
   // The names this body has always used, so it reads (and diffs) as it did
@@ -1139,6 +1154,8 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
       || (timeoutMinutes !== undefined && (!Number.isInteger(timeoutMinutes) || (timeoutMinutes as number) < 5 || (timeoutMinutes as number) > 1440))) {
       return { text: "propose_deep_research needs a title (1-200 chars) and a brief (1-24000 chars), with optional timeout_minutes (5-1440).", isError: true };
     }
+    const modelSelection = args.model_selection === undefined ? undefined : parseModelSelection(args.model_selection, "propose_deep_research");
+    if (modelSelection && "error" in modelSelection) return { text: modelSelection.error, isError: true };
     const r = await api("/api/internal/research-requests", {
       method: "POST",
       body: JSON.stringify({
@@ -1147,6 +1164,7 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
         title,
         brief,
         ...(timeoutMinutes !== undefined ? { timeoutMinutes } : {}),
+        ...(modelSelection?.selection ? { modelSelection: modelSelection.selection } : {}),
         ...(idempotencyKey ? { idempotencyKey: idempotencyKey.slice(0, 128) } : {}),
       }),
     });
@@ -1337,25 +1355,15 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
     return confirmationResult(r, to.length === 1 ? `the email to ${to[0]}` : `the email to ${to[0]} and ${to.length - 1} more`, "email");
   }
   if (name === "propose_model") {
-    const raw = args.model_selection;
-    const fields = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
-    if (!fields || typeof fields.instanceId !== "string" || !fields.instanceId.trim() || typeof fields.model !== "string" || !fields.model.trim()) {
-      return { text: "propose_model needs model_selection with instanceId and model.", isError: true };
-    }
-    if ((fields.effort !== undefined && (typeof fields.effort !== "string" || !fields.effort.trim()))
-      || (fields.variant !== undefined && (typeof fields.variant !== "string" || !fields.variant.trim()))) {
-      return { text: "propose_model effort and variant must be non-empty strings when supplied.", isError: true };
-    }
-    const selection: Json = { instanceId: fields.instanceId.trim(), model: fields.model.trim() };
-    if (typeof fields.effort === "string" && fields.effort.trim()) selection.effort = fields.effort.trim();
-    if (typeof fields.variant === "string" && fields.variant.trim()) selection.variant = fields.variant.trim();
+    const parsedSelection = parseModelSelection(args.model_selection, "propose_model");
+    if ("error" in parsedSelection) return { text: parsedSelection.error, isError: true };
     const forBotId = String(args.for_bot_id ?? "").trim();
     const r = await api("/api/internal/model-requests", {
       method: "POST",
       body: JSON.stringify({
         fromBotId: BOT_ID,
         fromThreadId: THREAD_ID,
-        modelSelection: selection,
+        modelSelection: parsedSelection.selection,
         reason: args.reason,
         // JSON.stringify drops the key entirely when no target was named
         forBotId: forBotId || undefined,

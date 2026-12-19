@@ -77,6 +77,7 @@ let routineRequestResponse: unknown = DEFAULT_ROUTINE_RESPONSE;
 let lastProfileRequestBody: any = null;
 const DEFAULT_PROFILE_RESPONSE = { requestId: "profile-request-1", summary: "Name → Kiwi" };
 let profileRequestResponse: unknown = DEFAULT_PROFILE_RESPONSE;
+let lastResearchRequestBody: any = null;
 let lastModelRequestBody: any = null;
 const DEFAULT_MODEL_RESPONSE = { requestId: "model-request-1", summary: "Default engine/model → codex gpt-5" };
 let modelRequestResponse: unknown = DEFAULT_MODEL_RESPONSE;
@@ -335,6 +336,16 @@ beforeAll(async () => {
         lastProfileRequestBody = JSON.parse(data);
         res.writeHead(201, { "content-type": "application/json" });
         res.end(JSON.stringify(profileRequestResponse));
+      });
+      return;
+    }
+    if (req.method === "POST" && req.url === "/api/internal/research-requests") {
+      let data = "";
+      req.on("data", (c) => (data += c));
+      req.on("end", () => {
+        lastResearchRequestBody = JSON.parse(data);
+        res.writeHead(201, { "content-type": "application/json" });
+        res.end(JSON.stringify({ requestId: "research-request-1", summary: "Plan preview" }));
       });
       return;
     }
@@ -1860,6 +1871,29 @@ describe("agents-proxy MCP surface", () => {
       for_bot_id: "bot-helper",
     });
     expect(lastModelRequestBody).toMatchObject({ forBotId: "bot-helper" });
+  });
+
+  it("propose_deep_research forwards an optional session-only model selection", async () => {
+    lastResearchRequestBody = null;
+    const res = await callTool("propose_deep_research", {
+      title: "Tesla profile",
+      brief: "Investigate founders, funding and competitors.",
+      model_selection: { instanceId: " claude ", model: " claude-sonnet-5-5 " },
+    });
+    expect(lastResearchRequestBody).toEqual({
+      fromBotId: "bot-asker",
+      fromThreadId: "thread-asker-routine",
+      title: "Tesla profile",
+      brief: "Investigate founders, funding and competitors.",
+      modelSelection: { instanceId: "claude", model: "claude-sonnet-5-5" },
+    });
+    expect(res.result.isError).toBeFalsy();
+  });
+
+  it("propose_deep_research omits modelSelection unless requested", async () => {
+    lastResearchRequestBody = null;
+    await callTool("propose_deep_research", { title: "Tesla profile", brief: "Investigate founders." });
+    expect(lastResearchRequestBody).not.toHaveProperty("modelSelection");
   });
 
   it("propose_model refuses a missing selection without calling the harness", async () => {

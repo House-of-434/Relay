@@ -12229,6 +12229,12 @@ async function confirmAndStartResearch(
     const winner = researchJobs!.settledOutcome(requestId);
     return { ok: false, reason: "race-lost", winnerThreadId: winner?.executionThreadId, createdThreadId: task.threadId };
   }
+  if (confirmed.modelSelection) {
+    store.patchTask(bot.id, task.threadId, {
+      modelSelection: structuredClone(confirmed.modelSelection),
+      ...hostedModels?.resetTask(bot.modelSelection, confirmed.modelSelection),
+    });
+  }
   threadStarters.set(task.threadId, threadPersonKey(confirmed.threadId));
   // The asking conversation must be able to know the person confirmed it, in
   // a form the model reads: activity chips are not context (context-messages.ts),
@@ -15570,6 +15576,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           title: z.unknown(),
           brief: z.unknown(),
           timeoutMinutes: z.unknown().optional(),
+          modelSelection: z.unknown().optional(),
           idempotencyKey: z.string().max(128).optional(),
         }).strict().safeParse(await readInternalBody());
         if (!parsed.success) return json(res, 400, { error: "invalid research proposal" });
@@ -15591,6 +15598,14 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (researchJobs.isResearchExecutionThread(body.fromThreadId)) {
           return json(res, 409, { error: "this conversation is already the confirmed deep-research execution — do the investigation here with web_search and the browser tools and deliver the cited report, instead of calling propose_deep_research again" });
         }
+        let researchSelection: ModelSelection | undefined;
+        if (body.modelSelection !== undefined) {
+          const checked = checkedModelSelection(body.modelSelection, undefined, true);
+          if (!checked.ok) return json(res, checked.status, { error: checked.error });
+          const refusal = validateModelProposal(checked.selection, from);
+          if (refusal) return json(res, 400, { error: refusal });
+          researchSelection = checked.selection;
+        }
         let job;
         try {
           // Capture the route home now, while the delegating turn (and its
@@ -15601,6 +15616,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             title: body.title,
             brief: body.brief,
             timeoutMinutes: body.timeoutMinutes,
+            ...(researchSelection ? { modelSelection: researchSelection } : {}),
             idempotencyKey: body.idempotencyKey,
             botId: from.id,
             threadId: body.fromThreadId,

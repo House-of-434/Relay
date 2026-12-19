@@ -120,4 +120,16 @@ describe("researchDisplay", () => {
     expect(display.subtitle).toBe(PROPOSAL.title);
     expect(display.detail).toMatch(/once/);
   });
+
+  it("shows a session-only model override and keeps it on the job", () => {
+    const pending = jobs();
+    const modelSelection = { instanceId: "claude", model: "claude-sonnet-5-5" };
+    const job = pending.submit({ ...PROPOSAL, modelSelection, botId: BOT, threadId: THREAD });
+    expect(job.modelSelection).toEqual(modelSelection);
+    const display = researchDisplay(job);
+    expect(display.detail).toContain("claude/claude-sonnet-5-5");
+    expect(display.detail).toContain("this run only");
+    expect(display.detail).toContain("default model is unchanged");
+    expect(job.idempotencyKey).toBeUndefined();
+  });
 });
