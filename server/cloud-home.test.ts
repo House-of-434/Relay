@@ -279,8 +279,8 @@ it("gives the edge only its routing name and the server the contract, never a ga
   expect(edge.RELAY_CLOUD_PUBLIC_HOST).toBe(cloudHomeHost(config));
   expect(JSON.stringify(edge)).not.toContain(token);
   expect(JSON.stringify(edge)).not.toContain(secret);
-  expect(passwdIds("root:x:0:0::/root:/bin/sh\nmaus:x:1001:1002::/data:/bin/bash\n", "maus")).toEqual({ uid: 1001, gid: 1002 });
-  expect(passwdIds("root:x:0:0::/root:/bin/sh\n", "maus")).toBeNull();
+  expect(passwdIds("root:x:0:0::/root:/bin/sh\nrelay:x:1001:1002::/data:/bin/bash\n", "relay")).toEqual({ uid: 1001, gid: 1002 });
+  expect(passwdIds("root:x:0:0::/root:/bin/sh\n", "relay")).toBeNull();
 });
 
 it("starts the server again only when it asks to after a restore, and only a few times in a row", () => {

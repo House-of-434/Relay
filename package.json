@@ -2,7 +2,7 @@
   "name": "relay",
   "private": true,
   "version": "0.1.0",
-  "description": "Relay — House of 434 internal intelligence workspace.",
+  "description": "Relay \u2014 House of 434 internal intelligence workspace.",
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
@@ -44,7 +44,6 @@
     "@modelcontextprotocol/sdk": "^1.31.0",
     "@openuidev/channels": "0.3.0",
     "@openuidev/react-lang": "^1.0.2",
-    "@trycua/cua-driver": "0.28.2",
     "ajv": "8.17.1",
     "ajv-formats": "3.0.1",
     "clsx": "^2.1.1",

@@ -59,24 +59,24 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends google-chrome-stable gh \
   && gh --version \
   && rm -rf /var/lib/apt/lists/* \
-  && useradd --create-home --home-dir /data --shell /bin/bash maus
+  && useradd --create-home --home-dir /data --shell /bin/bash relay
 WORKDIR /app
-COPY --from=build --chown=maus:maus /src/dist-server ./dist-server
-COPY --from=build --chown=maus:maus /src/dist ./dist
+COPY --from=build --chown=relay:relay /src/dist-server ./dist-server
+COPY --from=build --chown=relay:relay /src/dist ./dist
 # The compiled Tool Layer must live inside its workspace package directory:
 # pnpm isolates workspace deps under services/tool-layer/node_modules, so
 # running the bundle from anywhere else breaks Node module resolution
 # (ERR_MODULE_NOT_FOUND for @supabase/supabase-js et al).
-COPY --from=build --chown=maus:maus /src/services/tool-layer/dist ./services/tool-layer/dist
+COPY --from=build --chown=relay:relay /src/services/tool-layer/dist ./services/tool-layer/dist
 # The BFF runs from source via Node type-stripping (it has no bundle step),
 # so it ships with the shared tree it imports and production node_modules.
-COPY --from=build --chown=maus:maus /src/services/bff ./services/bff
-COPY --from=build --chown=maus:maus /src/services/git-broker ./services/git-broker
-COPY --from=build --chown=maus:maus /src/shared ./shared
-COPY --from=build --chown=maus:maus /src/packages ./packages
+COPY --from=build --chown=relay:relay /src/services/bff ./services/bff
+COPY --from=build --chown=relay:relay /src/services/git-broker ./services/git-broker
+COPY --from=build --chown=relay:relay /src/shared ./shared
+COPY --from=build --chown=relay:relay /src/packages ./packages
 # Bundled skills ship beside the app so the repo-changes and other shipped
 # procedures are present at runtime, not only in a development checkout.
-COPY --from=build --chown=maus:maus /src/skills ./skills
+COPY --from=build --chown=relay:relay /src/skills ./skills
 RUN test -d /app/skills
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY services/tool-layer/package.json ./services/tool-layer/package.json
@@ -105,7 +105,7 @@ VOLUME ["/data"]
 COPY deploy/local/start-app.sh /usr/local/bin/start-app.sh
 COPY deploy/local/start-tools.sh /usr/local/bin/start-tools.sh
 RUN chmod +x /usr/local/bin/start-app.sh /usr/local/bin/start-tools.sh
-USER maus
+USER relay
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
   CMD curl -sf http://127.0.0.1:8799/api/health | grep -q relay || exit 1
 CMD ["/usr/local/bin/start-app.sh"]

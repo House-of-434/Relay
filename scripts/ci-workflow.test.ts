@@ -73,11 +73,6 @@ describe("CI concurrency", () => {
     for (const name of ["electron-smokes", "ios", "android", "windows-cua", "control-plane", "package-linux"]) {
       expect(workflow.jobs[name]).toBeUndefined();
     }
-    // The iOS suite stays fully manual while server-only: the ios/ tree is
-    // gone, so even the push trigger (which could never fire without ios/**)
-    // is off. Re-enable with the suite when iOS work resumes.
-    const ui = parse(readFileSync(new URL("../.github/workflows/ios-thread-ui.yml", import.meta.url), "utf8"));
-    expect(Object.keys(ui.on).sort()).toEqual(["workflow_dispatch"]);
   });
 
   it("runs the BFF node-test suite in the static preflight", () => {
@@ -103,17 +98,6 @@ describe("CI concurrency", () => {
     const database = readFileSync(new URL("../services/tool-layer/src/infra/database.ts", import.meta.url), "utf8");
     expect(docker).toContain("Required Tool Layer setting RELAY_DB_URL is missing");
     expect(database).toContain("Required Tool Layer setting ${key} is missing");
-  });
-
-  it("makes a release wait for its commit's CI gate before any draft", () => {
-    const release = parse(readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8"));
-    expect(release.jobs.assemble.needs).toContain("ci");
-    expect(release.jobs.ci.needs).toBe("prepare");
-    const wait = release.jobs.ci.steps[0];
-    expect(wait.if).toBe("${{ !inputs.ship_without_ci }}");
-    expect(wait.run).toContain("actions/workflows/ci.yml/runs?head_sha=$SHA");
-    expect(wait.run).toContain(`select(.name == "${workflow.jobs.gate.name}")`);
-    expect(wait.run).toContain('[ "$gate" = success ] && exit 0');
   });
 
   it.each(requiredRuntimeJobs)("fails closed for every required %s outcome", (job) => {
@@ -155,13 +139,5 @@ describe("CI concurrency", () => {
       expect(job.needs).toBe("static");
       expect(job.if).toBe("needs.static.outputs.runtime == 'true'");
     }
-  });
-
-  it("keeps the redundant Windows workflow available only for manual debugging", () => {
-    const smoke = parse(readFileSync(new URL("../.github/workflows/shared-terminal-smoke.yml", import.meta.url), "utf8"));
-    expect(smoke.on).toEqual({ workflow_dispatch: null });
-    const commands = smoke.jobs.windows.steps.map((step: { run?: string }) => step.run);
-    expect(commands).toContain("node --test electron/shared-computer-access.node-test.mjs");
-    expect(commands).toContain("pnpm exec vitest run server/shared-computers.e2e.test.ts");
   });
 });

@@ -14,7 +14,7 @@ import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CLOUD_HOME_RESTART_EXIT_CODE, cloudHomeConfiguration, cloudHomeHost, prepareCloudHomeVolume, withoutIgnoredCloudKeys, type CloudHomeConfig } from "./cloud-home.ts";
 
-const SERVICE_USER = "maus";
+const SERVICE_USER = "relay";
 
 /** uid/gid from /etc/passwd; Node has no getpwnam. */
 export function passwdIds(passwd: string, name: string): { uid: number; gid: number } | null {

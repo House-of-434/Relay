@@ -42,7 +42,6 @@ const HARDCODED = [
   "electron/company-backups.mjs", "electron/company-backup-schedule.mjs", "electron/managed-desktop.mjs", "electron/organization-entry.mjs",
   "src/components/DesktopWorkspaceSwitcher.tsx", "src/components/ConnectedWorkspacesSettings.tsx",
   "src/components/bot-settings/AccessSection.tsx",
-  "src/lib/group-call.ts",
 ];
 const RETIRED = [
   // saved servers and the switcher
