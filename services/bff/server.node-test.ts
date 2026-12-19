@@ -264,7 +264,7 @@ function fixtureFetcher(
     if (url.pathname === "/api/internal/portal-session/revoke") return Response.json({ ok: true, revoked: true });
     if (url.pathname === "/api/auth/logout") return Response.json({ ok: true });
     if (url.pathname === "/.well-known/relay/environment") {
-      return Response.json({ environmentId: "fixture-environment", capabilities: { emailSignIn: false } });
+      return Response.json({ environmentId: "fixture-environment", capabilities: { remoteSessions: true } });
     }
     if (url.pathname === "/api/events") {
       const encoder = new TextEncoder();

@@ -1,5 +1,5 @@
 // Pairing codes, sessions and stream tickets for clients that are not on
-// this machine. The shape the iOS companion already proved (short-lived
+// this machine. The shape the mobile apps already proved (short-lived
 // pairing → durable per-device credential, hashed at rest), generalized.
 //
 // A pairing code is 12 characters from a 32-symbol alphabet with no 0/O/1/I
@@ -207,7 +207,7 @@ export const PAIRING_CREDENTIAL_PREFIX = "relay_pair_";
 
 /** The same pairing window as a 256-bit secret, for a QR a native app scans
  * rather than a code a person reads out. 9 + 43 characters: the Android
- * companion checks that length exactly (android/core Connection.kt). */
+ * mobile clients check that length exactly. */
 export function generatePairingCredential(): string {
   return `${PAIRING_CREDENTIAL_PREFIX}${randomBytes(32).toString("base64url")}`;
 }
@@ -492,8 +492,8 @@ export class SessionRegistry {
     return result;
   }
 
-  /** A session from a verified account sign-in (server/account-signin.ts)
-   * rather than a pairing code: same token, same term, same gates. */
+  /** A session from a verified account sign-in rather than a pairing code:
+   * same token, same term, same gates. */
   issue(input: { label: string; scopes: Scope[]; userId?: string; email?: string }): { token: string; session: PublicSession } {
     return this.issueAccount(input);
   }

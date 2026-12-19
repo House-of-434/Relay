@@ -218,8 +218,6 @@ export function relayToolProxySpec(input: {
     command: process.execPath,
     args: [input.proxyPath],
     env: {
-      // In the packaged app process.execPath is Electron — run the proxy as node.
-      ELECTRON_RUN_AS_NODE: "1",
       [RELAY_TOOL_PROXY_MARKER]: "1",
       RELAY_HARNESS_URL: input.harnessUrl,
       RELAY_TOOL_URL: origin,

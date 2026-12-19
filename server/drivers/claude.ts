@@ -383,9 +383,9 @@ export interface ClaudeConfig {
   cli: string;
   /** Separate CLI-managed login/settings. Empty uses the normal CLI account. */
   configDir?: string;
-  /** Company routing is supplied by the private desktop parent, never local discovery. */
+  /** Company routing is supplied by the managed workspace, never local discovery. */
   managed?: boolean;
-  /** Operator-provided hosted catalog; absent for ordinary desktop accounts. */
+  /** Operator-provided hosted catalog; absent for ordinary accounts. */
   managedModels?: string[];
   permissionMode: "acceptEdits" | "auto" | "bypassPermissions";
   /** Available Claude built-ins. An empty list passes `--tools ""`. */
@@ -480,9 +480,6 @@ export function readClaudeModelCatalog(env: Record<string, string | undefined> =
 const PERM_PROXY_PATH = SPAWNED_PROXIES.permission;
 const DWEB_PROXY_PATH = SPAWNED_PROXIES.dweb;
 const HOOK_HELPER_PATH = SPAWNED_PROXIES.hook;
-// in the packaged app process.execPath is the Electron binary — this env
-// makes it behave as plain node for the spawned MCP proxies (harmless in dev)
-const NODE_ENV_FLAG = { ELECTRON_RUN_AS_NODE: "1" };
 
 function removePrivateTempDir(filePath: string | null | undefined): boolean {
   if (!filePath) return true;
@@ -1343,7 +1340,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           command: process.execPath,
           args: [DWEB_PROXY_PATH],
           env: {
-            ...NODE_ENV_FLAG,
             DWEB_URL: turn.integrations.dweb.url,
           },
         };
@@ -1395,7 +1391,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const budget = resultBudget(turnEnvironment);
       for (const name of botOwned) {
         if (relayRoutes.has(name)) continue;
-        const gated = gateServer({ name, server: mcpServers[name], threadId, budget, nodeEnv: NODE_ENV_FLAG });
+        const gated = gateServer({ name, server: mcpServers[name], threadId, budget });
         if (gated) mcpServers[name] = gated;
       }
       // Keep ask_user available even in Full access. Native bypass skips
@@ -1405,7 +1401,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (permissionMode !== "bypassPermissions") {
         args.push("--permission-prompt-tool", "mcp__ogb__approve");
       }
-      mcpServers.ogb = { command: process.execPath, args: [PERM_PROXY_PATH, socketPath], env: { ...NODE_ENV_FLAG }, alwaysLoad: true };
+      mcpServers.ogb = { command: process.execPath, args: [PERM_PROXY_PATH, socketPath], alwaysLoad: true };
       allowed.push("mcp__ogb");
       // The MCP config carries credentials — a Composio consumer key in a
       // header, the boat token in the computer proxy's env, the comms token in
@@ -1437,8 +1433,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         env.RELAY_HOOK_TOKEN_FILE = hookTokenPath;
         env.RELAY_HOOK_NODE = process.execPath;
         env.RELAY_HOOK_HELPER = HOOK_HELPER_PATH;
-        // in the packaged app process.execPath is Electron — run the helper as node
-        if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = "1";
       }
       const settings: Record<string, unknown> = { ...authSettings };
       if (hooks) settings.hooks = claudeHookSettings(HOOK_HELPER_PATH);
@@ -1603,7 +1597,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           // the base path: the nonce is not part of the spawn contract, and a
           // retained session keeps its own broker object anyway.
           if (broker.socketPath !== socketPath && mcpConfigPath) {
-            mcpServers.ogb = { command: process.execPath, args: [PERM_PROXY_PATH, broker.socketPath], env: { ...NODE_ENV_FLAG }, alwaysLoad: true };
+            mcpServers.ogb = { command: process.execPath, args: [PERM_PROXY_PATH, broker.socketPath], alwaysLoad: true };
           }
         }
 

@@ -1,8 +1,7 @@
 // Who is asking, and are they allowed to?
 //
 // Two ways in. A **loopback** request (Host and Origin both loopback) may read
-// local state; packaged mutations additionally carry a per-launch capability
-// injected by Electron below renderer JavaScript. A **session** request carries
+// local state when loopback trust is "owner". A **session** request carries
 // a credential minted by pairing
 // (server/sessions.ts): a bearer token, the session cookie the served web UI
 // uses, or, for the event stream only, a short-lived ticket. With a session
@@ -13,7 +12,6 @@ import { timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 
 import type { Scope, SessionRecord, SessionRegistry } from "./sessions.ts";
-import { denyReason as companionDenial } from "./companion-routes.ts";
 
 /** How much a loopback request without a session is trusted.
  *
@@ -67,16 +65,13 @@ export function serviceAllowed(method: string, path: string): boolean {
 
 /** Pick the loopback trust for this process, and say why for the startup log.
  *
- * A packaged desktop keeps `owner`: its mutations already need Electron's
- * per-launch capability, and only its owner uses the machine. Elsewhere the
- * operator may set RELAY_LOOPBACK_TRUST=owner|service. Without it a hosted
- * workspace (any RELAY_ADMIN_* setting, even an incomplete one) defaults to
- * `service` — shared-workspace Full access is only honoured there, so it needs
- * no rule of its own — and a headless self-hosted server keeps `owner`. A
- * value that is neither fails closed. */
+ * The operator may set RELAY_LOOPBACK_TRUST=owner|service. Without it a
+ * hosted workspace (any RELAY_ADMIN_* setting, even an incomplete one)
+ * defaults to `service` — shared-workspace Full access is only honoured
+ * there, so it needs no rule of its own — and a headless self-hosted server
+ * keeps `owner`. A value that is neither fails closed. */
 export function resolveLoopbackTrust(input: {
   env?: NodeJS.ProcessEnv;
-  desktopManaged: boolean;
   hostedWorkspace: boolean;
   /** A Relay Cloud home: every request from the network arrives through its
    * edge proxy, so a bare loopback request is only ever a process on the
@@ -87,9 +82,6 @@ export function resolveLoopbackTrust(input: {
   const requested = raw?.trim().toLowerCase();
   if (input.cloudHome) {
     return { trust: "service", reason: "Relay Cloud home", ...(raw !== undefined && requested !== "service" ? { warning: "RELAY_LOOPBACK_TRUST is ignored on a Relay Cloud home: a local request is always a service" } : {}) };
-  }
-  if (input.desktopManaged) {
-    return { trust: "owner", reason: "desktop app", ...(raw !== undefined ? { warning: "RELAY_LOOPBACK_TRUST is ignored in the desktop app" } : {}) };
   }
   if (requested === "owner" || requested === "service") {
     return {
@@ -161,17 +153,7 @@ export function requestOrigin(req: IncomingMessage): string | null {
  * must not turn a remote client into the owner. */
 export function isProxied(req: IncomingMessage): boolean {
   const h = req.headers;
-  return ipcPeer(req) || Boolean(h["x-forwarded-for"] || h["x-forwarded-proto"] || h["x-forwarded-host"] || h["forwarded"]);
-}
-
-/** A request over an IPC listener (a unix socket or a named pipe) has no peer
- * address. Only a gateway on this machine can reach such a listener, and it
- * is there to forward traffic from elsewhere (`relay serve --tunnel`),
- * so the request is remote by construction: whatever headers it carries or
- * lacks, it never gets loopback trust. */
-export function ipcPeer(req: IncomingMessage): boolean {
-  const socket = req.socket;
-  return Boolean(socket) && socket.remoteAddress === undefined && socket.remoteFamily === undefined;
+  return Boolean(h["x-forwarded-for"] || h["x-forwarded-proto"] || h["x-forwarded-host"] || h["forwarded"]);
 }
 
 /** Origin absent (non-browser) or equal to this request's own origin. */
@@ -197,8 +179,7 @@ export function provesSameOrigin(req: IncomingMessage): boolean {
  * an interface) is the source itself, and its forwarded header is ignored. */
 export function requestSource(req: IncomingMessage): string {
   const peer = req.socket?.remoteAddress || "unknown";
-  // An IPC listener's only peer is the tunnel gateway on this machine.
-  const viaLocalProxy = ipcPeer(req) || peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
+  const viaLocalProxy = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
   // The LAST hop is the one the adjacent (trusted, same-machine) proxy wrote;
   // earlier hops are whatever the client or an outer proxy put there.
   const hops = viaLocalProxy ? (headerValue(req.headers["x-forwarded-for"]) ?? "").split(",").map((h) => h.trim()).filter(Boolean) : [];
@@ -431,17 +412,10 @@ export interface ResolveOptions {
   /** Path that may authenticate with a stream ticket in its query string. */
   streamPath: string;
   url: URL;
-  /** Packaged desktop capability, delivered over Electron's private child
-   * port. When present, originless loopback callers may still read but every
-   * public mutation must prove it came through the desktop's web session. */
-  loopbackMutationToken?: string;
-  /** Separate private capability held by the authenticated phone relay. */
-  companionMutationToken?: string;
   /** Feature gates that decide whether a client-scoped route exists at all.
    * Absent means off, so an ungated build refuses like one without it. */
   features?: { sharedComputers?: boolean };
-  /** See LoopbackTrust. Absent is `owner`, the historical behaviour. Ignored
-   * while a desktop capability is in force (loopbackMutationToken). */
+  /** See LoopbackTrust. Absent is `owner`. */
   loopbackTrust?: LoopbackTrust;
   /** Under `service`: a per-launch secret the `relay serve` process
    * that started this server handed it over the child's stdin (never the
@@ -453,28 +427,6 @@ export interface ResolveOptions {
 const CLI_OWNER_HEADER = "x-relay-cli-owner";
 /** The only routes the serving CLI's secret opens: its pairing code. */
 const CLI_OWNER_ROUTE = /^\/api\/auth\/pairing$/;
-
-const DESKTOP_OWNER_HEADER = "x-relay-desktop-owner";
-
-function mutatingPublicRoute(method: string, path: string): boolean {
-  const upper = method.toUpperCase();
-  // This legacy polling endpoint is spelled GET but synchronizes upstream
-  // state into the transcript and can resume a paused turn. Classify by
-  // effect, not verb, until clients migrate to a POST refresh route.
-  if (
-    upper === "GET" &&
-    /^\/api\/bots\/[\w-]+\/connector-cards\/[\w-]+\/status$/.test(path)
-  ) return true;
-  if (["GET", "HEAD", "OPTIONS"].includes(upper)) return false;
-  // Agent integrations have their own high-entropy, per-boot authorization
-  // and narrower route semantics. Pairing-code exchange is intentionally
-  // public; possession of the one-time code is its authorization.
-  return !path.startsWith("/api/internal/") &&
-    path !== "/api/testing/internal-capability" &&
-    path !== "/api/auth/pair" &&
-    // The same exchange under the shape the companion apps send.
-    path !== "/api/pair";
-}
 
 function secureTokenMatch(actual: string | undefined, expected: string): boolean {
   if (!actual || !expected) return false;
@@ -536,24 +488,7 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
   const proxied = isProxied(req);
   const loopback = !proxied && isLoopbackHost(headerValue(req.headers.host)) && isAllowedOrigin(headerValue(req.headers.origin));
   if (loopback) {
-    const companionToken = headerValue(req.headers["x-relay-companion-auth"]);
-    if (companionToken && options.loopbackMutationToken !== undefined) {
-      if (
-        !secureTokenMatch(companionToken, options.companionMutationToken ?? "") ||
-        req.headers["x-relay-companion"] !== "1" ||
-        !/^[\w-]{1,128}$/.test(headerValue(req.headers["x-relay-companion-device"]) ?? "") ||
-        companionDenial({ path, method, authenticated: true })
-      ) return deny(403, "forbidden: invalid companion request");
-      return { auth: { kind: "loopback", scopes: LOOPBACK_SCOPES }, status: 401, error: "" };
-    }
-    if (
-      options.loopbackMutationToken !== undefined &&
-      mutatingPublicRoute(method, path) &&
-      !secureTokenMatch(headerValue(req.headers[DESKTOP_OWNER_HEADER]), options.loopbackMutationToken)
-    ) {
-      return deny(403, "forbidden: this change must come from the desktop app or a paired device");
-    }
-    if (options.loopbackMutationToken === undefined && options.loopbackTrust === "service") {
+    if (options.loopbackTrust === "service") {
       // The CLI that started this server may still print a pairing code.
       if (
         options.cliOwnerToken && CLI_OWNER_ROUTE.test(path) && ["GET", "POST"].includes(method.toUpperCase()) &&

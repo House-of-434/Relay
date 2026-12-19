@@ -5,11 +5,6 @@ import { hostname, uptime } from "node:os";
 import { join } from "node:path";
 
 const LEASE_NAME = "relay-server.lease";
-const DELEGATED_CHILD_DIR = ".relay-server-child";
-// This is an internal, parent-to-utility-process capability. Callers must get
-// it from utilityServerLeaseEnvironment(); neither its name nor its token is part
-// of the public configuration surface.
-const CHILD_LEASE_ENV = "RELAY_INTERNAL_DATA_DIR_LEASE";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const MAX_PID = 0x7fffffff;
 const MAX_BOOT_ID = 128;
@@ -31,7 +26,7 @@ function isPid(value) {
  * A pid does not identify a process across a reboot. The kernel restarts pid
  * allocation, so the low pid a login-item launch recorded is typically reused
  * by a root-owned daemon on the next boot; process.kill(pid, 0) then answers
- * EPERM, which reads as alive, and the desktop refuses to start forever with
+ * EPERM, which reads as alive, and the server refuses to start forever with
  * no instance for anyone to close. Recording which boot wrote the lease turns
  * that guess into proof.
  *
@@ -102,7 +97,7 @@ function ownerIsAlive(owner) {
  * Whether a record was written on this computer. The hostname alone cannot
  * say: macOS renames the host when it joins another network, so a lease left
  * by a crash on one network looked like another machine's on the next and the
- * desktop refused to start until the file was deleted by hand (MOCA-270).
+ * server refused to start until the file was deleted by hand (MOCA-270).
  * The same boot session proves it too — the id is random per boot, so no two
  * computers ever share one. A record from an earlier boot under another name
  * cannot be told apart from another computer's and still fails closed.
@@ -366,87 +361,8 @@ function prepareDataDir(dataDir, legacyDataDir) {
   return join(dataDir, LEASE_NAME);
 }
 
-function assertNoLiveDelegatedChild(dataDir) {
-  const childLeasePath = join(dataDir, DELEGATED_CHILD_DIR, LEASE_NAME);
-  const child = readOwner(childLeasePath);
-  if (!child) return;
-  if (!sameMachine(child)) {
-    throw leaseError(
-      `This Relay data directory still has a delegated server on another machine. Delegated server lease: ${JSON.stringify(childLeasePath)}.${otherMachineAdvice(childLeasePath)}`,
-    );
-  }
-  if (ownerIsAlive(child)) {
-    throw leaseError(
-      `Relay's previous server process ${child.pid} is still shutting down. Try again shortly.`,
-    );
-  }
-}
-
-function capabilityFor(owner) {
-  return `v1:${owner.pid}:${owner.token}`;
-}
-
-function parseCapability(value) {
-  if (typeof value !== "string") return null;
-  const match = /^v1:([1-9][0-9]{0,9}):([0-9a-f-]{36})$/.exec(value);
-  if (!match || !UUID.test(match[2])) return null;
-  const pid = Number(match[1]);
-  return isPid(pid) ? { pid, token: match[2] } : null;
-}
-
-function consumeChildCapability(environment) {
-  const value = environment[CHILD_LEASE_ENV];
-  if (value === undefined) return null;
-  try {
-    delete environment[CHILD_LEASE_ENV];
-  } catch (error) {
-    throw leaseError("Relay could not consume its private desktop lease delegation.", error);
-  }
-  if (environment[CHILD_LEASE_ENV] !== undefined) {
-    throw leaseError("Relay could not consume its private desktop lease delegation.");
-  }
-  return value;
-}
-
-function validateChildDelegation(dataDir, encoded) {
-  validateDataDir(dataDir);
-  const capability = parseCapability(encoded);
-  const invalid = () => leaseError("The Relay desktop lease delegation is invalid; refusing to start to protect its state.");
-  if (!capability) throw invalid();
-  const parentLeasePath = join(dataDir, LEASE_NAME);
-  const matchesLiveParent = (owner) => Boolean(owner
-    && owner.pid === capability.pid
-    && owner.token === capability.token
-    && sameMachine(owner)
-    && ownerIsAlive(owner));
-  if (!matchesLiveParent(readOwner(parentLeasePath))) {
-    throw invalid();
-  }
-
-  // Parent authorization and child exclusivity are separate. The parent
-  // capability may be reused for a fallback port, but only one live utility
-  // server can hold this subordinate lease at a time. A crashed child is
-  // recovered by the same conservative protocol as a standalone owner.
-  const childLease = acquireDataDirLeaseInternal(
-    join(dataDir, DELEGATED_CHILD_DIR),
-    { guardDelegatedChild: false },
-  );
-  if (!matchesLiveParent(readOwner(parentLeasePath))) {
-    childLease.release();
-    throw invalid();
-  }
-  return Object.freeze({
-    ownerPid: childLease.ownerPid,
-    delegated: true,
-    // Release only this process's subordinate claim. The Electron parent's
-    // durable lease remains untouched until the desktop finally exits.
-    release: () => childLease.release(),
-  });
-}
-
 function acquireDataDirLeaseInternal(dataDir, options = {}) {
   const leasePath = prepareDataDir(dataDir, options.legacyDataDir);
-  if (options.guardDelegatedChild !== false) assertNoLiveDelegatedChild(dataDir);
   const owner = {
     version: 1,
     pid: process.pid,
@@ -500,10 +416,8 @@ function acquireDataDirLeaseInternal(dataDir, options = {}) {
   let released = false;
   return Object.freeze({
     ownerPid: owner.pid,
-    delegated: false,
     release() {
       if (released) return false;
-      if (options.guardDelegatedChild !== false) assertNoLiveDelegatedChild(dataDir);
       const current = readOwner(leasePath);
       if (!current || current.pid !== owner.pid || current.host !== owner.host || current.token !== owner.token) {
         throw leaseError("Relay will not release a data-directory lease owned by another process.");
@@ -516,25 +430,10 @@ function acquireDataDirLeaseInternal(dataDir, options = {}) {
       released = true;
       return true;
     },
-    utilityServerLeaseEnvironment() {
-      if (released) throw leaseError("Relay cannot delegate a released data-directory lease.");
-      return Object.freeze({ [CHILD_LEASE_ENV]: capabilityFor(owner) });
-    },
   });
 }
 
 /** Claim exclusive ownership of one persistent Relay data directory. */
 export function acquireDataDirLease(dataDir, options = {}) {
   return acquireDataDirLeaseInternal(dataDir, options);
-}
-
-/**
- * Server entry-point API. A standalone server claims the lease; an Electron
- * utility child consumes and validates its parent's private capability.
- */
-export function acquireDataDirLeaseForProcess(dataDir, environment = process.env) {
-  const encoded = consumeChildCapability(environment);
-  return encoded === null
-    ? acquireDataDirLease(dataDir)
-    : validateChildDelegation(dataDir, encoded);
 }

@@ -66,7 +66,6 @@ import { appendNative } from "./native.ts";
 const DRIVER_KIND = "piAgent";
 const PI_ARGS = ["--mode", "rpc", "--no-session"];
 const PI_MODEL_UPDATE_ARGS = ["update", "--models", "--no-approve"];
-const NODE_ENV_FLAG = { ELECTRON_RUN_AS_NODE: "1" };
 /** After this many bare turns on one pi session the full prompt rides
  * again even without a compaction event: any history rewrite the events
  * miss (an older pi, a missed line) still loses at most this many turns
@@ -132,7 +131,7 @@ export function buildMcpServers(turn: SendTurnInput): Record<string, unknown> | 
     servers.dweb = {
       command: process.execPath,
       args: [SPAWNED_PROXIES.dweb],
-      env: { ...NODE_ENV_FLAG, DWEB_URL: turn.integrations.dweb.url },
+      env: { DWEB_URL: turn.integrations.dweb.url },
     };
   }
   return Object.keys(servers).length ? servers : null;

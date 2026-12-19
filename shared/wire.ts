@@ -415,7 +415,7 @@ export interface WireMessage {
    * user turn to the single profile name, so on a shared or paired instance
    * every human collapsed into whoever Settings named — bots addressed the
    * wrong person and remembered work under their name. Absent for the
-   * desktop owner's own sends and for every message written before this
+   * owner's own sends and for every message written before this
    * existed; both still read as the profile name. */
   sender?: ResolvedSender;
   /** Provider turn that produced this message. */

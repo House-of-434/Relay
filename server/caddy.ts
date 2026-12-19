@@ -1,6 +1,6 @@
 // `relay serve --domain relay.example.com`: HTTPS on your own domain
 // with nothing to configure. The server downloads a pinned Caddy once into
-// the data dir (the same way it fetches cloudflared and the browser engine),
+// the data dir,
 // writes the Caddyfile the Docker stack ships, and runs Caddy as its child:
 // Caddy gets and renews the certificate from Let's Encrypt and forwards to
 // the loopback server with the real Host and the forwarded headers the

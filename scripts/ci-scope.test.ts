@@ -68,7 +68,7 @@ describe("CI path scope", () => {
   });
 
   it.each([
-    ["server/index.ts"], ["shared/types.ts"], ["server/companion-routes.ts"], ["server/cloud-home-start.ts"],
+    ["server/index.ts"], ["shared/types.ts"], ["server/cloud-home.ts"], ["server/cloud-home-start.ts"],
     ["package.json"], ["pnpm-lock.yaml"], ["vite.config.ts"], [".github/workflows/npm-package.yml"],
     ["docs/fixture.json"], ["unknown/file"], ["src/App.tsx", "server/index.ts"], ["scripts/build-npm-package.mjs"],
   ])("runs the runtime suite for %j", (...files) => {

@@ -1,6 +1,6 @@
 import type { Bot, BotAnnouncement } from "./store";
 
-/** Every field written through the desktop's broad bot PATCH boundary. */
+/** Every field written through the broad bot PATCH boundary. */
 export type BotUpdatePatch = Partial<
   Pick<
     Bot,
@@ -36,10 +36,10 @@ export type BotUpdatePatch = Partial<
    * an absent field. */
   connectorTools?: Bot["connectorTools"] | null;
   /** Renderer-local marker that the elevated-risk Full access dialog was
-   * confirmed. StoreProvider consumes it before the private Electron request;
+   * confirmed. StoreProvider consumes it before the private request;
    * it is never sent over HTTP or folded into bot state. */
   confirmFullAccess?: boolean;
-  /** Private desktop grant scope, never an HTTP patch or bot field. */
+  /** Private grant scope, never an HTTP patch or bot field. */
   applyToAllThreads?: boolean;
 };
 
@@ -201,7 +201,7 @@ export function createBotPatchQueue(options: BotPatchQueueOptions): BotPatchQueu
       entries.set(botId, entry);
       entry.pending = { ...entry.pending, ...patch };
       // A private Full/Custom grant cannot be cancelled after it crosses the
-      // Electron bridge. Signal the sender as soon as a newer level exists so
+      // private bridge. Signal the sender as soon as a newer level exists so
       // it can compensate a late grant back to Ask before this lane advances.
       const inFlightMode = entry.inFlight.approvalMode;
       if (

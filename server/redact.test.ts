@@ -62,7 +62,7 @@ describe("redactSecrets", () => {
           url: "https://connectors.example.test/mcp",
           headers: { "x-api-key": "ak_live_supersecret" },
         },
-        computer: { env: { ELECTRON_RUN_AS_NODE: "1", OGB_BOX_TOKEN: "box_live_zzz" } },
+        computer: { env: { FEATURE_FLAG: "1", OGB_BOX_TOKEN: "box_live_zzz" } },
       },
     };
 
@@ -70,7 +70,7 @@ describe("redactSecrets", () => {
     expect(out).not.toContain("ak_live_supersecret");
     expect(out).not.toContain("box_live_zzz");
     expect(out).toContain("connectors.example.test");
-    expect(out).toContain("ELECTRON_RUN_AS_NODE");
+    expect(out).toContain("FEATURE_FLAG");
     expect(out).toContain('"1"'); // a non-secret value is untouched
   });
 

@@ -79,7 +79,7 @@ owner gate, `ownerUserId`, or the actor assertion.
 
 - Unmigrated self-bootstrapping suites (spawn their own server on loopback):
   verified green as-is (scope-gated, not owner-gated): `chatgpt-plan-api`,
-  `people-invite`, `legacy-migration`, `cli-probe-env`, `email-signin`,
+  `legacy-migration`, `cli-probe-env`,
   `boat-included`, `shared-computers.gate`. Chat/history
   (`chat-followups`, `independent-threads-api`), routines
   (`routine-continuity/cron/delegation/results`, `routines-startup`),

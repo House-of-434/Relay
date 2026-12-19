@@ -45,7 +45,6 @@ const REMOVED_ENVIRONMENT_KEYS = new Set([
   "ANTIGRAVITY_HARNESS_PATH",
   "BROWSER",
   "PYTHONUNBUFFERED",
-  "ELECTRON_RUN_AS_NODE",
 ]);
 
 const BROWSER_MARKER = "__RELAY_ANTIGRAVITY_AUTH_URL__";
@@ -146,7 +145,6 @@ export async function prepareAntigravityProfile(input: {
     ANTIGRAVITY_HARNESS_PATH: input.runtime.harnessPath,
     BROWSER: browserCommand,
     PYTHONUNBUFFERED: "1",
-    ELECTRON_RUN_AS_NODE: "1",
   });
   return { directory, tokenPath: join(acpDirectory, "acp_token.json"), environment };
 }

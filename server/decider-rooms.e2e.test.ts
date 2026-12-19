@@ -307,15 +307,13 @@ describe("Auto rooms ask the decision model who answers", { timeout: 90_000 }, (
     const rejected = await api("PUT", "/api/config", { decider: { key: "tsk_bad" } });
     expect(rejected.status).toBe(400);
     expect((await api("GET", "/api/config")).body.decider).toMatchObject({ enabled: false });
-    // the desktop's path: the key goes to its encrypted store, config.json keeps an empty placeholder
-    const saved = await api("PUT", "/api/config?secretStorage=external", { decider: { key: "tsk_new_valid_key" } });
+    const saved = await api("PUT", "/api/config", { decider: { key: "tsk_new_valid_key" } });
     expect(saved.status).toBe(200);
     expect(saved.body.decider).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true } });
     expect(keyChecks().at(-1)?.auth).toBe("Bearer tsk_new_valid_key");
     expect(saved.text).not.toContain("tsk_new_valid_key");
     const disk = readFileSync(join(data, "config.json"), "utf8");
-    expect(JSON.parse(disk).decider).toMatchObject({ key: "", enabled: true, jobs: { roomRouting: true } });
-    expect(disk).not.toContain("tsk_new_valid_key");
+    expect(JSON.parse(disk).decider).toMatchObject({ key: "tsk_new_valid_key", enabled: true, jobs: { roomRouting: true } });
     expect((await api("PUT", "/api/config", { decider: { key: "" } })).body.decider).toMatchObject({ configured: false, enabled: false });
   });
 });

@@ -140,7 +140,6 @@ beforeAll(async () => {
   // Per-user workspaces: a pairing session carries no user id and sees no
   // records. Seed the owner and the owner's own client-scope session (same
   // account, no email) so the display-only allow-list below can run without
-  // lighting up the emailSignIn capability the descriptor test pins off.
   {
     const registry = new SessionRegistry({ file: join(home, ".relay", "sessions.json") });
     ownerToken = registry.issue({ label: "Owner", userId: TEST_OWNER_USER_ID, scopes: ["admin", "client"] }).token;
@@ -208,11 +207,7 @@ describe("before pairing", () => {
     // machine is sharing anything — a stranger learns no more than the
     // version. This fixture sets no features, so the opt-in gate is off and
     // the key is absent: the server never advertises what it would refuse.
-    expect(descriptor.body.capabilities).toEqual({
-      remoteSessions: true,
-      selfUpdate: "operator",
-      emailSignIn: false,
-    });
+    expect(descriptor.body.capabilities).toEqual({ remoteSessions: true });
     const refused = await call("/api/bots", { headers: remote("10.0.0.1") });
     expect(refused.status).toBe(403);
     expect(refused.body.error).toMatch(/pair this device/);

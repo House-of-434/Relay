@@ -78,21 +78,20 @@ describe("environment identity", () => {
   it("describes the server for clients without leaking anything secret", () => {
     process.env.RELAY_APP_VERSION = "0.1.99";
     process.env.RELAY_ENVIRONMENT_LABEL = "cab mini";
-    const d = environmentDescriptor({ environmentId: "abc", desktopManaged: true });
+    const d = environmentDescriptor({ environmentId: "abc" });
     expect(d).toEqual({
       environmentId: "abc",
       label: "cab mini",
       platform: process.platform,
       version: "0.1.99",
-      capabilities: { remoteSessions: true, selfUpdate: "desktop-managed", emailSignIn: false },
+      capabilities: { remoteSessions: true },
     });
-    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false }).capabilities.selfUpdate).toBe("operator");
     // Computer sharing is advertised only while its opt-in gate is on, so a
     // client is never told this server speaks a protocol it would refuse.
-    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: true, sharedComputers: false }).capabilities)
+    expect(environmentDescriptor({ environmentId: "abc", sharedComputers: false }).capabilities)
       .not.toHaveProperty("sharedComputers");
-    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: true, sharedComputers: true }).capabilities)
-      .toEqual({ remoteSessions: true, sharedComputers: true, selfUpdate: "desktop-managed", emailSignIn: false });
+    expect(environmentDescriptor({ environmentId: "abc", sharedComputers: true }).capabilities)
+      .toEqual({ remoteSessions: true, sharedComputers: true });
   });
 
   it("falls back to the checkout's package.json version, then to unknown", () => {

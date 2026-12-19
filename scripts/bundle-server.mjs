@@ -94,36 +94,6 @@ await build({
   logLevel: "info",
 });
 
-// `relay serve --tunnel` (server/tunnel.ts) spawns the connector guardian
-// as its own process, so it has to exist as a file beside the server, not only
-// as code inlined into the bundle that imports its neighbours. Bundled under
-// its own name from server/managed-companion-guardian-main.mjs.
-await build({
-  entryPoints: [join(root, "server", "managed-companion-guardian-main.mjs")],
-  bundle: true,
-  platform: "node",
-  target: "node20",
-  format: "esm",
-  outfile: join(root, "dist-server", "tunnel-guardian.js"),
-  allowOverwrite: true,
-  logLevel: "info",
-});
-
-// `serve --tunnel` downloads cloudflared on first use by running the same
-// pinned-digest script the release build uses, as its own process (it runs
-// itself when executed directly, so it must never be inlined into another
-// entry).
-await build({
-  entryPoints: [join(root, "scripts", "prepare-cloudflared.mjs")],
-  bundle: true,
-  platform: "node",
-  target: "node20",
-  format: "esm",
-  outfile: join(root, "dist-server", "prepare-cloudflared.js"),
-  allowOverwrite: true,
-  logLevel: "info",
-});
-
 // The enterprise layer (enterprise/LICENSE; delete the folder for pure OSS).
 // A package or image has no TypeScript runtime, so ship it bundled to
 // dist-server/enterprise/server/index.js, where server/enterprise.ts finds it

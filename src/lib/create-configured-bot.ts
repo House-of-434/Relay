@@ -1,5 +1,4 @@
 import { api, persistBotUpdate, type Bot } from "@/state/store";
-type ApprovalBridge = NonNullable<Parameters<typeof persistBotUpdate>[4]>;
 import type { Routine } from "./routines";
 import type { BotCreationDraft } from "./bot-creation-draft";
 import { imageAttachmentFromFile } from "./composer-attachments";
@@ -24,7 +23,6 @@ export async function createConfiguredBot(
   draft: BotCreationDraft,
   request: typeof api = api,
   update: typeof persistBotUpdate = persistBotUpdate,
-  approvals: ApprovalBridge | undefined = undefined,
   visibility?: BotVisibility,
 ): Promise<{ bot: Bot; warnings: string[] }> {
   const template = await preparedBotTemplate(draft);
@@ -47,21 +45,8 @@ export async function createConfiguredBot(
     // The create endpoint already validated the chosen model and completed
     // workspace effort defaults. Do not overwrite those with the raw draft.
     const patched = await update(bot.id, { ...profile, modelSelection: bot.modelSelection, ...draft.consent }, new AbortController().signal,
-      request, approvals, bot);
+      request);
     bot = { ...bot, ...patched };
-    if (profile.approvalMode === "full" || profile.approvalMode === "custom") {
-      // persistBotUpdate grants the bot default first. An initial thread is
-      // already present, so it also needs the native thread-scoped grant.
-      if (patched.approvalMode !== profile.approvalMode || !approvals) {
-        throw new Error("The bot's requested approval level was not granted");
-      }
-      const granted = await approvals.setMode(bot.id, profile.approvalMode, {
-        threadId: bot.threadId, threadOnly: true,
-      });
-      if (granted.approvalMode !== profile.approvalMode) {
-        throw new Error("The initial thread's requested approval level was not granted");
-      }
-    }
     for (const [path, text] of Object.entries(template.memory)) {
       if (preset?.notes.includes(path)) continue;
       await request(`/api/bots/${bot.id}/memory/file`, {

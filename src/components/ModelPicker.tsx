@@ -74,7 +74,7 @@ export function probeLocalModels(
  * once they list a local model. */
 export function offersLocalModels(instance: InstanceInfo | undefined, localCount: number): boolean {
   if (!instance) return false;
-  return localCount > 0 || (instance.driverKind === "claudeAgent" && !needsCli(instance) && !instance.policy);
+  return localCount > 0 || (instance.driverKind === "claudeAgent" && !needsCli(instance));
 }
 
 /** The others capitalize cleanly; "xhigh" would read "Xhigh". */
@@ -347,16 +347,15 @@ export function ModelEngineRail({ instances, selectedInstance, claudeInstance, o
     const selected = claude ? selectedInstance?.driverKind === "claudeAgent" : instance.instanceId === selectedInstance?.instanceId;
     const label = claude ? "Claude" : instance.displayName;
     const attention = needsCli(target) || needsSignIn(target) || Boolean(target.snapshot.update);
-    const managedBy = target.policy ? t("policy.managedBy", { organization: target.policy.organizationName }) : undefined;
     return (
       <button
         type="button"
         key={instance.instanceId}
         onClick={() => onSelect(target)}
-        aria-label={managedBy ? `${label} · ${managedBy}` : label}
+        aria-label={label}
         aria-pressed={selected}
-        title={`${label} · ${managedBy ?? engineStatus(target)}`}
-        className={cn("relative flex size-8 items-center justify-center rounded-lg", selected ? "bg-control ring-1 ring-hairline/50" : "hover:bg-control/60", managedBy && "opacity-40")}
+        title={`${label} · ${engineStatus(target)}`}
+        className={cn("relative flex size-8 items-center justify-center rounded-lg", selected ? "bg-control ring-1 ring-hairline/50" : "hover:bg-control/60")}
       >
         <InstanceProviderMark instance={target} size={16} />
         {attention && <span className="absolute bottom-0.5 right-0.5 size-1.5 rounded-full bg-warning ring-2 ring-panel" />}
@@ -564,7 +563,7 @@ export function ModelPicker({
   const openLocalModels = (instance: InstanceInfo) => {
     setPane("custom");
     resetList();
-    if (needsCli(instance) || instance.policy || probingLocal === instance.instanceId) return;
+    if (needsCli(instance) || probingLocal === instance.instanceId) return;
     setProbingLocal(instance.instanceId);
     void probeLocalModels(instance.instanceId, refreshInstanceModels).then(() =>
       setProbingLocal((current) => (current === instance.instanceId ? null : current)));
@@ -583,7 +582,7 @@ export function ModelPicker({
   };
 
   const pick = (instance: InstanceInfo, model: string) => {
-    if (bot.busy || instance.policy) return;
+    if (bot.busy) return;
     const nextSelection = modelSelectionForPick(selection, instance, model);
     const updateBotDefault = !threadId || scope === "bot";
     const profile = state.bots.find((candidate) => candidate.id === bot.id) ?? bot;
@@ -829,13 +828,7 @@ export function ModelPicker({
                   </button>
                 )}
 
-                {railInstance.policy ? (
-                  // The organisation does not allow this engine: shown, never pickable.
-                  <div data-policy-blocked className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-1 text-[12.5px] leading-relaxed text-ink-secondary">
-                    <p className="font-medium text-ink">{t("policy.managedBy", { organization: railInstance.policy.organizationName })}</p>
-                    <p className="mt-1">{t("policy.modelBlocked", { organization: railInstance.policy.organizationName })}</p>
-                  </div>
-                ) : blocked ? (
+                {blocked ? (
                   <div className={cn("min-h-0 flex-1 overflow-y-auto px-3 pb-3", claudeOnly ? "pt-3" : "pt-1")}>
                     <EngineSetup instance={railInstance} intent={pane === "custom" ? "inject" : "cloud"} />
                     {railInstance.claudeAccount && needsSignIn(railInstance) && pane !== "custom" && (

@@ -81,7 +81,6 @@ it.each<[string, NodeJS.ProcessEnv]>([
   ["a machine id with a slash", contract({ RELAY_CLOUD_MACHINE_ID: "home/../x" })],
   ["a short secret", contract({ RELAY_CLOUD_BOOTSTRAP_SECRET: "S".repeat(42) })],
   ["a secret with padding", contract({ RELAY_CLOUD_BOOTSTRAP_SECRET: `${"S".repeat(42)}=` })],
-  ["the desktop app", contract({ RELAY_DESKTOP_PARENT: "1" })],
   ["a hosted team workspace too", contract({ RELAY_ADMIN_URL: "https://cloud.example.test" })],
   ["a hosted team workspace with a gateway", withGateway({ RELAY_ADMIN_URL: "https://cloud.example.test", RELAY_ADMIN_WORKSPACE: "acme", RELAY_ADMIN_MEMBERSHIP: "portal" })],
 ])("refuses to start with %s", (_why, env) => {

@@ -7,7 +7,7 @@ import { removeTempDir } from "./testing/cleanup.ts";
 
 const mocks = vi.hoisted(() => ({
   readCliStartup: vi.fn(),
-  createTunnelAccount: vi.fn(), describeTunnelAccount: vi.fn(), tailscaleStatus: vi.fn(),
+  tailscaleStatus: vi.fn(),
   ui: { log: vi.fn(), choose: vi.fn(), ask: vi.fn(), secret: vi.fn(), confirm: vi.fn() },
 }));
 vi.mock("./cli-setup.ts", () => ({ readCliStartup: mocks.readCliStartup }));
@@ -18,11 +18,7 @@ vi.mock("./tailscale.ts", () => ({
   tailscaleStatus: mocks.tailscaleStatus,
   tailscaleServe: vi.fn(), tailscaleServeOff: vi.fn(), explainTailscaleFailure: vi.fn(),
 }));
-vi.mock("./tunnel.ts", () => ({
-  createTunnelAccount: mocks.createTunnelAccount, describeTunnelAccount: mocks.describeTunnelAccount,
-  cleanupTunnelOrigin: vi.fn(), createTunnelOrigin: vi.fn(), describeTunnelState: vi.fn(),
-  ensureCloudflared: vi.fn(), guardianEntry: vi.fn(), startTunnel: vi.fn(), tunnelAccess: vi.fn(),
-}));
+
 
 const advertisedOrigin = "https://current.example.test";
 const explicitOrigin = "https://override.example.test";
@@ -40,13 +36,11 @@ beforeEach(() => {
   // The shared test setup supplies a throwaway HOME before module imports.
   dataDir = mkdtempSync(join(process.env.HOME!, "cli-pair-"));
   vi.stubEnv("RELAY_DATA_DIR", dataDir);
-  options = { command: "pair", port: 18451, dataDir, tailscale: false, tunnel: false, client: false, pair: true, json: false };
+  options = { command: "pair", port: 18451, dataDir, tailscale: false, client: false, pair: true, json: false };
   publicUrl = advertisedOrigin;
   remoteWorkspaceId = workspaceId;
   for (const stream of [process.stdin, process.stdout]) Object.defineProperty(stream, "isTTY", { value: true, configurable: true });
   mocks.ui.choose.mockResolvedValue(0);
-  mocks.createTunnelAccount.mockReturnValue({ credentials: { read: () => ({}) } });
-  mocks.describeTunnelAccount.mockReturnValue({ address: "https://old-tunnel.example.test", email: "fixture@example.test" });
   mocks.tailscaleStatus.mockResolvedValue({ status: { dnsName: "old-tailnet.example.test" } });
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -94,13 +88,11 @@ function expectPhonePairing(origin: string): void {
   expect(transcript).toContain(`pairing code:  ${code}`);
   expect(transcript).toContain(`${origin}/pair#code=${code}`);
   expect(transcript).toMatch(/[▀▄█]/);
-  expect(mocks.createTunnelAccount).not.toHaveBeenCalled();
   expect(mocks.tailscaleStatus).not.toHaveBeenCalled();
 }
 
 describe("guided phone pairing address discovery", () => {
   it.each([
-    { access: "tunnel", phone: "ios" },
     { access: "tailscale", phone: "android" },
     { access: "public-url", publicUrl: "https://old-proxy.example.test", phone: "ios" },
   ])("uses the running server's advertised origin instead of saved $access access", async (saved) => {
@@ -110,7 +102,7 @@ describe("guided phone pairing address discovery", () => {
   });
 
   it("allows an explicit --public-url to override the advertised and saved addresses", async () => {
-    mocks.readCliStartup.mockReturnValue({ access: "tunnel", phone: "ios" });
+    mocks.readCliStartup.mockReturnValue({ access: "tailscale", phone: "ios" });
     expect(await runPair({ ...options, publicUrl: explicitOrigin })).toBe(0);
     expectPhonePairing(explicitOrigin);
   });

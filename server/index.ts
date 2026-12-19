@@ -35,7 +35,6 @@ import { BOT_PROFILE_LIMITS } from "../shared/bot-profile.ts";
 import {
   approvalModeFor,
   modelSwitchNeedsAsk,
-  isEmergencyApprovalDowngrade,
   isApprovalMode,
   type ApprovalMode,
 } from "../shared/approval-mode.ts";
@@ -278,8 +277,6 @@ import {
 } from "./send-idempotency.ts";
 import { EventBus } from "./harness/bus.ts";
 import { ProviderRegistry } from "./harness/registry.ts";
-import { ManagedDesktopProviders } from "./managed-desktop.ts";
-import { ManagedDesktopPolicy } from "./managed-policy.ts";
 import { hostedModelPolicy, HOSTED_MODEL_POLICY_HEADER, HOSTED_PROVIDER_SETTINGS_ERROR } from "./hosted-models.ts";
 import {
   CLOUD_HOME_RESTART_EXIT_CODE, CLOUD_IGNORED_KEYS, CLOUD_PAIRING_PATH, cloudHomeConfiguration,
@@ -364,7 +361,6 @@ import {
   rejectStagedSkillWrite,
   removeSkill,
   setSkillEnabled,
-  skillPackageStamps,
   skillsSystemPrompt,
   stageSkillWrite,
 } from "./skills.ts";
@@ -428,7 +424,6 @@ import {
   presetFromDefaults, presetOffered, readPublishedLibrary, writePublishedLibrary,
 } from "./presets.ts";
 import { readPublishedTeam, writePublishedTeam } from "./published-teams.ts";
-import { OrgLibrary } from "./org-library.ts";
 import { createTeamBackup, importTeamBackup } from "./team-backup.ts";
 import { MAX_TEAM_BACKUP_BYTES } from "../shared/team-backup.ts";
 import { modelContextWindow } from "./model-context-window.ts";
@@ -461,14 +456,13 @@ import { createWorkerJoinClient, createWorkerStatusClient } from "./scribe-worke
 import { commandReceipts } from "./scribe-receipts.ts";
 import { parseAdminEmails, scribeAdminEmail, scribeOrganizerEmail, sendScribeEmail } from "./scribe-notice.ts";
 import { createGracefulShutdown } from "./graceful-shutdown.ts";
-import { acquireDataDirLeaseForProcess } from "./data-dir-lease.ts";
+import { acquireDataDirLease } from "./data-dir-lease.ts";
 import { createWorkspaceAccess, describeEdition, editionStatus, hostedWorkspaceConfiguration, hostedWorkspaceConfigured, editionForMembers, LICENSE_WARN_DAYS, licenseWarning, sharedWorkspaceFullAccessConfigured, loadEnterpriseLayer, workspaceMembership, type EditionStatus, type WorkspaceAccess } from "./enterprise.ts";
 import { environmentDescriptor, loadEnvironmentId, serverVersion } from "./environment.ts";
 import { WorkspaceBackupMaintenance } from "./workspace-backup-maintenance.ts";
 import { createWorkspaceBackupRoutes, isWorkspaceBackupSessionControl } from "./workspace-backup-http.ts";
 import { applyPendingWorkspaceRestore, readLastWorkspaceRestore, type WorkspaceRestoreResult } from "./workspace-backup.ts";
 import { createCustomDomainVerifier, customDomainIpv4, normalizeCustomDomain } from "./custom-domain.ts";
-import { allowedScopes, createEmailSignIn, parseAllowList } from "./account-signin.ts";
 import { ProviderAuthSessions } from "./provider-auth-sessions.ts";
 import { canSendMailboxEmail, deriveMailSubject, describeMailboxSendSkip, mailSendClaimFresh, mailSendFingerprint, mailSendReceiptSent, mailboxReplyNeedsNoEmail, mailboxReplySubject, sendMailboxQuestionEmail, sendMailboxReply, type MailSendReceipt } from "./mailbox-notify.ts";
 import { renderEmailMarkdown } from "./email-markdown.ts";
@@ -532,7 +526,6 @@ import {
 } from "./bot-visibility.ts";
 import { describeBrand, loadBrand } from "./brand.ts";
 import { deliverSseFrame } from "./sse-fanout.ts";
-import { PhoneSecretSubmissionRegistry } from "./phone-secret.ts";
 // Keep these two last: a route module may import any server module, and
 // loading the table after everything above leaves module start-up order as is.
 import { json, onJsonBody, parsedBodyOf, readBody } from "./harness/http.ts";
@@ -573,7 +566,7 @@ import { createDeciderRoutes } from "./routes/decider.ts";
 
 const PORT = Number(process.env.RELAY_PORT || process.env.OGB_PORT || 8799);
 const WEBHOOK_PORT = Number(process.env.RELAY_WEBHOOK_PORT || PORT + 1);
-// Behind a proxy or tunnel, the base URL senders should use (docs/self-hosting.md).
+// Behind a reverse proxy, the base URL senders should use (docs/self-hosting.md).
 const WEBHOOK_PUBLIC_URL = process.env.RELAY_WEBHOOK_PUBLIC_URL || undefined;
 const STATIC_DIR = process.env.RELAY_STATIC_DIR || null;
 const MIME: Record<string, string> = {
@@ -588,10 +581,9 @@ const MIME: Record<string, string> = {
 };
 
 ensureDirs();
-// The desktop parent owns the primary lease and delegates one private child
-// claim; a standalone/headless server owns the primary lease itself. Acquire
-// before any durable identity, sessions, config, or Store state is loaded.
-const dataDirLease = acquireDataDirLeaseForProcess(DATA_DIR);
+// The server owns the primary lease itself. Acquire before any durable
+// identity, sessions, config, or Store state is loaded.
+const dataDirLease = acquireDataDirLease(DATA_DIR);
 let dataDirLeaseReleaseAttempted = false;
 function releaseDataDirLeaseAtExit(): void {
   if (dataDirLeaseReleaseAttempted) return;
@@ -622,7 +614,20 @@ const workspaceMaintenance = new WorkspaceBackupMaintenance();
 const ENVIRONMENT_ID = loadEnvironmentId(DATA_DIR);
 function signInAllowList() {
   const current = loadConfig().signIn;
-  return { admins: parseAllowList(current?.admins?.join(",")), members: parseAllowList(current?.members?.join(",")) };
+  const parse = (entries: string[] | undefined) => (entries ?? [])
+    .join(" ")
+    .split(/[,\s]+/)
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+  return { admins: parse(current?.admins), members: parse(current?.members) };
+}
+function allowedScopes(rawEmail: string, list: { admins: string[]; members: string[] }): Scope[] | null {
+  const email = rawEmail.trim().toLowerCase();
+  if (!email.includes("@")) return null;
+  const matches = (entry: string) => (entry.startsWith("@") ? email.endsWith(entry) && email.length > entry.length : entry === email);
+  if (list.admins.some(matches)) return ["admin", "client"];
+  if (list.members.some(matches)) return ["client"];
+  return null;
 }
 const sessions = new SessionRegistry({
   file: join(DATA_DIR, "sessions.json"),
@@ -695,13 +700,12 @@ const commandAllowlist = new CommandAllowlistStore(join(DATA_DIR, "command-allow
 const SESSION_COOKIE = sessionCookieName(PORT, ENVIRONMENT_ID);
 const HOSTED_WORKSPACE = hostedWorkspaceConfigured();
 let workspaceAccess: WorkspaceAccess | null = null;
-const DESKTOP_MANAGED = process.env.RELAY_DESKTOP_PARENT === "1";
 const SHARED_WORKSPACE_FULL_ACCESS = sharedWorkspaceFullAccessConfigured();
 const sharedWorkspaceFullAccessEnabled = () => SHARED_WORKSPACE_FULL_ACCESS && Boolean(workspaceAccess) && entitled("admin");
 // Who a loopback request without a session is (server/request-auth.ts
-// LoopbackTrust): the owner on a desktop or a one-person server; a service on
-// a shared workspace, where every bot's shell is a loopback caller too.
-const LOOPBACK = resolveLoopbackTrust({ desktopManaged: DESKTOP_MANAGED, hostedWorkspace: HOSTED_WORKSPACE, cloudHome: Boolean(CLOUD_HOME) });
+// LoopbackTrust): the owner on a one-person server; a service on a shared
+// workspace, where every bot's shell is a loopback caller too.
+const LOOPBACK = resolveLoopbackTrust({ hostedWorkspace: HOSTED_WORKSPACE, cloudHome: Boolean(CLOUD_HOME) });
 // `relay serve` on a service-trust server hands the server it starts a
 // per-launch secret on stdin, then closes it (server/cli.ts). It opens only
 // the pairing route, for that CLI. Never an environment variable: every
@@ -719,10 +723,6 @@ if (process.env.RELAY_CLI_OWNER_STDIN === "1" && LOOPBACK.trust === "service" &&
   });
 }
 delete process.env.RELAY_CLI_OWNER_STDIN;
-// Empty is deliberately a deny-all bootstrap state. Only Electron's private
-// utility-process port can replace it with the per-launch owner capability.
-let desktopMutationToken: string | undefined = DESKTOP_MANAGED ? "" : undefined;
-let companionMutationToken: string | undefined = DESKTOP_MANAGED ? "" : undefined;
 // Where remote clients reach this server (a proxy's public address); pairing URLs use it.
 const FALLBACK_PUBLIC_URL = process.env.RELAY_PUBLIC_URL?.trim().replace(/\/+$/, "") || null;
 const cfg = loadConfig();
@@ -745,14 +745,9 @@ bindDecisionRetention(() => decisionRetentionDays(cfg.decisions?.retentionDays))
 // save applies to the next decision. It never throws into a turn.
 const decider = createDecider({ config: () => cfg, dataDir: DATA_DIR });
 const customDomainVerifier = createCustomDomainVerifier({ environmentId: ENVIRONMENT_ID });
-// "Sign in with your email" on /pair: the allow-list is read per call so a
-// Settings change or an env bootstrap applies without a restart.
-const emailSignIn = createEmailSignIn({
-  allow: signInAllowList,
-});
 let customDomainRevision = 0;
 function savedCustomDomain(): string | null {
-  if (DESKTOP_MANAGED || !cfg.customDomain) return null;
+  if (!cfg.customDomain) return null;
   try { return normalizeCustomDomain(cfg.customDomain); }
   catch { return null; }
 }
@@ -760,8 +755,8 @@ function publicUrl(): string | null { return savedCustomDomain() ?? FALLBACK_PUB
 function customDomainStatus() {
   return {
     customDomain: savedCustomDomain(), publicUrl: publicUrl(), fallbackUrl: FALLBACK_PUBLIC_URL,
-    supported: !DESKTOP_MANAGED, appPort: PORT, webhookPort: WEBHOOK_PORT,
-    serverIpv4: DESKTOP_MANAGED ? null : customDomainIpv4(),
+    supported: true, appPort: PORT, webhookPort: WEBHOOK_PORT,
+    serverIpv4: customDomainIpv4(),
   };
 }
 const registry = new ProviderRegistry(BUILT_IN_DRIVERS);
@@ -1208,7 +1203,7 @@ async function answeringCardAs(auth: RequestAuth, threadId: string, requestId: s
  * known by the email it signed in with. */
 function viewerFor(auth: RequestAuth): Viewer {
   // Strict isolation: only a verified account session with a Supabase UUID is
-  // a viewer. Loopback (owner, desktop, companion, CLI), service-trust and
+  // a viewer. Loopback (owner, CLI), service-trust and
   // admin-scope sessions own nothing and see nothing.
   if (auth.kind === "session" && typeof auth.session.userId === "string" && auth.session.userId) {
     return { kind: "user", userId: auth.session.userId.toLowerCase() };
@@ -1453,10 +1448,9 @@ function memberFrameContext(visible: VisibleSet): FrameContext {
 // ── admin activity (server/admin-activity.ts) ──────────────────────────
 /** Recorded only where several people share the workspace: a hosted
  * workspace, an email sign-in list naming more than one person (or a whole
- * domain), or a device paired with chat-only access. The desktop app and a
- * one-person server keep no admin activity log, exactly as before. */
+ * domain), or a device paired with chat-only access. A one-person server
+ * keeps no admin activity log, exactly as before. */
 function adminActivityRecording(): boolean {
-  if (DESKTOP_MANAGED) return false;
   if (HOSTED_WORKSPACE) return true;
   const chatOnly = (scopes: readonly string[]) => !scopes.includes("admin");
   return sharedSignIn(signInAllowList()) || sessions.list().some((session) => chatOnly(session.scopes)) ||
@@ -1477,7 +1471,7 @@ function adminActorFor(auth: RequestAuth, req: IncomingMessage): AdminActor {
 const adminActorScope = new AsyncLocalStorage<{ actor: AdminActor; sharedAtStart: boolean } | null>();
 onConfigSaved((before, after) => {
   const scope = adminActorScope.getStore();
-  if (!scope || DESKTOP_MANAGED) return;
+  if (!scope) return;
   // Shared when the request began, or now: the change that makes a server
   // shared, or stops it being, is kept.
   if (!scope.sharedAtStart && !adminActivityRecording() && !sharedSignIn(signInListsOf(before)) && !sharedSignIn(signInListsOf(after))) return;
@@ -1506,7 +1500,7 @@ function adminAuditPlan(method: string, path: string): AuditPlan | null {
   if (path.startsWith("/api/internal/") || path.startsWith("/api/testing/")) return null;
   const plan: AuditPlan = {
     config: requiredScope(method, path, { sharedComputers: lendingEnabled() }) === "admin",
-    createsBots: method === "POST" && (path === "/api/bots" || path === "/api/teams/import" || path === "/api/org-library/add"),
+    createsBots: method === "POST" && (path === "/api/bots" || path === "/api/teams/import"),
     createsWebhook: method === "POST" && path === "/api/webhooks",
     pairing: method === "POST" && path === "/api/auth/pairing",
   };
@@ -1549,7 +1543,7 @@ function requestedBotFields(req: IncomingMessage, path: string): string[] {
  * Each row compares only what this request named or created, never a whole
  * snapshot, so another admin's change made meanwhile is not attributed here. */
 function beginAdminAudit(req: IncomingMessage, res: ServerResponse, method: string, path: string, auth: RequestAuth): void {
-  const plan = DESKTOP_MANAGED ? null : adminAuditPlan(method, path);
+  const plan = adminAuditPlan(method, path);
   const actor = plan ? adminActorFor(auth, req) : null;
   // Whether several people share the workspace as the request begins: a
   // change that ends sharing (the last chat-only phone signed out) is kept.
@@ -1714,143 +1708,8 @@ const availableSkills = (botId?: string) => {
   return mergeSkills(bundledSkills, loadUserSkills(join(DATA_DIR, "skills")));
 };
 
-// Electron's utility-process parent port is private to the desktop main
-// process. It lets a slow first-time managed Composio registration arrive
-// after first paint without putting the credential in the renderer or
-// restarting the embedded server. Plain Node/dev launches have no parentPort.
-type UtilityParentPort = {
-  on(event: "message", listener: (event: { data?: object }) => void): void;
-  postMessage(message: object): void;
-};
-// SAFETY: Electron's utility-process runtime is the only environment that
-// supplies parentPort; plain Node intentionally leaves it absent.
-const utilityParentPort = (process as NodeJS.Process & { parentPort?: UtilityParentPort }).parentPort;
-type DesktopPrivateMessage = {
-  type: "relay:phone-secret-save";
-  requestId: string;
-  target: string;
-  value: string;
-} | {
-  type: "approval-trusted-mode-result" | "approval-trusted-mode-commit-result";
-  requestId: string;
-  ok: boolean;
-  bot?: ReturnType<typeof wireBot>;
-  error?: string;
-} | {
-  type: "approval-trusted-mode-confirm-result";
-  requestId: string;
-  ok: boolean;
-  error?: string;
-} | {
-  type: "approval-trusted-mode-activate-result" | "approval-trusted-mode-finalize-result";
-  requestId: string;
-  ok: boolean;
-  error?: string;
-};
-function postDesktopPrivateMessage(message: DesktopPrivateMessage): boolean {
-  if (!utilityParentPort) return false;
-  try {
-    utilityParentPort.postMessage(message);
-    return true;
-  } catch (error) {
-    console.error(`[desktop-sync] could not send private parent message: ${error instanceof Error ? error.message : String(error)}`);
-    return false;
-  }
-}
-function applyDesktopMutationTokenMessage(raw: unknown): boolean {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
-  const message = raw as Record<string, unknown>;
-  if (message.type !== "relay:desktop-mutation-token") return false;
-  if (typeof message.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(message.token)) {
-    throw new Error("invalid desktop mutation capability");
-  }
-  desktopMutationToken = message.token;
-  if (typeof message.companionToken === "string" && /^[A-Za-z0-9_-]{43}$/.test(message.companionToken)) {
-    companionMutationToken = message.companionToken;
-  }
-  return true;
-}
-utilityParentPort?.on("message", (event) => {
-  const message = event?.data;
-  try {
-    if (applyDesktopMutationTokenMessage(message)) return;
-    if (handleDesktopTrustedApprovalMessage(message)) return;
-  } catch (error) {
-    console.error(`[desktop-sync] rejected private parent message: ${error instanceof Error ? error.message : String(error)}`);
-  }
-});
-
 const bus = new EventBus();
 bus.attach(registry.instances());
-let companyRuntimeReady!: () => void;
-const companyRuntimeStarted = new Promise<void>(resolve => { companyRuntimeReady = resolve; });
-/** The enrolled organisation's desktop policy: in memory only, read-only, and
- * inert (null) unless Electron's enrolled parent sends one. */
-const managedPolicy = new ManagedDesktopPolicy({ onChange: () => broadcast({ kind: "config", ...configStatus() }) });
-/** Why the organisation refuses this instance for bots, or undefined. */
-function policyModelRefusal(instance: { instanceId: string; driverKind: string }): string | undefined {
-  const engine = BUILT_IN_DRIVERS.find(driver => driver.driverKind === instance.driverKind)?.metadata.displayName;
-  return managedPolicy.modelRefusal({ driverKind: instance.driverKind, displayName: engine }, managedDesktop.owns(instance.instanceId));
-}
-const managedDesktop = new ManagedDesktopProviders({
-  registry,
-  dataDirectory: DATA_DIR,
-  beforeReplace: stopCompanyInstances,
-  // Ids became stable across re-enrolment; carry old references forward once.
-  migrate: aliases => { store.renameInstances(new Map(aliases.map(({ from, to }) => [from, to]))); },
-  onAvailability: () => broadcast({ kind: "config", ...configStatus() }),
-  afterReplace: ids => {
-    for (const id of providerInstancesChanging) if (managedDesktop.owns(id)) providerInstancesChanging.delete(id);
-    bus.attach(ids.flatMap(id => { const instance = registry.get(id); return instance ? [instance] : []; }));
-    // Existing renderer config events refresh /api/instances as well, so
-    // Company grants and revocations appear without reloading the window.
-    broadcast({ kind: "config", ...configStatus() });
-  },
-});
-utilityParentPort?.on("message", event => {
-  const message = event.data as { type?: unknown; requestId?: unknown; identity?: unknown } | undefined;
-  if (message?.type !== "relay:managed-desktop-identity") return;
-  const requestId = typeof message.requestId === "string" && message.requestId.length <= 100 ? message.requestId : undefined;
-  void companyRuntimeStarted.then(() => managedDesktop.migrateIdentity(message.identity)).then(() => true, () => false).then(ok => {
-    utilityParentPort.postMessage({ type: "relay:managed-desktop-result", requestId, ok });
-  });
-});
-utilityParentPort?.on("message", event => {
-  const message = event.data as { type?: unknown; requestId?: unknown; policy?: unknown } | undefined;
-  if (message?.type !== "relay:managed-desktop-policy") return;
-  const requestId = typeof message.requestId === "string" && message.requestId.length <= 100 ? message.requestId : undefined;
-  let ok = true;
-  try { managedPolicy.apply(message.policy); } catch { ok = false; }
-  utilityParentPort.postMessage({ type: "relay:managed-desktop-result", requestId, ok });
-});
-// The organization library (server/org-library.ts): Electron relays the
-// verified catalog; the runtime swaps it and acknowledges at once, then
-// reconciles and reports on its own. A relay that arrives before the library
-// exists waits for it (the acknowledgement does not).
-let orgLibrary: OrgLibrary | null = null;
-let pendingOrgLibraryRelay: { library: unknown } | null = null;
-utilityParentPort?.on("message", event => {
-  const message = event.data as { type?: unknown; requestId?: unknown; library?: unknown } | undefined;
-  if (message?.type !== "relay:managed-library") return;
-  const requestId = typeof message.requestId === "string" && message.requestId.length <= 100 ? message.requestId : undefined;
-  let ok = true;
-  if (orgLibrary) ok = orgLibrary.applyRelay(message.library ?? null).ok;
-  else pendingOrgLibraryRelay = { library: message.library ?? null };
-  utilityParentPort.postMessage({ type: "relay:managed-desktop-result", requestId, ok });
-});
-// Only Electron owns this port. There is deliberately no HTTP equivalent or
-// config patch for its organization identity, endpoint, or model capability.
-utilityParentPort?.on("message", event => {
-  const message = event.data as { type?: unknown; requestId?: unknown; connection?: unknown } | undefined;
-  if (message?.type !== "relay:managed-desktop") return;
-  const requestId = typeof message.requestId === "string" && message.requestId.length <= 100 ? message.requestId : undefined;
-  void companyRuntimeStarted.then(() => managedDesktop.apply(message.connection)).then(() => {
-    utilityParentPort.postMessage({ type: "relay:managed-desktop-result", requestId, ok: true });
-  }, () => {
-    utilityParentPort.postMessage({ type: "relay:managed-desktop-result", requestId, ok: false, error: "Company connection could not be applied. Reconnect from desktop Settings." });
-  });
-});
-
 // ── peer-agent comms wiring ────────────────────────────────────────────
 // Every mounted proxy receives a fresh, turn-scoped capability for localhost
 // /api/internal calls. Identity, source thread, recursion depth and route
@@ -2067,9 +1926,6 @@ const createGroupTaskRequestSchema = z.object({ title: z.string().optional() });
 // there is exactly one way proxies are located.
 const agentsProxyPath = SPAWNED_PROXIES.agents;
 const phoneProxyPath = SPAWNED_PROXIES.phone;
-// in the packaged app process.execPath is Electron — run the proxy as node
-const AGENTS_NODE_FLAG = { ELECTRON_RUN_AS_NODE: "1" };
-
 /** Drive is a Mercury capability. The harness checks the per-turn connection
  * once so the catalog never advertises tools that cannot run; the BFF checks
  * the signed agent again on every call. */
@@ -2164,7 +2020,6 @@ function agentsIntegration(
     command: process.execPath,
     args: [agentsProxyPath],
     env: {
-      ...AGENTS_NODE_FLAG,
       RELAY_HARNESS_URL: `http://127.0.0.1:${PORT}`,
       RELAY_BOT_ID: botId,
       RELAY_THREAD_ID: threadId,
@@ -2537,7 +2392,6 @@ function phoneIntegration(botId: string, threadId: string, generation: string) {
     openedThreads: 0,
   });
   const env: Record<string, string> = {
-    ...AGENTS_NODE_FLAG,
     RELAY_PHONE_TOKEN: token,
     RELAY_HARNESS_URL: `http://127.0.0.1:${PORT}`,
   };
@@ -2639,14 +2493,9 @@ function askBotAndWait(targetBotId: string, message: string, depth: number, from
 }
 
 // New bots honor setup's saved choice; unconfigured workspaces prefer Claude.
-// While enrolled, a Company model that can run beats a signed-out personal
-// engine, and the organisation's policy is respected; otherwise inert.
 async function defaultSelection() {
   if (hostedModels) return hostedModels.select(cfg.defaultModelSelection);
-  return selectDefaultModelSelection(await registry.describe(), cfg.defaultModelSelection, {
-    company: (instanceId) => managedDesktop.owns(instanceId),
-    refusal: (instance) => policyModelRefusal(instance),
-  });
+  return selectDefaultModelSelection(await registry.describe(), cfg.defaultModelSelection);
 }
 
 function checkedModelSelection(
@@ -2727,7 +2576,7 @@ function checkedModelSelection(
 }
 
 function checkedTaskModelSwitch(current: BotRecord, raw: unknown, updateBotDefault: boolean,
-  resetApprovalToAsk: boolean, requireAvailableModel = false, trusted = false) {
+  resetApprovalToAsk: boolean, requireAvailableModel = false) {
   if (current.approvalGrant) return { ok: false as const, status: 409, error: "Wait for the approval change to finish before switching models" };
   const checked = checkedModelSelection(raw, {
     selection: current.modelSelection, busy: threadBusy(current.id, current.threadId),
@@ -2742,8 +2591,8 @@ function checkedTaskModelSwitch(current: BotRecord, raw: unknown, updateBotDefau
   }
   for (const target of updateBotDefault ? [current, profile] : [current]) {
     const mode = approvalModeFor(target);
-    if (resetApprovalToAsk && mode === "custom" && !trusted) {
-      return { ok: false as const, status: 403, error: "Leaving Custom approval requires confirmation in the packaged desktop app" };
+    if (resetApprovalToAsk && mode === "custom") {
+      return { ok: false as const, status: 403, error: "Leaving Custom approval is not available from this API" };
     }
     if (!resetApprovalToAsk && modelSwitchNeedsAsk(mode,
       registry.cliTarget(target.modelSelection.instanceId)?.driverKind,
@@ -3008,9 +2857,9 @@ const wireTask = (task: TaskRecord): WireTask => {
 
 const wireBot = (bot: BotRecord): WireBot => {
   const { resumeCursors: _resumeCursors, tasks, approvalGrant, lastProfileRequestId: _lastProfileRequestId, lastTighteningRequestId: _lastTighteningRequestId, lastTeamSetupReceipt: _lastTeamSetupReceipt, packageBase: _packageBase, ownerUserId: _ownerUserId, seededSkills: _seededSkills, ...rest } = bot;
-  // An elevated selection is inert until the desktop confirms its exact
-  // private reply. Every ordinary client sees the effective Ask state during
-  // that two-phase window, never a grant that may still roll back.
+  // An elevated selection is inert until its confirmation completes. Every
+  // ordinary client sees the effective Ask state during that two-phase
+  // window, never a grant that may still roll back.
   const visible = approvalGrant && !approvalGrant.threadOnly
     ? { ...rest, approvalMode: "ask" as const, autoApprove: false }
     : rest;
@@ -3018,15 +2867,6 @@ const wireBot = (bot: BotRecord): WireBot => {
   if (RELAY_SHARED_WORKSPACE) Object.assign(relayVisible, { composio: false, connectorTools: undefined });
   return { ...relayVisible, waitingForTeammates: activeCoordinationForThread(bot.threadId) && !threadBusy(bot.id, bot.threadId),
     avatarUrl: visible.avatarUrl ?? null, ...(tasks ? { tasks: tasks.map(wireTask) } : {}) };
-};
-
-/** The correlated private response carries the requested value so Electron
- * can validate it before sending the confirmation that makes it effective. */
-const wireTrustedApprovalBot = (bot: NonNullable<ReturnType<typeof store.bot>>) => {
-  const { resumeCursors: _resumeCursors, tasks, approvalGrant: _approvalGrant, lastProfileRequestId: _lastProfileRequestId, lastTighteningRequestId: _lastTighteningRequestId, lastTeamSetupReceipt: _lastTeamSetupReceipt, packageBase: _packageBase, ownerUserId: _ownerUserId, seededSkills: _seededSkills, ...rest } = bot;
-  const relayVisible = rest;
-  if (RELAY_SHARED_WORKSPACE) Object.assign(relayVisible, { composio: false, connectorTools: undefined });
-  return { ...relayVisible, approvalMode: approvalModeFor(rest), avatarUrl: rest.avatarUrl ?? null, ...(tasks ? { tasks: tasks.map(wireTask) } : {}) };
 };
 
 /** A settings-based preview, not a receipt of a dispatched turn. No
@@ -3233,367 +3073,6 @@ function roomTurnApprovalMode(bot: BotRecord, threadId: string, orchestration?: 
   return approvalModeForTurn(bot, threadId, Boolean(orchestration?.roomHandoffId));
 }
 
-/** Privileged approval-mode transitions are deliberately absent from the
- * loopback HTTP authority model: a bot with shell access can curl that
- * surface itself. Only Electron's private utility-process channel can deliver
- * this message. */
-function handleDesktopTrustedApprovalMessage(raw: unknown): boolean {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
-  const message = raw as Record<string, unknown>;
-  const grantTarget = (bot: BotRecord) => bot.approvalGrant?.threadOnly
-    ? store.projectBotForTask(bot.id, bot.approvalGrant.threadId!) : bot;
-  const grantBusy = (bot: BotRecord) => bot.approvalGrant?.threadOnly
-    ? threadBusy(bot.id, bot.approvalGrant.threadId!) : bot.busy ||
-      Boolean(bot.approvalGrant?.allThreads && store.tasks(bot.id).some(task => threadBusy(bot.id, task.threadId)));
-  const grantSupported = (bot: BotRecord, mode: ApprovalMode) => supportsApprovalMode(
-    grantTarget(bot)?.modelSelection, mode) &&
-    (!bot.approvalGrant?.allThreads || store.tasks(bot.id).every(task => supportsApprovalMode(
-      task.modelSelection ?? bot.modelSelection, mode)));
-  const clearGrant = (bot: BotRecord) => store.patchBot(bot.id, {
-    ...(!bot.approvalGrant?.threadOnly ? { approvalMode: "ask" as const, autoApprove: false } : {}),
-    approvalGrant: undefined,
-  });
-  const threadCanReceiveGrant = (bot: BotRecord): boolean => {
-    const threadId = bot.approvalGrant?.threadId;
-    if (!threadId) return true;
-    const target = store.projectBotForTask(bot.id, threadId);
-    return Boolean(target && !threadBusy(bot.id, threadId) && (bot.approvalGrant?.threadOnly ||
-      registry.cliTarget(target.modelSelection.instanceId)?.driverKind === registry.cliTarget(bot.modelSelection.instanceId)?.driverKind));
-  };
-  if (message.type === "approval-trusted-mode-commit") {
-    const requestId = typeof message.requestId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(message.requestId)
-      ? message.requestId
-      : null;
-    const botId = typeof message.botId === "string" && /^[\w-]{1,128}$/.test(message.botId)
-      ? message.botId
-      : null;
-    const mode = message.mode === "full" || message.mode === "custom" ? message.mode : null;
-    if (!requestId) return true;
-    if (!botId || !mode) return true;
-    const bot = store.bot(botId);
-    if (
-      bot?.approvalGrant?.requestId === requestId &&
-      bot.approvalGrant.mode === mode &&
-      bot.approvalGrant.phase === "committed" &&
-      (bot.approvalGrant.threadOnly || bot.approvalMode === mode) &&
-      !grantBusy(bot) &&
-      threadCanReceiveGrant(bot) &&
-      grantSupported(bot, mode)
-    ) {
-      if (bot.approvalGrant.allThreads && mode === "full") {
-        store.setAllThreadApprovalMode(botId, mode);
-      } else if (bot.approvalGrant.threadId) {
-        store.patchTask(botId, bot.approvalGrant.threadId, { approvalMode: mode, autoApprove: false });
-      }
-      if (bot.approvalGrant) store.patchBot(botId, { approvalGrant: undefined });
-      postDesktopPrivateMessage({ type: "approval-trusted-mode-commit-result", requestId, ok: true, bot: wireBot(store.bot(botId)!) });
-    } else if (bot?.approvalGrant?.requestId === requestId) {
-      clearGrant(bot);
-      postDesktopPrivateMessage({ type: "approval-trusted-mode-commit-result", requestId, ok: false });
-    } else {
-      postDesktopPrivateMessage({ type: "approval-trusted-mode-commit-result", requestId, ok: false });
-    }
-    return true;
-  }
-  if (message.type === "approval-trusted-mode-confirm") {
-    const requestId = typeof message.requestId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(message.requestId)
-      ? message.requestId
-      : null;
-    const botId = typeof message.botId === "string" && /^[\w-]{1,128}$/.test(message.botId)
-      ? message.botId
-      : null;
-    const mode = message.mode === "full" || message.mode === "custom" ? message.mode : null;
-    if (!requestId) return true;
-    const confirm = (ok: boolean, error?: string) => {
-      postDesktopPrivateMessage({
-        type: "approval-trusted-mode-confirm-result",
-        requestId,
-        ok,
-        ...(error ? { error } : {}),
-      });
-    };
-    if (!botId || !mode) {
-      confirm(false, "The approval confirmation was invalid");
-      return true;
-    }
-    const bot = store.bot(botId);
-    if (
-      bot?.approvalGrant?.requestId === requestId &&
-      bot.approvalGrant.mode === mode &&
-      bot.approvalGrant.phase === "prepared" &&
-      (bot.approvalGrant.threadOnly || bot.approvalMode === mode)
-    ) {
-      if (!grantSupported(bot, mode)) {
-        clearGrant(bot);
-        confirm(false, "This provider does not support the selected approval level");
-        return true;
-      }
-      store.patchBot(botId, {
-        approvalGrant: { ...bot.approvalGrant, requestId, mode, phase: "confirmed" },
-      });
-      confirm(true);
-      return true;
-    }
-    // A matching journal whose other fields no longer agree is ambiguous.
-    // Revoke only that request; never clear a newer grant for the same bot.
-    if (bot?.approvalGrant?.requestId === requestId) {
-      clearGrant(bot);
-    }
-    confirm(false, "The approval confirmation no longer matches this bot");
-    return true;
-  }
-  if (message.type === "approval-trusted-mode-activate") {
-    const requestId = typeof message.requestId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(message.requestId)
-      ? message.requestId
-      : null;
-    const botId = typeof message.botId === "string" && /^[\w-]{1,128}$/.test(message.botId)
-      ? message.botId
-      : null;
-    const mode = message.mode === "full" || message.mode === "custom" ? message.mode : null;
-    if (!requestId) return true;
-    const activate = (ok: boolean, error?: string) => {
-      postDesktopPrivateMessage({
-        type: "approval-trusted-mode-activate-result",
-        requestId,
-        ok,
-        ...(error ? { error } : {}),
-      });
-    };
-    if (!botId || !mode) {
-      activate(false, "The approval activation was invalid");
-      return true;
-    }
-    const bot = store.bot(botId);
-    if (
-      bot?.approvalGrant?.requestId === requestId &&
-      bot.approvalGrant.mode === mode &&
-      bot.approvalGrant.phase === "confirmed" &&
-      (bot.approvalGrant.threadOnly || bot.approvalMode === mode)
-    ) {
-      if (grantBusy(bot) || !grantSupported(bot, mode)) {
-        clearGrant(bot);
-        activate(false, grantBusy(bot)
-          ? "Stop this bot's turn before changing its approval level"
-          : "This provider does not support the selected approval level");
-        return true;
-      }
-      // Still inert: Electron must receive this acknowledgement and request
-      // finalization before the durable mode can affect any turn.
-      store.patchBot(botId, { approvalGrant: { ...bot.approvalGrant, requestId, mode, phase: "activated" } });
-      activate(true);
-      return true;
-    }
-    if (bot?.approvalGrant?.requestId === requestId) {
-      clearGrant(bot);
-    }
-    activate(false, "The approval activation no longer matches this bot");
-    return true;
-  }
-  if (message.type === "approval-trusted-mode-finalize") {
-    const requestId = typeof message.requestId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(message.requestId)
-      ? message.requestId
-      : null;
-    const botId = typeof message.botId === "string" && /^[\w-]{1,128}$/.test(message.botId)
-      ? message.botId
-      : null;
-    const mode = message.mode === "full" || message.mode === "custom" ? message.mode : null;
-    if (!requestId) return true;
-    const finalize = (ok: boolean, error?: string) => {
-      postDesktopPrivateMessage({
-        type: "approval-trusted-mode-finalize-result",
-        requestId,
-        ok,
-        ...(error ? { error } : {}),
-      });
-    };
-    if (!botId || !mode) {
-      finalize(false, "The approval finalization was invalid");
-      return true;
-    }
-    const bot = store.bot(botId);
-    if (
-      bot?.approvalGrant?.requestId === requestId &&
-      bot.approvalGrant.mode === mode &&
-      bot.approvalGrant.phase === "activated" &&
-      (bot.approvalGrant.threadOnly || bot.approvalMode === mode) &&
-      !grantBusy(bot) &&
-      threadCanReceiveGrant(bot) &&
-      grantSupported(bot, mode)
-    ) {
-      // Durable but still inert. Electron must observe this exact ACK before
-      // sending the one-way commit release that clears the journal.
-      store.patchBot(botId, { approvalGrant: { ...bot.approvalGrant, requestId, mode, phase: "committed" } });
-      finalize(true);
-      return true;
-    }
-    if (bot?.approvalGrant?.requestId === requestId) {
-      clearGrant(bot);
-    }
-    finalize(false, bot?.busy
-      ? "Stop this bot's turn before changing its approval level"
-      : "The approval finalization no longer matches this bot");
-    return true;
-  }
-  if (message.type !== "approval-trusted-mode-set") return false;
-  const requestId = typeof message.requestId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(message.requestId)
-    ? message.requestId
-    : null;
-  if (!requestId) return true;
-  const respond = (result: { ok: boolean; bot?: ReturnType<typeof wireBot>; error?: string }) => {
-    postDesktopPrivateMessage({
-      type: "approval-trusted-mode-result",
-      requestId,
-      ...result,
-    });
-  };
-  const botId = typeof message.botId === "string" && /^[\w-]{1,128}$/.test(message.botId)
-    ? message.botId
-    : null;
-  if (!botId) {
-    respond({ ok: false, error: "The bot id is invalid" });
-    return true;
-  }
-  const mode = isApprovalMode(message.mode) ? message.mode : null;
-  if (!mode) {
-    respond({ ok: false, error: "The approval mode is invalid" });
-    return true;
-  }
-  const existing = store.bot(botId);
-  if (!existing) {
-    respond({ ok: false, error: "No such bot" });
-    return true;
-  }
-  const currentMode = approvalModeFor(existing);
-  const threadId = message.threadId;
-  if (message.allThreads !== undefined && (typeof message.allThreads !== "boolean" ||
-    (message.allThreads && (threadId !== undefined || message.threadOnly === true ||
-      message.modelSelection !== undefined || message.updateBotDefault !== undefined ||
-      (mode !== "full" && mode !== "ask"))))) {
-    respond({ ok: false, error: "Invalid all-threads approval scope" });
-    return true;
-  }
-  if (message.allThreads === true && mode === "ask") {
-    const updated = store.setAllThreadApprovalMode(botId, "ask")!;
-    void stopBotForEmergencyApprovalDowngrade(botId).then(
-      () => respond({ ok: true, bot: wireBot(store.bot(botId) ?? updated) }),
-      () => respond({ ok: false, error: "Approval was reset to Ask, but an active turn could not be stopped" }),
-    );
-    return true;
-  }
-  if (message.allThreads === true && (existing.approvalGrant || store.tasks(botId).some(task =>
-      threadBusy(botId, task.threadId) || !supportsApprovalMode(
-        task.modelSelection ?? existing.modelSelection, mode)))) {
-    respond({ ok: false, error: "Finish this bot's active turns and approval changes first. Every thread's provider must support Full access." });
-    return true;
-  }
-  if (message.threadOnly !== undefined && typeof message.threadOnly !== "boolean") {
-    respond({ ok: false, error: "Invalid thread approval scope" });
-    return true;
-  }
-  if (message.threadOnly === true) {
-    const target = typeof threadId === "string" ? store.projectBotForTask(botId, threadId) : null;
-    if (!target || message.modelSelection !== undefined || message.updateBotDefault !== undefined) {
-      respond({ ok: false, error: "Choose an existing thread for this approval change" });
-      return true;
-    }
-    // An ambiguous scoped grant may be cleared, but never a different grant.
-    const clearsOwnGrant = mode === "ask" && existing.approvalGrant?.threadOnly && existing.approvalGrant.threadId === threadId;
-    if ((existing.approvalGrant && !clearsOwnGrant) || threadBusy(botId, target.threadId)) {
-      respond({ ok: false, error: "Stop this thread and finish its pending approval change first" });
-      return true;
-    }
-    if (!supportsApprovalMode(target.modelSelection, mode)) {
-      respond({ ok: false, error: "This thread's provider does not support that approval level" });
-      return true;
-    }
-    if (mode === "full" || mode === "custom") {
-      store.patchBot(botId, { approvalGrant: { requestId, mode, phase: "prepared", threadId: target.threadId, threadOnly: true } });
-    } else {
-      if (clearsOwnGrant) clearGrant(existing);
-      store.patchTask(botId, target.threadId, { approvalMode: mode, autoApprove: mode === "auto", alwaysAllow: [] });
-    }
-    respond({ ok: true, bot: wireTrustedApprovalBot(store.bot(botId)!) });
-    return true;
-  }
-  if (message.modelSelection !== undefined) {
-    const target = typeof threadId === "string" ? store.projectBotForTask(botId, threadId) : null;
-    if (mode !== "ask" || !target || typeof message.updateBotDefault !== "boolean") {
-      respond({ ok: false, error: "A confirmed model switch must select a thread and Ask permissions" });
-      return true;
-    }
-    const checked = checkedTaskModelSwitch(target, message.modelSelection, message.updateBotDefault, true, false, true);
-    if (!checked.ok) { respond({ ok: false, error: checked.error }); return true; }
-    try {
-      store.switchTaskModel(botId, threadId as string, checked.selection, message.updateBotDefault, true,
-        hostedModels?.resetTask(target.modelSelection, checked.selection));
-      const fresh = { ...wireBot(store.bot(botId)!), approvalMode: approvalModeFor(store.bot(botId)!) };
-      broadcast({ kind: "bot", bot: fresh });
-      respond({ ok: true, bot: fresh });
-    } catch {
-      respond({ ok: false, error: "The model switch could not be saved. No settings were changed." });
-    }
-    return true;
-  }
-  if (threadId !== undefined) {
-    const target = typeof threadId === "string" && /^[\w-]{1,128}$/.test(threadId)
-      ? store.projectBotForTask(botId, threadId) : null;
-    if (!target || (mode !== "full" && mode !== "custom") || currentMode !== mode || existing.approvalGrant) {
-      respond({ ok: false, error: "Choose this bot's approval level in bot settings before applying it to an existing thread" });
-      return true;
-    }
-    if (threadBusy(botId, threadId as string) ||
-      registry.cliTarget(target.modelSelection.instanceId)?.driverKind !== registry.cliTarget(existing.modelSelection.instanceId)?.driverKind) {
-      respond({ ok: false, error: "Stop this thread and use the bot's provider before applying its approval level" });
-      return true;
-    }
-  }
-  const emergencyDowngrade = existing.busy && isEmergencyApprovalDowngrade(currentMode, mode);
-  const clearsPendingElevation = mode === "ask" && existing.approvalGrant !== undefined;
-  if (existing.busy && !emergencyDowngrade && !clearsPendingElevation) {
-    respond({ ok: false, error: "Stop this bot's turn before changing its approval level" });
-    return true;
-  }
-  if (!supportsApprovalMode(existing.modelSelection, mode)) {
-    respond({
-      ok: false,
-      error: mode === "full"
-        ? "This provider does not support Full access"
-        : "Custom approval settings are available only for Codex bots",
-    });
-    return true;
-  }
-  const updated = store.patchBot(botId, {
-    approvalMode: mode,
-    autoApprove: mode === "auto",
-    approvalGrant: mode === "full" || mode === "custom"
-      ? { requestId, mode, phase: "prepared", ...(typeof threadId === "string" ? { threadId } : {}), ...(message.allThreads === true ? { allThreads: true } : {}) }
-      : undefined,
-  });
-  if (!updated) {
-    respond({ ok: false, error: "No such bot" });
-    return true;
-  }
-  if (emergencyDowngrade) {
-    // A lost Full/Custom reply is ambiguous: Electron compensates with Ask.
-    // Persist that fail-closed state before the first await, then stop the
-    // exact setup/turn that may already hold an elevated per-turn snapshot.
-    // Only answer once the interrupt has been issued, so Electron cannot
-    // advance a newer selection while the old turn is still live.
-    void stopBotForEmergencyApprovalDowngrade(updated.id).then(
-      () => respond({ ok: true, bot: wireBot(store.bot(updated.id) ?? updated) }),
-      (error) => respond({
-        ok: false,
-        error: `Approval was reset to Ask, but the active turn could not be stopped: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      }),
-    );
-    return true;
-  }
-  respond({ ok: true, bot: wireTrustedApprovalBot(updated) });
-  return true;
-}
-
 /** Profile URLs are app-owned references, not merely strings with a trusted
  * prefix. Resolve them before persistence so every accepted avatar can be
  * fetched immediately and a deleted/guessed attachment id cannot become a
@@ -3781,9 +3260,6 @@ function updateChannel(groupId: string, value: unknown): GroupRecord {
 
   const existing = store.group(groupId);
   if (!existing) throw Object.assign(new Error("no such room"), { status: 404 });
-  if (body.memberIds !== undefined && phoneSecretSubmissions.hasGroup(existing.id)) {
-    throw Object.assign(new Error("this channel is securely saving a credential — try again when it finishes"), { status: 409 });
-  }
   if (
     channelTaskBlocked(existing) &&
     (body.memberIds !== undefined || body.defaultResponder !== undefined || body.bulletin !== undefined)
@@ -5153,7 +4629,7 @@ const memoryUpkeep = createMemoryUpkeep({
     const bot = store.bot(botId);
     const instance = bot ? registry.get(bot.modelSelection.instanceId) : undefined;
     // an engine the organisation disallows never receives memory text
-    if (!bot || !instance || policyModelRefusal(instance)) return null;
+    if (!bot || !instance) return null;
     const generate = instance.generateText?.bind(instance);
     return generate ? {
       generateText: async (prompt, options) => {
@@ -7481,7 +6957,7 @@ async function startTurn(
     userMessage?: Message;
     /** Admission must succeed before editing the active transcript branch. */
     editedMessageId?: string;
-    /** The person who sent this, when not the desktop owner. */
+    /** The person who sent this, when not the owner. */
     sender?: ResolvedSender;
     /** Who the usage ledger books this turn to: the sender of the message
      * that starts it, captured when that message was accepted. Absent on
@@ -7605,8 +7081,6 @@ async function startTurn(
       { status: 409 },
     );
   }
-  const policyRefusal = policyModelRefusal(instance);
-  if (policyRefusal) throw Object.assign(new Error(policyRefusal), { status: 409, code: "managed_policy" });
   // Resolve only transport tags from this newly submitted text. The original
   // string remains the durable message. Native-image providers get a
   // path-free prompt and bounded inputs instead of needing a Read tool;
@@ -8280,7 +7754,7 @@ async function startTurn(
         const target = checked.ok ? registry.get(checked.selection.instanceId) : null;
         const refusal = !checked.ok ? checked.error : !target || !target.enabled ? "The backup engine is unavailable."
           : !store.taskByThread(bot.id, threadId)?.cwd ? "This older thread has no pinned working folder. Choose its backup manually."
-          : policyModelRefusal(target) ?? recoveryCapabilityError(
+          : recoveryCapabilityError(
             { driverKind: instance.driverKind, capabilities: instance.adapter.capabilities },
             { driverKind: target.driverKind, capabilities: target.adapter.capabilities });
         if (!refusal && checked.ok && target) {
@@ -8503,7 +7977,7 @@ async function interruptRoutineGroupGoal(
 }
 
 /** Stop work that may have captured Full/Custom before a fail-closed Ask
- * compensation arrived over Electron's private channel. Cancellation flags
+ * compensation arrived over the trusted channel. Cancellation flags
  * are flipped synchronously; the awaited work only drains capabilities and
  * interrupts the already-started provider process. */
 async function stopBotForEmergencyApprovalDowngrade(botId: string): Promise<void> {
@@ -9645,22 +9119,6 @@ if (RELAY_SCRIBE_ENABLED && relayBffCapability && scribeWorkerCapability && RELA
   console.log("[scribe] monitor disabled (RELAY_SCRIBE_ENABLED != 1)");
 }
 
-orgLibrary = new OrgLibrary({
-  dataDir: DATA_DIR,
-  store,
-  routines: routines!,
-  skills: { list: listSkills, stamps: skillPackageStamps, setEnabled: setSkillEnabled, installOrg: installOrgSkill },
-  presets: presetStore,
-  // Runtime → Electron main, which posts the report to Admin. Plain Node
-  // (no parentPort) keeps it in memory only.
-  postState: (message) => utilityParentPort?.postMessage(message),
-});
-{
-  // Set by the port listener above, which TypeScript cannot see run first.
-  const early = pendingOrgLibraryRelay as { library: unknown } | null;
-  if (early) orgLibrary.applyRelay(early.library);
-  pendingOrgLibraryRelay = null;
-}
 // The scheduler receipt and room transcript live in separate durable stores.
 // If the process exited between those two writes, prefer the correlated
 // RoutineRun's terminal truth; an uncorrelated manual goal is simply failed
@@ -9747,40 +9205,32 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
   if (activeGroup) {
     return deletionResponse(409, { error: `stop this bot's work in channel ${activeGroup.group.name} before deleting the bot` });
   }
-  const releasePhoneSecretMutation = claimPhoneSecretBotDeletion(bot.id);
-  if (!releasePhoneSecretMutation) {
-    return deletionResponse(409, { error: "this bot or one of its channels is securely saving a credential" });
+  for (const entry of pendingTeamSetupResumes.values()) {
+    if (entry.request.botId === bot.id) cancelTeamSetupResumesForThread(entry.request.threadId);
   }
-  try {
-    for (const entry of pendingTeamSetupResumes.values()) {
-      if (entry.request.botId === bot.id) cancelTeamSetupResumesForThread(entry.request.threadId);
-    }
-    for (const task of store.tasks(bot.id)) {
-      cancelTeamSetupResumesForThread(task.threadId);
-      revokeInternalCapabilitiesForThread(task.threadId);
-    }
-    await interruptAllDirectThreads(bot.id);
-    for (const task of store.tasks(bot.id)) {
-      purgeTurnAttachmentsForThread(task.threadId);
-      clearTurnDigestState(task.threadId);
-      settleDirectFollowup(directTurnGenerationByThread.get(task.threadId));
-      directTurnGenerationByThread.delete(task.threadId);
-      directTurnBots.delete(task.threadId);
-    }
-    lastReply.delete(bot.threadId);
-    cancelPeerApprovalsFor(bot.id);
-    discardDelegations(commsBus, bot.threadId);
-    computerControl.forget(bot.id);
-    computerControlRevision.delete(bot.id);
-    revalidate();
-    store.deleteBot(bot.id, setupRequest);
-    routines!.disableForBot(bot.id);
-    webhooks.disableForBot(bot.id);
-    calendarCalls!.removeBot(bot.id);
-    return deletionResponse(200, { ok: true });
-  } finally {
-    releasePhoneSecretMutation();
+  for (const task of store.tasks(bot.id)) {
+    cancelTeamSetupResumesForThread(task.threadId);
+    revokeInternalCapabilitiesForThread(task.threadId);
   }
+  await interruptAllDirectThreads(bot.id);
+  for (const task of store.tasks(bot.id)) {
+    purgeTurnAttachmentsForThread(task.threadId);
+    clearTurnDigestState(task.threadId);
+    settleDirectFollowup(directTurnGenerationByThread.get(task.threadId));
+    directTurnGenerationByThread.delete(task.threadId);
+    directTurnBots.delete(task.threadId);
+  }
+  lastReply.delete(bot.threadId);
+  cancelPeerApprovalsFor(bot.id);
+  discardDelegations(commsBus, bot.threadId);
+  computerControl.forget(bot.id);
+  computerControlRevision.delete(bot.id);
+  revalidate();
+  store.deleteBot(bot.id, setupRequest);
+  routines!.disableForBot(bot.id);
+  webhooks.disableForBot(bot.id);
+  calendarCalls!.removeBot(bot.id);
+  return deletionResponse(200, { ok: true });
 }
 
 /** Per-driver capability facts behind engine-switch warnings on proposal
@@ -10059,7 +9509,7 @@ function drainTeamSetupResumes(): void {
 async function resolveAndSendTeamSetup(res: ServerResponse, args: { botId: string; threadId: string; requestId: string; behavior: string }, ownerReview: boolean): Promise<boolean> {
   const card = store.messagesFor(args.threadId).find((item) => item.card?.requestId === args.requestId && item.card.teamSetupRequest)?.card;
   if (!card) return false;
-  if (args.behavior === "allow" && !ownerReview) { json(res, 403, { error: "Approve team setup or deletion from the desktop app or a paired owner device. In a local browser, wait until every bot is idle." }); return true; }
+  if (args.behavior === "allow" && !ownerReview) { json(res, 403, { error: "Approve team setup or deletion from a paired owner device, or from the web app while every bot is idle." }); return true; }
   if (args.behavior === "allow" && !card.answered && !card.dismissed && !card.expired) {
   }
   const resumeGeneration = teamSetupResumeGenerations.get(args.threadId) ?? 0;
@@ -10549,9 +9999,8 @@ async function runGroupMemberTurn(
     onDispatchError?.(`${bot.name}'s provider account is being updated — try again shortly`);
     return true;
   }
-  const roomPolicyRefusal = instance ? policyModelRefusal(instance) : undefined;
-  if (!instance || roomPolicyRefusal) {
-    const message = roomPolicyRefusal ?? `${bot.name}'s model is unavailable`;
+  if (!instance) {
+    const message = `${bot.name}'s model is unavailable`;
     store.appendMessage(threadId, {
       role: "bot",
       kind: "activity",
@@ -11594,7 +11043,7 @@ type StartGroupTurnOptions = {
   /** The message came through the HTTP API with nothing to say a person
    * sent it (see Message.via). */
   via?: "api";
-  /** The person who sent it, when not the desktop owner (see Message.sender). */
+  /** The person who sent it, when not the owner (see Message.sender). */
   sender?: ResolvedSender;
   /** Who the ledger books this room turn's speakers to (see startTurn's `trigger`). */
   trigger?: UsageTrigger;
@@ -11759,7 +11208,7 @@ function startGroupTurn(
   const startTitle = (titleBot: (typeof members)[number]) => {
     const titleInstance = registry.get(titleBot.modelSelection.instanceId);
     // An engine the organisation disallows never receives the text, even for a title.
-    if (titled && snippet && titleText.trim() && llmThreadTitlesEnabled(cfg) && titleInstance?.generateText && !policyModelRefusal(titleInstance)) {
+    if (titled && snippet && titleText.trim() && llmThreadTitlesEnabled(cfg) && titleInstance?.generateText) {
       void generateThreadTitle(titleInstance, titleText)
         .then((title) => {
           if (title) store.retitleGroupTask(group.id, threadId, snippet, title);
@@ -12804,29 +12253,6 @@ type CardResumeEntry = {
   note?: string;
 };
 const pendingCardResumes = new Map<string, CardResumeEntry>();
-const phoneSecretSubmissions = new PhoneSecretSubmissionRegistry();
-
-function claimPhoneSecretBotDeletion(botId: string): (() => void) | null {
-  const scopes = [
-    { botId },
-    ...store.groups
-      .filter((group) => group.memberIds.includes(botId))
-      .map((group) => ({ groupId: group.id })),
-  ];
-  const releases: Array<() => void> = [];
-  for (const scope of scopes) {
-    const release = phoneSecretSubmissions.claimMutation(scope);
-    if (!release) {
-      for (const undo of releases.reverse()) undo();
-      return null;
-    }
-    releases.push(release);
-  }
-  return () => {
-    for (const release of releases.reverse()) release();
-  };
-}
-
 /** A browser-takeover card on the active branch, owned by the requesting bot
  * in a shared channel. */
 function takeoverMessage(botId: string, threadId: string, messageId: string): Message | null {
@@ -13247,8 +12673,6 @@ function configStatus() {
     imageGen: avatarImageStatus(cfg),
     // not a secret — the sidebar shows it
     profile: { name: cfg.profile?.name ?? "", email: cfg.profile?.email ?? "" },
-    // the enrolled organisation's read-only desktop policy; null when not enrolled
-    managedPolicy: managedPolicy.summary(),
     // a Relay Cloud home (cloud-home.ts)
     ...(CLOUD_HOME ? { cloudHome: true } : {}),
     // not a secret — the settings picker shows it; "" = follow the system
@@ -13285,7 +12709,7 @@ function configStatus() {
       hintsSeen: cfg.onboarding?.hintsSeen ?? [],
       ...(cfg.onboarding?.firstTurnAt ? { firstTurnAt: cfg.onboarding.firstTurnAt } : {}),
     },
-    // who may sign in with an emailed code (server/account-signin.ts)
+    // membership allow-list entries for this server
     signIn: { admins: cfg.signIn?.admins ?? [], members: cfg.signIn?.members ?? [] },
     // whether that list decides anything here, or the organisation's Admin does
     membership: workspaceMembership(),
@@ -13340,7 +12764,7 @@ function engineMcpServers(bot: BotRecord, threadId?: string, mailRoutedTurn = fa
       proxyPath: SPAWNED_PROXIES.relayTool,
     });
   }
-  return managedPolicy.filterMcp(bindRelayMcpForBot(bot.relayAgent, {}, relaySpec));
+  return bindRelayMcpForBot(bot.relayAgent, {}, relaySpec);
 }
 
 async function describeInstances() {
@@ -13351,75 +12775,16 @@ async function describeInstances() {
     if (hostedModels) return { ...described, readOnly: true,
       install: undefined, authentication: undefined, cli: undefined, cliCandidates: [],
     };
-    const policyReason = policyModelRefusal(instance);
-    const policy = policyReason ? { policy: { organizationName: managedPolicy.current()!.organizationName, reason: policyReason } } : {};
-    if (managedDesktop.owns(instance.instanceId)) return {
-      ...described, ...policy, readOnly: true, managed: managedDesktop.info(instance.instanceId),
-      install: undefined, authentication: undefined, cli: undefined, cliCandidates: [],
-    };
-    if (entry?.driver !== "claudeAgent") return { ...described, ...policy };
+    if (entry?.driver !== "claudeAgent") return described;
     try {
       const claudeAccount = claudeAccountInfo(instance.instanceId, entry, instance.cli ?? instance.cliDefault ?? "claude");
-      return { ...described, ...policy, claudeAccount, install: { ...instance.install, signInCommand: claudeAccount.signInCommand } };
+      return { ...described, claudeAccount, install: { ...instance.install, signInCommand: claudeAccount.signInCommand } };
     } catch {
       // A malformed saved config remains a repairable shadow, never takes
       // the model picker down or offers a login for the wrong directory.
-      return { ...described, ...policy, install: { ...instance.install, signInCommand: undefined } };
+      return { ...described, install: { ...instance.install, signInCommand: undefined } };
     }
   });
-}
-
-/** Set once graceful shutdown begins: quitting disposes Company instances
- * without writing "connection changed" cards or failing routine runs. */
-let companyShutdown = false;
-/** End only Company conversations before replacing their native instances. */
-async function stopCompanyInstances(ids: string[]) {
-  if (!ids.length) return;
-  if (providerFleetReloading || companyShutdown) {
-    for (const id of ids) { providerAuthSessions.clearInstance(id); bus.detach(id); }
-    return;
-  }
-  const selected = new Set(ids);
-  for (const id of ids) providerInstancesChanging.add(id);
-  const direct = store.bots.flatMap(bot => store.tasks(bot.id)
-    .filter(task => threadBusy(bot.id, task.threadId) && selected.has(botForThread(bot.id, task.threadId)!.modelSelection.instanceId))
-    .map(task => ({ botId: bot.id, threadId: task.threadId, owner: turnResourceOwners.get(task.threadId), generation: directTurnGenerationByThread.get(task.threadId) })));
-  await Promise.all(direct.map(task => interruptDirectThread(task.botId, task.threadId)));
-  for (const { botId, threadId, owner, generation } of direct) {
-    releaseTurnResources(owner);
-    settleDirectFollowup(owner?.generation);
-    // Another member of this cancellation batch can settle slowly while a
-    // completed thread starts a personal turn. Never clear that new owner.
-    if (directTurnGenerationByThread.get(threadId) !== generation) continue;
-    watchdog.settle(threadId); closeOpenApprovals(threadId); directTurnBots.delete(threadId);
-    finalizeDelegationWatch(threadId, false, "", "Company connection changed");
-    routines?.failThread(threadId, "Company connection changed while this thread was running");
-    if (store.taskByThread(botId, threadId)) {
-      store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: "Company connection changed — choose whether to reconnect or use a personal model", ok: false } });
-      store.setTaskActivity(botId, threadId, "idle");
-    }
-  }
-  // Freeze this cancellation batch across interruptTurn's asynchronous yield.
-  // oxlint-disable-next-line unicorn/no-useless-spread
-  for (const [threadId, speaker] of [...groupSpeakers]) {
-    if (groupSpeakers.get(threadId) !== speaker) continue;
-    const bot = store.bot(speaker.botId);
-    if (!bot || !selected.has(bot.modelSelection.instanceId)) continue;
-    const group = store.groupByThread(threadId);
-    const owner = turnResourceOwners.get(threadId);
-    if (group) cancelGroupTurnOperations(group.id, threadId);
-    revokeInternalCapabilitiesForThread(threadId);
-    await runningTurnInstance(bot, threadId)?.adapter.interruptTurn(threadId);
-    const stillOwned = groupSpeakers.get(threadId) === speaker &&
-      turnResourceOwners.get(threadId)?.generation === owner?.generation;
-    releaseTurnResources(owner);
-    if (!stillOwned) continue;
-    watchdog.settle(threadId); closeOpenApprovals(threadId);
-    groupSpeakers.delete(threadId);
-    if (group) store.patchGroup(group.id, { busyBotId: null });
-    store.setActivity(bot.id, "idle");
-  }
-  for (const id of ids) { providerAuthSessions.clearInstance(id); bus.detach(id); }
 }
 
 async function persistProviderInstance(instanceId: string, instances: NonNullable<AppConfig["instances"]>) {
@@ -13461,11 +12826,7 @@ async function reloadProviders() {
   try {
     await registry.disposeAll();
     await registry.load(providerConfigs(), decorateHostedProvider);
-    // Personal providers are usable independently of the optional Company
-    // overlay. Subscribe them before restoring that overlay so a broken or
-    // expired Company runtime cannot leave the rebuilt personal fleet mute.
     bus.attach(registry.instances());
-    await managedDesktop.restore();
   } finally {
     // Settle every exact conversation, not whichever one is selected now.
     // Teardown can swallow terminal events; no task may remain busy forever.
@@ -13518,11 +12879,11 @@ const claudeUpdatesInFlight = new Set<string>();
 // ── HTTP plumbing ─────────────────────────────────────────────────────
 /** The web UI's pages: never framed by another page (a hidden frame could
  * otherwise act on a pair or sign-in page unseen), and they send no Referer.
- * Nothing frames the web UI: the desktop app shows it in its own window. */
+ * Nothing frames the web UI. */
 const PAGE_HEADERS = { "content-security-policy": "frame-ancestors 'none'", "x-frame-options": "DENY", "referrer-policy": "no-referrer" } as const;
 
 /** The built UI, when this process serves it (RELAY_STATIC_DIR: set by the
- * desktop app and by the container image). Public by design: it is the same
+ * container image or a self-hosted deployment). Public by design: it is the same
  * bundle anyone can download, holds no secrets, and a remote browser must be
  * able to load /pair before it has a session. Returns false when there is
  * nothing to serve so the caller can answer 404. */
@@ -13559,7 +12920,7 @@ const workspaceBackupAccess = {
     const current = resolveRequestAuth(req, {
       sessions, cookieName: SESSION_COOKIE, streamPath: "/api/events",
       url: new URL(req.url ?? "/", `http://localhost:${PORT}`),
-      loopbackMutationToken: desktopMutationToken, companionMutationToken, loopbackTrust: LOOPBACK.trust, cliOwnerToken,
+      loopbackTrust: LOOPBACK.trust, cliOwnerToken,
     }).auth;
     return Boolean(current?.scopes.includes("admin") && current.kind === original.kind &&
       (current.kind !== "session" || (original.kind === "session" && current.session.id === original.session.id)));
@@ -13616,8 +12977,6 @@ ROUTES.push(createPortalSessionRoutes({
   sharedWorkspace: () => RELAY_SHARED_WORKSPACE && RELAY_PORTAL_SESSIONS,
     environment: () => environmentDescriptor({
       environmentId: ENVIRONMENT_ID,
-      desktopManaged: DESKTOP_MANAGED,
-      emailSignIn: emailSignIn.enabled(),
       sharedComputers: lendingEnabled(),
     }),
   }));
@@ -13716,10 +13075,7 @@ ROUTES.push(createPortalSessionRoutes({
 // for the process lifetime: the shared-mailbox monitor and Scribe call the
 // BFF's internal routes directly. It is never written back into
 // process.env, which engine driver child processes inherit.
-// Install statuses come from the organization library's own state, never
-// its file, so New bot cannot disagree with it. No organization: none.
-const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
-ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses }));
+ROUTES.push(createBotPresetRoutes({ presets: presetStore }));
 // The bot-memory panel's routes (MEMORY.md, memory/ topics, journal); the
 // store lookups — the 404 precheck and journal thread titles — stay explicit.
 ROUTES.push(createBotMemoryRoutes({
@@ -13783,7 +13139,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     // Hosted workspaces have one sign-in authority. A missing optional layer
     // must not accidentally reactivate legacy email/QR credential minting.
     if (HOSTED_WORKSPACE) {
-      if (method === "POST" && ["/api/auth/pair", "/api/pair", "/api/auth/pairing", "/api/auth/email/start", "/api/auth/email/verify"].includes(path)) {
+      if (method === "POST" && ["/api/auth/pair", "/api/pair", "/api/auth/pairing"].includes(path)) {
         return json(res, 403, { error: "Sign in through the workspace portal." });
       }
       if (workspaceAccess) {
@@ -13792,61 +13148,19 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         return json(res, 503, { error: "Workspace sign-in is unavailable." });
       }
     }
-    // An enrolled organisation that turns remote access off refuses new pairing
-    // codes and new remote sessions. Existing sessions and this app are unchanged.
-    if (method === "POST" && ["/api/auth/pair", "/api/pair", "/api/auth/pairing", "/api/auth/email/start", "/api/auth/email/verify"].includes(path)) {
-      const refusal = managedPolicy.remoteAccessRefusal();
-      if (refusal) return json(res, 403, { error: refusal, code: "managed_policy" });
-    }
     // ── who is asking (server/request-auth.ts) ──────────────────────────
     // Two public routes come first: what this server is, and turning a pairing
     // code into a session. Everything else needs the loopback owner or a
     // paired session with the right scope.
     if (method === "GET" && !path.startsWith("/api/") && !path.startsWith("/.well-known/") && serveStatic(res, path)) return;
     if (method === "GET" && path === "/.well-known/relay/environment") {
-      return json(res, 200, environmentDescriptor({ environmentId: ENVIRONMENT_ID, desktopManaged: DESKTOP_MANAGED, emailSignIn: !HOSTED_WORKSPACE && emailSignIn.enabled(), sharedComputers: lendingEnabled() }));
+      return json(res, 200, environmentDescriptor({ environmentId: ENVIRONMENT_ID, sharedComputers: lendingEnabled() }));
     }
     const domainCheck = /^\/\.well-known\/relay\/domain-check\/([a-f0-9]{64})$/.exec(path);
     if (method === "GET" && domainCheck) {
       res.setHeader("cache-control", "no-store");
       const challenge = customDomainVerifier.challenge(domainCheck[1]);
       return json(res, challenge ? 200 : 404, challenge ?? { error: "No active domain check." });
-    }
-    // Sign in with an emailed code (server/account-signin.ts). Public like
-    // /api/auth/pair, JSON-only for the same reason, and counted against the
-    // same per-source lockout so a code cannot be guessed.
-    if (method === "POST" && (path === "/api/auth/email/start" || path === "/api/auth/email/verify")) {
-      if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) {
-        return json(res, 415, { error: "send the sign-in request as JSON (content-type: application/json)" });
-      }
-      if (!emailSignIn.enabled()) return json(res, 404, { error: "email sign-in is not set up on this server; use a pairing code" });
-      const source = requestSource(req);
-      const allowed = sessions.attemptAllowed(source);
-      if (!allowed.ok) return json(res, 429, { error: `too many failed sign-in attempts from your address; try again in ${Math.ceil(allowed.retryAfterMs / 1000)}s` });
-      const body = await readBody(req);
-      const email = typeof body?.email === "string" ? body.email : "";
-      if (path === "/api/auth/email/start") {
-        const started = await emailSignIn.start(email);
-        if (!started.ok) {
-          if (started.status === 403) sessions.noteFailure(source);
-          return json(res, started.status, { error: started.error });
-        }
-        return json(res, 200, { ok: true });
-      }
-      const code = typeof body?.code === "string" ? body.code : "";
-      const label = typeof body?.label === "string" ? body.label : "";
-      const verified = await emailSignIn.verify(email, code);
-      if (!verified.ok) {
-        if (verified.status === 401 || verified.status === 403) sessions.noteFailure(source);
-        console.warn(`email sign-in refused from ${source}: ${verified.error}`);
-        return json(res, verified.status, { error: verified.error });
-      }
-      sessions.clearFailures(source);
-      const issued = sessions.issue({ label: label.trim() || labelFromUserAgent(req.headers["user-agent"]), scopes: verified.scopes, userId: verified.userId, email: verified.email });
-      const environment = environmentDescriptor({ environmentId: ENVIRONMENT_ID, desktopManaged: DESKTOP_MANAGED, emailSignIn: true, sharedComputers: lendingEnabled() });
-      const secure = requestOrigin(req)?.startsWith("https://") === true;
-      res.setHeader("set-cookie", serializeSessionCookie(SESSION_COOKIE, issued.token, { secure, maxAgeSeconds: cookieMaxAgeSeconds(issued.session) }));
-      return json(res, 200, { session: issued.session, environment });
     }
     // The Admin's signed request for one pairing window on a Cloud home
     // machine. Public like /api/auth/pair, JSON only, and bad signatures
@@ -13892,7 +13206,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         console.warn(`pairing refused from ${requestSource(req)}: ${result.error}`);
         return json(res, result.status, { error: result.error });
       }
-      const environment = environmentDescriptor({ environmentId: ENVIRONMENT_ID, desktopManaged: DESKTOP_MANAGED, emailSignIn: emailSignIn.enabled(), sharedComputers: lendingEnabled() });
+      const environment = environmentDescriptor({ environmentId: ENVIRONMENT_ID, sharedComputers: lendingEnabled() });
       if (wantsCookie) {
         // A browser sign-in replaces this browser's own session here, if it had one, rather than leaving it behind.
         const previous = browser ? sessions.authenticate(parseCookies(req.headers.cookie).get(SESSION_COOKIE)) : null;
@@ -13937,7 +13251,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           createdAt: paired.session.createdAt,
           lastSeenAt: paired.session.lastSeenAt,
         },
-        serverName: environmentDescriptor({ environmentId: ENVIRONMENT_ID, desktopManaged: DESKTOP_MANAGED }).label,
+        serverName: environmentDescriptor({ environmentId: ENVIRONMENT_ID }).label,
       });
     }
     const gate = resolveRequestAuth(req, {
@@ -13945,8 +13259,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       cookieName: SESSION_COOKIE,
       streamPath: "/api/events",
       url,
-      loopbackMutationToken: desktopMutationToken,
-      companionMutationToken,
       features: { sharedComputers: lendingEnabled() },
       loopbackTrust: LOOPBACK.trust,
       cliOwnerToken,
@@ -13965,9 +13277,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
     }
     // Reachability probe, public: the phone races it across a server's
-    // addresses before it has a session, and the tunnel verifier polls it.
-    // A stranger learns only the app name; pid (the desktop boot probe keys
-    // on it) and the static flag stay behind the gate below.
+    // addresses before it has a session. A stranger learns only the app name;
+    // pid and the static flag stay behind the gate below.
     if (method === "GET" && path === "/api/health" && !gate.auth) {
       return json(res, 200, { app: "relay" });
     }
@@ -14076,7 +13387,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       // browser and the iOS app already read. `inviteUrl` is the custom
       // scheme the native companion scanners accept; it carries the
       // credential encoding because those scanners cannot take a typed code.
-      const serverName = environmentDescriptor({ environmentId: ENVIRONMENT_ID, desktopManaged: DESKTOP_MANAGED }).label;
+      const serverName = environmentDescriptor({ environmentId: ENVIRONMENT_ID }).label;
       const invite = base
         ? `relay://pair?address=${encodeURIComponent(base)}&token=${encodeURIComponent(opened.credential)}&name=${encodeURIComponent(serverName)}`
         : null;
@@ -14096,12 +13407,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     if (method === "GET" && path === "/api/auth/pairing") return json(res, 200, { pairings: sessions.openPairings(), publicUrl: publicUrl() });
     // Admin-only via request-auth's default deny. Connecting a domain only
     // changes future pairing links; DNS, proxy setup, webhooks and all existing
-    // sessions remain untouched. The tunnel/deployment URL is kept as fallback.
+    // sessions remain untouched. The deployment URL is kept as fallback.
     if (path === "/api/settings/custom-domain") {
       res.setHeader("cache-control", "no-store");
       if (method === "GET") return json(res, 200, customDomainStatus());
       if (method === "POST" || method === "DELETE") {
-        if (DESKTOP_MANAGED) return json(res, 409, { error: "Custom domains are configured on a self-hosted Relay server, not the desktop companion." });
         if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) {
           return json(res, 415, { error: "content-type must be application/json" });
         }
@@ -14130,24 +13440,17 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const cancelled = sessions.cancelPairing(m[1]);
       return json(res, cancelled ? 200 : 404, cancelled ? { ok: true } : { error: "no such pairing code" });
     }
-    // The desktop's own server always answers its desktop here: lending to the
-    // person's Cloud (docs/cloud-pro.md) needs the lease without the
-    // maintainer flag. It grants nothing by itself; it only keeps local bot
-    // turns and a remote screen action from using the screen at once.
-    if (method === "POST" && path === "/api/desktop/shared-computer-control" && (sharedComputersEnabled(cfg) || DESKTOP_MANAGED)) {
-      if (auth.kind !== "loopback") return json(res, 403, { error: "Local desktop only" });
+    // The local server answers its desktop here: lending to the person's
+    // Cloud (docs/cloud-pro.md) needs the lease. It grants nothing by itself;
+    // it only keeps local bot turns and a remote screen action from using the
+    // screen at once.
+    if (method === "POST" && path === "/api/desktop/shared-computer-control" && sharedComputersEnabled(cfg)) {
+      if (auth.kind !== "loopback") return json(res, 403, { error: "Local access only" });
       const body = await readBody(req, 1024);
-      if (!sharedComputersEnabled(cfg) && !DESKTOP_MANAGED) return json(res, 404, { error: `no route: ${method} ${path}` });
       if (!z.string().uuid().safeParse(body?.id).success || !["acquire", "release", "renew"].includes(body?.action)) return json(res, 400, { error: "Invalid computer lease" });
       if (body.action === "release") sharedComputerControl.release(body.id);
       else if (body.action === "renew") sharedComputerControl.renew(body.id);
-      else {
-        // The desktop's own screen, lent to another computer: the organisation's
-        // "this computer" setting applies here as it does to bot turns.
-        const refusal = managedPolicy.computerRefusal("thisComputer");
-        if (refusal) return json(res, 403, { error: refusal, code: "managed_policy" });
-        sharedComputerControl.acquire(body.id);
-      }
+      else sharedComputerControl.acquire(body.id);
       return json(res, 200, { ok: true });
     }
     // A paired desktop registers only its own outbound connector. A second,
@@ -14202,21 +13505,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     // through a per-process high-entropy test key. The route does not exist
     // unless the launcher explicitly sets that key; production builds never
     // set it.
-    // Isolated fixtures have no Electron parent to relay an organization's
-    // library, so a test relays one here instead. Like the capability route
-    // below, it exists only when the launcher sets its high-entropy key.
-    if (method === "POST" && path === "/api/testing/org-library") {
-      const expected = Buffer.from(process.env.RELAY_TEST_ORG_LIBRARY_KEY ?? "");
-      const header = req.headers["x-relay-test-org-library"];
-      const actual = Buffer.from(Array.isArray(header) ? "" : String(header ?? ""));
-      if (expected.length < 32 || actual.length !== expected.length || !timingSafeEqual(actual, expected) || !orgLibrary) {
-        return json(res, 404, { error: "not found" });
-      }
-      const body = await readBody(req);
-      const applied = orgLibrary.applyRelay(body?.library ?? null);
-      await orgLibrary.settled();
-      return json(res, applied.ok ? 200 : 400, { ...applied, report: orgLibrary.lastReport() });
-    }
     if (method === "POST" && path === "/api/testing/internal-capability") {
       const expected = process.env.RELAY_TEST_INTERNAL_CAPABILITY_KEY ?? "";
       const actual = Array.isArray(req.headers["x-relay-test-capability"])
@@ -17209,12 +16497,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     }
 
     // ── bots ──
-    // Paired sessions are authenticated above. The companion marker may
-    // only narrow behavior (including its capability-free local dev proxy);
-    // it never grants authority or replaces the existing request gate.
+    // Paired sessions are authenticated above. Only sessions narrow behavior
+    // here; the request gate still decides who may reach the route.
     const requirePinnedClientThread = (botId: string, threadId: unknown): void => {
       if (threadId === undefined &&
-        (auth.kind === "session" || req.headers["x-relay-companion"] === "1") &&
+        auth.kind === "session" &&
         store.tasks(botId).length > 1) {
         throw Object.assign(new Error("This bot has more than one thread. Update the Relay app on this device, then choose a thread and try again."), { status: 409 });
       }
@@ -17569,7 +16856,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       const current = resolveRequestAuth(req, {
         sessions, cookieName: SESSION_COOKIE, streamPath: "/api/events", url,
-        loopbackMutationToken: desktopMutationToken, companionMutationToken,
         features: { sharedComputers: lendingEnabled() }, loopbackTrust: LOOPBACK.trust, cliOwnerToken,
       });
       if (!current.auth) return json(res, current.status, { error: current.error });
@@ -17818,58 +17104,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       return json(res, 200, { directory });
     }
-    // ── the organization library (server/org-library.ts) ─────────────────
-    // Admin scope, as import is. With no organization every read answers
-    // {organization: null} and nothing else changes.
-    if (method === "GET" && path === "/api/org-library") {
-      return json(res, 200, orgLibrary?.list() ?? { organization: null, packages: [] });
-    }
-    m = path.match(/^\/api\/org-library\/packages\/([a-f0-9-]{36})$/);
-    if (m && method === "GET") {
-      const outcome = orgLibrary?.preview(m[1]!);
-      if (!outcome) return json(res, 404, { error: "This package is not in your organization's library.", code: "not_listed" });
-      return outcome.ok ? json(res, 200, outcome.value) : json(res, outcome.status, { error: outcome.error, code: outcome.code });
-    }
-    if (method === "POST" && path === "/api/org-library/add") {
-      // One click, no confirmation: the person's click is the decision.
-      const body = await readBody(req);
-      const packageId = typeof body?.packageId === "string" && /^[a-f0-9-]{36}$/.test(body.packageId) ? body.packageId : null;
-      if (!packageId) return json(res, 400, { error: "Choose a package from your organization's library." });
-      if (!orgLibrary) return json(res, 404, { error: "This package is not in your organization's library.", code: "not_listed" });
-      const outcome = orgLibrary.add(packageId, packageImportDeps(await defaultSelection()),
-        auth.kind === "session" ? auth.session.userId : undefined);
-      if (!outcome.ok) return json(res, outcome.status, { error: outcome.error, code: outcome.code });
-      if (outcome.value.alreadyAdded) return json(res, 200, outcome.value);
-      const imported = outcome.value.result;
-      return json(res, 201, {
-        alreadyAdded: false,
-        installId: imported.installId,
-        name: imported.name,
-        section: imported.section,
-        bots: imported.bots.map((bot) => publicBot(store.bot(bot.id) ?? bot)),
-        groups: imported.groups.map((created) => ({ ...publicGroupState(store.group(created.id) ?? created), messages: [] })),
-        routines: imported.routines,
-        offeredSkills: imported.offeredSkills,
-        connections: imported.connections,
-        skipped: imported.skipped,
-        brief: imported.brief,
-        notes: imported.notes,
-        presets: imported.presets ?? [],
-      });
-    }
-    if (method === "GET" && path === "/api/org-library/skills") {
-      const botId = url.searchParams.get("botId") ?? undefined;
-      return json(res, 200, orgLibrary?.offeredSkills(botId) ?? { organization: null, skills: [] });
-    }
-    if (method === "POST" && path === "/api/org-library/skills") {
-      const body = await readBody(req);
-      const parsed = z.object({ botId: z.string().min(1).max(128), installId: z.string().regex(/^[a-f0-9]{32}$/), name: z.string().min(1).max(64) })
-        .safeParse(body);
-      if (!parsed.success) return json(res, 400, { error: "Choose a bot and a skill from your organization's library." });
-      if (!orgLibrary) return json(res, 404, { error: "This package is not in your organization's library.", code: "not_listed" });
-      const outcome = orgLibrary.addOfferedSkill(parsed.data.botId, parsed.data.installId, parsed.data.name);
-      return outcome.ok ? json(res, 201, { skill: outcome.value }) : json(res, outcome.status, { error: outcome.error, code: outcome.code });
-    }
     if (method === "POST" && path === "/api/teams/import") {
       // Import is additive-only. A manifest is untrusted input (catalog,
       // GitHub, a shared file), so it must be structurally unable to reach
@@ -18048,9 +17282,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (channelTaskBlocked(group)) {
         return json(res, 409, { error: "this channel is working or waiting on you — finish that turn first" });
       }
-      if (phoneSecretSubmissions.hasGroup(group.id)) {
-        return json(res, 409, { error: "this channel is securely saving a credential — try again when it finishes" });
-      }
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return json(res, 400, { error: "body must be a JSON object" });
       }
@@ -18070,9 +17301,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const group = store.group(m[1]);
       if (!group) return json(res, 404, { error: "no such channel" });
       if (group.dm) return json(res, 400, { error: "bot-to-bot channels keep one canonical conversation" });
-      if (phoneSecretSubmissions.hasGroup(group.id)) {
-        return json(res, 409, { error: "this channel is securely saving a credential — try again when it finishes" });
-      }
       if (channelTaskSwitchBlocked(group, m[2])) {
         return json(res, 409, { error: "this channel is working or waiting on you in another task" });
       }
@@ -18148,9 +17376,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const group = store.group(m[1]);
       if (!group) return json(res, 404, { error: "no such channel" });
       if (group.dm) return json(res, 400, { error: "bot-to-bot channels keep one canonical conversation" });
-      if (phoneSecretSubmissions.hasThread(m[2])) {
-        return json(res, 409, { error: "this task is securely saving a credential — try again when it finishes" });
-      }
       if (channelTaskBlocked(group)) {
         return json(res, 409, { error: "this channel is working or waiting on you — finish that turn first" });
       }
@@ -18197,9 +17422,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     if (m && method === "DELETE") {
       const group = store.group(m[1]);
       if (!group) return json(res, 404, { error: "no such room" });
-      if (phoneSecretSubmissions.hasGroup(group.id)) {
-        return json(res, 409, { error: "this channel is securely saving a credential — try again when it finishes" });
-      }
       if (groupIsWorking(group)) {
         return json(res, 409, { error: "this channel is working — stop that turn first" });
       }
@@ -18256,11 +17478,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       // script, so its message is stamped rather than trusted as typed —
       // the room's readers, its posting budget and its transcript all look
       // at that stamp — and the send is logged where the operator can see
-      // it. The desktop app never gets here: its owner capability is
-      // checked before this handler runs.
+      // it. A browser request has an origin and is not mistaken for that
+      // local API caller.
       const browserOrigin = typeof req.headers.origin === "string" && req.headers.origin.trim() !== "";
       const via: "api" | undefined =
-        auth.kind === "loopback" && !DESKTOP_MANAGED && !browserOrigin ? "api" : undefined;
+        auth.kind === "loopback" && !browserOrigin ? "api" : undefined;
       if (via) {
         console.warn(`room message from ${requestSource(req)} through the local API (no session, no browser origin) into "${group.name}"`);
       }
@@ -18698,11 +17920,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         return json(res, 400, { error: "preset must be a preset id from New bot" });
       }
       const resolvedPreset = typeof body.preset === "string" ? presetStore.resolve(body.preset) : null;
-      const preset = resolvedPreset && presetOffered(resolvedPreset.row, orgInstallStatuses()) ? resolvedPreset : null;
+      const preset = resolvedPreset && presetOffered(resolvedPreset.row) ? resolvedPreset : null;
       if (body.preset !== undefined && !preset) return json(res, 404, { error: PRESET_UNAVAILABLE_MESSAGE });
       body = { ...body, ...settings, name: settings.name };
       if (settings.approvalMode === "full" || settings.approvalMode === "custom") {
-        return json(res, 403, { error: "This approval level requires the desktop permission flow. Use the bot creation dialog or explicitly choose Ask/Auto for API creation." });
+        return json(res, 403, { error: "This approval level is not available from this API. Use Ask or Auto, or change it from the bot's settings." });
       }
       if (settings.avatarUrl && !storedAvatarExists(settings.avatarUrl)) {
         return json(res, 400, { error: "avatarUrl must reference an existing stored image" });
@@ -18712,7 +17934,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return json(res, 400, { error: "Only a Chief may manage existing additional teams" });
         }
         if (body.acknowledgePeerScope !== true) return json(res, 400, { error: "Confirm additional team access (acknowledgePeerScope)" });
-        if (auth.kind === "loopback" && !DESKTOP_MANAGED && store.bots.some(bot => bot.busy)) {
+        if (auth.kind === "loopback" && store.bots.some(bot => bot.busy)) {
           return json(res, 409, { error: "Stop running bots before granting access to another team" });
         }
       }
@@ -18835,7 +18057,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     if (m && method === "POST") {
       const existing = store.bot(m[1]);
       if (!existing) return json(res, 404, { error: "no such bot" });
-      // Generation is slow and both desktop and companion clients may edit or
+      // Generation is slow and clients may edit or
       // delete this bot while it is in flight. Snapshot the two fields this
       // request owns before the first await so a late result cannot win.
       const initialAvatar = snapshotAvatarGenerationState(existing);
@@ -19162,7 +18384,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         (currentApprovalMode === "custom" && requestedApprovalMode !== "custom");
       if (requiresPrivateApprovalTransition) {
         return json(res, 403, {
-          error: "This approval-level change can only be made from the packaged desktop app",
+          error: "This approval-level change is not available from this API",
         });
       }
       if (normalizedSelection) patch.modelSelection = normalizedSelection;
@@ -19277,18 +18499,17 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       // originless, session-less loopback caller may loosen a bot only
       // while every bot is idle — and is logged when it does — while the
       // served UI (a browser, with its origin) and a paired device keep
-      // working mid-turn as before. A bar, not a wall: the wall is the
-      // desktop capability or a paired session, which is what the refusal
-      // points at.
+      // working mid-turn as before. A bar, not a wall: the wall is a paired
+      // session, which is what the refusal points at.
       const loosened: string[] = [];
       if (Array.isArray(patch.managedSections) && patch.managedSections.some(section => !(existingBot?.managedSections ?? []).includes(section))) {
         loosened.push("managedSections");
       }
       // A shell can forge an Origin header. New cross-team authority may
       // come from local scripts only when all bots are idle; paired owners
-      // and the packaged desktop's private capability can grant it mid-turn.
-      if (loosened.includes("managedSections") && auth.kind === "loopback" && !DESKTOP_MANAGED && store.bots.some(bot => bot.busy)) {
-        return json(res, 409, { error: "Stop running bots before granting access to another team, or use the desktop app or a paired owner session." });
+      // can grant it mid-turn.
+      if (loosened.includes("managedSections") && auth.kind === "loopback" && store.bots.some(bot => bot.busy)) {
+        return json(res, 409, { error: "Stop running bots before granting access to another team, or use a paired owner session." });
       }
       if (body.peers !== undefined && Array.isArray(existingBot?.peers)) {
         const nextPeers = patch.peers;
@@ -19302,10 +18523,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         loosened.push("alwaysAllow");
       }
       const browserOrigin = typeof req.headers.origin === "string" && req.headers.origin.trim() !== "";
-      if (loosened.length && auth.kind === "loopback" && !DESKTOP_MANAGED && !browserOrigin) {
+      if (loosened.length && auth.kind === "loopback" && !browserOrigin) {
         if (store.bots.some((candidate) => candidate.busy)) {
           return json(res, 409, {
-            error: "A bot is working right now, so this change has to come from the desktop app or a paired device. Try again once every bot is idle.",
+            error: "A bot is working right now, so this change has to come from the web app or a paired device. Try again once every bot is idle.",
           });
         }
         console.warn(`bot ${m[1]}: ${loosened.join(", ")} loosened by ${requestSource(req)} through the local API with no paired session`);
@@ -20005,7 +19226,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               // a request that proves a person (a paired session, or the
               // desktop's owner capability, which every mutation there has
               // already shown) clears the mark.
-              if (auth.kind === "session" || DESKTOP_MANAGED) clearUnattended(threadId);
+              if (auth.kind === "session") clearUnattended(threadId);
               const message = store.appendMessage(threadId, {
                 role: "user",
                 kind: "text",
@@ -20099,7 +19320,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           steered === "indeterminate" && current) &&
         store.taskByThread(bot.id, bot.threadId)
       ) {
-        if (auth.kind === "session" || DESKTOP_MANAGED) clearUnattended(bot.threadId);
+        if (auth.kind === "session") clearUnattended(bot.threadId);
         const messages = held.items.map((item) => store.appendMessage(bot.threadId, {
           role: "user",
           kind: "text",
@@ -20182,17 +19403,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       // never both get past this check: startTurn flips busy before the
       // next request is handled
       if (threadBusy(bot.id, bot.threadId)) return json(res, 409, { error: "the thread is working — stop it before editing" });
-      if (phoneSecretSubmissions.hasThread(bot.threadId)) {
-        return json(res, 409, { error: "this task is securely saving a credential — try again when it finishes" });
-      }
       if (!registry.get(bot.modelSelection.instanceId)) {
         return json(res, 409, {
           error: `provider instance "${bot.modelSelection.instanceId}" is unavailable — pick another model in settings`,
         });
       }
-      const rerunInstance = registry.get(bot.modelSelection.instanceId)!;
-      const rerunRefusal = policyModelRefusal(rerunInstance);
-      if (rerunRefusal) return json(res, 409, { error: rerunRefusal });
       // startTurn admits the rerun before branching. A shared-resource or
       // concurrency-limit refusal must leave the original transcript intact.
       const replyTo = source.replyToId ? resolveReplyTarget(bot.threadId, source.replyToId) : undefined;
@@ -20212,9 +19427,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const notYours = cloudThreadRefusal(auth, bot.threadId);
       if (notYours) return json(res, 403, { error: notYours });
       if (threadBusy(bot.id, bot.threadId)) return json(res, 409, { error: "the thread is working — stop it before switching versions" });
-      if (phoneSecretSubmissions.hasThread(bot.threadId)) {
-        return json(res, 409, { error: "this task is securely saving a credential — try again when it finishes" });
-      }
       const leaf = store.setActiveLeaf(bot.threadId, String(body.messageId ?? ""));
       if (!leaf) return json(res, 404, { error: "no such message" });
       // provider sessions still hold the other branch — next turn replays
@@ -20238,7 +19450,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       return await answeringCardAs(auth, bot.threadId, String(body.requestId), async () => {
         if (await resolveAndSendTeamSetup(res, {
           botId: bot.id, threadId: bot.threadId, requestId: String(body.requestId), behavior,
-        }, auth.kind === "loopback" ? DESKTOP_MANAGED || Boolean(req.headers.origin) && !store.bots.some((bot) => bot.busy || activeGroupTurnForBot(bot.id)) : auth.scopes.includes("admin"))) return;
+        }, auth.kind === "loopback" ? Boolean(req.headers.origin) && !store.bots.some((bot) => bot.busy || activeGroupTurnForBot(bot.id)) : auth.scopes.includes("admin"))) return;
         if (resolveAndSendRoutine(res, {
           botId: bot.id,
           botName: bot.name,
@@ -20381,7 +19593,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           const setupBotId = setupCard.from?.botId ?? store.botByThread(threadId)?.id;
           if (!setupBotId) return json(res, 400, { error: "This team setup has no valid owner" });
           if (await resolveAndSendTeamSetup(res, { botId: setupBotId, threadId, requestId, behavior },
-            auth.kind === "loopback" ? DESKTOP_MANAGED || Boolean(req.headers.origin) && !store.bots.some((bot) => bot.busy || activeGroupTurnForBot(bot.id)) : auth.scopes.includes("admin"))) return;
+            auth.kind === "loopback" ? Boolean(req.headers.origin) && !store.bots.some((bot) => bot.busy || activeGroupTurnForBot(bot.id)) : auth.scopes.includes("admin"))) return;
         }
         const profileCard = store.messagesFor(threadId).find(
           (message) => message.card?.requestId === requestId && message.card.profileRequest,
@@ -20592,9 +19804,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return json(res, 400, { error: "This provider does not support Full access" });
         }
       }
-      if (phoneSecretSubmissions.hasBot(bot.id)) {
-        return json(res, 409, { error: "this bot is securely saving a credential — try again when it finishes" });
-      }
       if (body.projectId !== undefined && (typeof body.projectId !== "string" || !store.project(bot.id, body.projectId))) {
         return json(res, 400, { error: "projectId must belong to this bot" });
       }
@@ -20610,9 +19819,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     if (m && method === "POST") {
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
-      if (phoneSecretSubmissions.hasBot(bot.id)) {
-        return json(res, 409, { error: "this bot is securely saving a credential — try again when it finishes" });
-      }
       // Navigation only: execution owns its thread, never this selected id.
       const requestedMessages = url.searchParams.get("messages");
       const switchLimit = pageSize(requestedMessages);
@@ -20697,16 +19903,16 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (body.approvalMode !== undefined || body.autoApprove !== undefined) {
         if (body.autoApprove !== undefined && typeof body.autoApprove !== "boolean") return json(res, 400, { error: "autoApprove must be a boolean" });
         const mode = body.approvalMode ?? (body.autoApprove ? "auto" : "ask");
-        // Elevated modes still require the trusted desktop transition. A
-        // thread settings PATCH cannot manufacture that grant.
-        if (mode !== "ask" && mode !== "auto" && mode !== "edits") return json(res, 403, { error: "Full and Custom access require trusted desktop confirmation" });
-        if (approvalModeFor(current) === "custom") return json(res, 403, { error: "Leaving Custom approval requires confirmation in the packaged desktop app" });
+        // Elevated modes require the trusted transition, which a thread
+        // settings PATCH cannot manufacture.
+        if (mode !== "ask" && mode !== "auto" && mode !== "edits") return json(res, 403, { error: "Full and Custom access are not available from this API" });
+        if (approvalModeFor(current) === "custom") return json(res, 403, { error: "Leaving Custom approval is not available from this API" });
         if (!supportsApprovalMode(patch.modelSelection ?? current.modelSelection, mode)) {
           return json(res, 400, { error: "This provider does not support the selected approval level" });
         }
         if (threadBusy(current.id, current.threadId)) return json(res, 409, { error: "stop this thread before changing its approval mode" });
         if (current.approvalGrant) return json(res, 409, { error: "the bot's approval mode is still being confirmed" });
-        if (mode === "auto" && approvalModeFor(current) !== "auto" && auth.kind === "loopback" && !DESKTOP_MANAGED && !req.headers.origin && store.bots.some((bot) => bot.busy)) {
+        if (mode === "auto" && approvalModeFor(current) !== "auto" && auth.kind === "loopback" && !req.headers.origin && store.bots.some((bot) => bot.busy)) {
           return json(res, 409, { error: "Change approval mode from the app or a paired device while bots are working." });
         }
         patch.approvalMode = mode;
@@ -20733,9 +19939,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       const notYours = cloudThreadRefusal(auth, m[2]);
       if (notYours) return json(res, 403, { error: notYours });
-      if (phoneSecretSubmissions.hasThread(m[2])) {
-        return json(res, 409, { error: "this task is securely saving a credential — try again when it finishes" });
-      }
       if (threadBusy(bot.id, m[2]) || routines!.isActiveThread(m[2])) {
         return json(res, 409, { error: "this task is running — stop it first" });
       }
@@ -20949,9 +20152,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         instances: auth.scopes.includes("admin") ? instances : clientModelInstances(instances),
       });
     }
-    const companyMutation = /^\/api\/instances\/(company\.[\w.-]+)(?:\/|$)/.exec(path);
     if (hostedModels && path.startsWith("/api/instances/") && method !== "GET") return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
-    if (companyMutation && method !== "GET") return json(res, 403, { error: "Company accounts are read-only here. Manage this connection in desktop Settings." });
 
     const instanceIconPatch = /^\/api\/instances\/([\w.-]+)\/icon$/.exec(path);
     if (method === "PATCH" && instanceIconPatch) {
@@ -21261,8 +20462,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (!checked.ok) return json(res, checked.status, { error: checked.error });
         const target = registry.get(checked.selection.instanceId)!;
         if (!target.enabled) return json(res, 400, { error: "Enable the backup engine before selecting it for recovery." });
-        const refusal = policyModelRefusal(target);
-        if (refusal) return json(res, 403, { error: refusal, code: "managed_policy" });
         patch.automaticRecovery.backup = checked.selection;
       }
       if (!Object.keys(patch).length) return json(res, 400, { error: "nothing to save" });
@@ -21282,30 +20481,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return json(res, 400, { error: "Jev rejected this key. Check it at typesafe.ai and paste it again.", code: "decider_rejected" });
         }
       }
-      const externalSecretStorage = url.searchParams.get("secretStorage") === "external";
-      if (externalSecretStorage) {
-        // The packaged Electron caller commits supplied credentials to the
-        // OS-encrypted store before entering this route. Persist every
-        // non-secret sibling in the same request, but replace each supplied
-        // credential with an empty tombstone so an older plaintext value can
-        // never survive the merge in config.json.
-        const persisted = structuredClone(patch);
-        if (persisted.xai?.key !== undefined) persisted.xai.key = "";
-        if (persisted.opencodeGo?.apiKey !== undefined) persisted.opencodeGo.apiKey = "";
-        if (persisted.decider?.key !== undefined) persisted.decider.key = "";
-        if (persisted.imageGen?.key !== undefined) persisted.imageGen.key = "";
-        if (persisted.imageGen?.customApiKey !== undefined) persisted.imageGen.customApiKey = "";
-        saveConfig(persisted);
-        syncCredentialEnv(patch);
-        Object.assign(cfg, loadConfig());
-      } else {
-        saveConfig(patch);
-        // loadConfig prefers env over the file for credentials, so the env
-        // must follow the save — otherwise the value injected at boot would
-        // shadow the new key until the next launch
-        syncCredentialEnv(patch);
-        Object.assign(cfg, loadConfig());
-      }
+      saveConfig(patch);
+      // loadConfig prefers env over the file for credentials, so the env
+      // must follow the save — otherwise the value injected at boot would
+      // shadow the new key until the next launch
+      syncCredentialEnv(patch);
+      Object.assign(cfg, loadConfig());
       if (patch.signIn !== undefined) sessions.revalidateEmailSessions();
       if (!lendingEnabled()) {
         sharedComputers.close();
@@ -21546,7 +20727,6 @@ restoreAsideMessages(store);
 restoreChannelMessages();
 
 server.listen(PORT, "127.0.0.1", () => {
-  companyRuntimeReady();
   console.log(`relay server on http://127.0.0.1:${PORT}`);
   followupsReady = true;
   drainQueuedSends();
@@ -21644,26 +20824,10 @@ server.listen(PORT, "127.0.0.1", () => {
   setInterval(expireDelegationsNow, DELEGATION_SWEEP_MS).unref();
 });
 
-// A second listener for `relay serve --tunnel` (server/tunnel.ts): the
-// connector gateway on this machine forwards public traffic to this IPC path.
-// Nothing changes about the loopback bind above. Requests arriving here have
-// no peer address, which request-auth treats as "through a proxy": a session
-// is required, never loopback trust, whatever headers the request carries.
-const TUNNEL_SOCKET = process.env.RELAY_TUNNEL_SOCKET?.trim() || null;
-let tunnelListener: ReturnType<typeof createServer> | null = null;
-if (TUNNEL_SOCKET) {
-  if (process.platform !== "win32") rmSync(TUNNEL_SOCKET, { force: true });
-  tunnelListener = createServer(handleRequest);
-  tunnelListener.listen(TUNNEL_SOCKET, () => {
-    console.log(`relay tunnel listener on ${TUNNEL_SOCKET}`);
-  });
-}
-
 const gracefulShutdown = createGracefulShutdown({
   cleanup: [
     () => {
       followupsReady = false;
-      companyShutdown = true;
       if (workspaceAccessTimer) clearInterval(workspaceAccessTimer);
       // Child MCP processes and the HTTP listener can remain alive while the
       // asynchronous shutdown jobs drain. Invalidate their turn bearers before
@@ -21679,9 +20843,8 @@ const gracefulShutdown = createGracefulShutdown({
       calendarCalls?.stop();
       memoryUpkeep.stop();
       webhookIngress?.server.close();
-      tunnelListener?.close();
     },
-    async () => { await managedDesktop.close(); await registry.disposeAll(); },
+    async () => { await registry.disposeAll(); },
     () => flushAllProfileHistory(),
     () => flushAllMemoryJournals(),
     () => flushUsageLedger(DATA_DIR),

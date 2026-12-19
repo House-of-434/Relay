@@ -21,12 +21,11 @@ const token = `relay_workspace_${"a".repeat(43)}`;
 const env = () => ({ RELAY_ADMIN_URL: "https://admin.example.test", RELAY_PUBLIC_URL: "https://fixture.example.test", RELAY_ADMIN_WORKSPACE: "fixture", RELAY_ADMIN_MEMBERSHIP: "portal",
   RELAY_HOSTED_MODEL_TOKEN: token, RELAY_HOSTED_MODELS: JSON.stringify({ anthropic: ["claude-fixture"], openai: ["gpt-fixture"], openrouter: ["provider/fixture"] }) });
 
-it("requires an explicit complete hosted policy and leaves normal desktops alone", () => {
+it("requires an explicit complete hosted policy and leaves ordinary servers alone", () => {
   expect(hostedModelPolicy(directory(), {})).toBeNull();
   expect(hostedModelPolicy(directory(), { RELAY_ADMIN_URL: "https://admin.example.test" })).toBeNull();
   for (const invalid of [ { ...env(), RELAY_ADMIN_MEMBERSHIP: "local" }, { ...env(), RELAY_HOSTED_MODEL_TOKEN: "secret" },
-    { ...env(), RELAY_ADMIN_URL: "http://admin.example.test" }, { ...env(), RELAY_DESKTOP_PARENT: "1" },
-    { ...env(), RELAY_HOSTED_MODELS: "{}" } ]) expect(() => hostedModelPolicy(directory(), invalid)).toThrow();
+    { ...env(), RELAY_ADMIN_URL: "http://admin.example.test" }, { ...env(), RELAY_HOSTED_MODELS: "{}" } ]) expect(() => hostedModelPolicy(directory(), invalid)).toThrow();
 });
 
 it("preserves allowed choices, normalizes legacy routes, and replaces only unassigned choices", () => {

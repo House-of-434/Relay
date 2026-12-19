@@ -139,7 +139,7 @@ describe("preset store", () => {
     })]);
     const [first] = app.presetStore.list();
     // Preset rows never make the importer answer "already added" (that is
-    // org-library.ts's index): a retry after the app stopped before its index
+    // stored index): a retry after the app stopped before its index
     // was written, or a removed team added again, refreshes the same rows.
     const again = app.importer.importPackageDocument(document, { trust: "org", mode: "add", org }, app.deps);
     if (again.alreadyAdded) throw new Error("unexpected");

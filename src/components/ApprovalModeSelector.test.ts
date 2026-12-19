@@ -105,7 +105,7 @@ describe("approval mode selector", () => {
     expect(approvalModeOptionsFor("customAgent").map((option) => option.mode)).toEqual(["ask", "auto"]);
   });
 
-  it("hides trusted modes when the packaged desktop bridge is unavailable", () => {
+  it("hides trusted modes when they are unavailable", () => {
     expect(approvalModeOptionsFor("codex", false).map((option) => option.mode)).toEqual([
       "ask",
       "auto",
@@ -125,7 +125,7 @@ describe("approval mode selector", () => {
     expect(settings).toMatch(/<span class="truncate">Full access<\/span>/);
   });
 
-  it("locks an existing Custom bot to the local packaged desktop", () => {
+  it("locks an existing Custom bot when trusted modes are unavailable", () => {
     expect(approvalModeSelectionRequiresLocalDesktop("custom", false)).toBe(true);
     expect(approvalModeSelectionRequiresLocalDesktop("ask", false)).toBe(false);
     expect(approvalModeSelectionRequiresLocalDesktop("custom", true)).toBe(false);

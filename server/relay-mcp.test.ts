@@ -81,7 +81,6 @@ describe("Relay tool proxy spec", () => {
       command: process.execPath,
       args: [PROXY_PATH],
       env: {
-        ELECTRON_RUN_AS_NODE: "1",
         [RELAY_TOOL_PROXY_MARKER]: "1",
         RELAY_HARNESS_URL: "http://127.0.0.1:8799",
         RELAY_TOOL_URL: "http://127.0.0.1:8787",

@@ -157,7 +157,7 @@ export interface Message {
   /** a user message that arrived through the server's API, not typed here */
   via?: "api";
   /** Server-resolved sender attribution (multi-person workspaces). Read-only:
-   * the server authenticates per person; absent = desktop owner or legacy. */
+   * the server authenticates per person; absent = owner or legacy. */
   sender?: import("../../shared/wire").WireMessage["sender"];
   /** Server-proven originating user message. Absent means do not infer ownership. */
   requestMessageId?: string;
@@ -606,22 +606,10 @@ export interface ConfigStatus {
   /** First-run progress: whether the welcome tour was finished and which
    * one-time hints were dismissed. Server-owned so it follows the workspace. */
   onboarding?: OnboardingStatus;
-  /** The enrolled organisation's read-only desktop policy; null when this
-   * desktop is not enrolled or its Admin sends no policy. */
-  managedPolicy?: ManagedPolicySummary | null;
   /** This server is a Relay Cloud home (server/cloud-home.ts). */
   cloudHome?: boolean;
   /** Relay shared workspace: bots/models are centrally configured by the team. */
   sharedWorkspace?: boolean;
-}
-
-export interface ManagedPolicySummary {
-  organizationName: string;
-  version: number;
-  companyModelsOnly: boolean;
-  allowedEngines: "all" | string[];
-  mcp: { allowCustom: boolean; allowlist: string[] };
-  remoteAccess: boolean;
 }
 
 // Every section the server's config frame carries. A section left out here
@@ -630,7 +618,7 @@ export interface ManagedPolicySummary {
 // Settings shows (a saved key's Test button used to vanish that way).
 export type ConfigStatusFrame = Pick<
   ConfigStatus,
-  "xai" | "mistral" | "anthropic" | "openaiCompat" | "fleet" | "rooms" | "threads" | "automaticRecovery" | "opencodeGo" | "decider" | "imageGen" | "profile" | "language" | "features" | "onboarding" | "edition" | "budgets" | "billing" | "managedPolicy" | "cloudHome" | "sharedWorkspace"
+  "xai" | "mistral" | "anthropic" | "openaiCompat" | "fleet" | "rooms" | "threads" | "automaticRecovery" | "opencodeGo" | "decider" | "imageGen" | "profile" | "language" | "features" | "onboarding" | "edition" | "budgets" | "billing" | "cloudHome" | "sharedWorkspace"
 >;
 
 export function configStatusFromFrame(frame: ConfigStatusFrame): ConfigStatus {
@@ -653,7 +641,6 @@ export function configStatusFromFrame(frame: ConfigStatusFrame): ConfigStatus {
     edition: frame.edition,
     budgets: frame.budgets,
     billing: frame.billing,
-    managedPolicy: frame.managedPolicy,
     ...(frame.cloudHome ? { cloudHome: true } : {}),
     ...(frame.sharedWorkspace ? { sharedWorkspace: true } : {}),
   };
@@ -680,12 +667,8 @@ export interface InstanceInfo {
   /** Optional presentation override belonging to this instance, independent
    * of the driver that runs it. */
   icon?: import("../../shared/provider-icon").ProviderIcon;
-  /** Company instances are owned by the desktop parent, never editable here. */
+  /** Server-managed provider instances are not editable here. */
   readOnly?: boolean;
-  managed?: { organizationId: string; organizationName: string };
-  /** The enrolled organisation's desktop policy does not allow bots to run on
-   * this instance: shown, but disabled, with the server's reason. */
-  policy?: { organizationName: string; reason: string };
   snapshot: {
     state: "available" | "unavailable";
     reason?: string;
@@ -2267,128 +2250,45 @@ export async function api<T = any>(path: string, init?: RequestInit & { timeoutM
   return body;
 }
 
-type TrustedApprovalBridge = {
-  setMode(
-    botId: string,
-    mode: ApprovalMode,
-    options?: { threadId?: string; threadOnly?: boolean; allThreads?: boolean },
-  ): Promise<BotAnnouncement>;
-};
-
-/** Composer changes use the same private bridge as bot settings, but never
- * change profile defaults. Confirmation is UI state, never an HTTP credential. */
+/** Composer changes update a thread's approval level without touching profile defaults.
+ * Confirmation is UI state, never an HTTP credential. */
 export async function persistTaskApproval(
   botId: string, threadId: string, patch: TaskUpdatePatch,
-  bridge: TrustedApprovalBridge | undefined,
   request: (path: string, init?: RequestInit) => Promise<{ bot: BotAnnouncement }> = api,
 ): Promise<BotAnnouncement> {
   const { approvalMode, autoApprove, confirmFullAccess, ...ordinary } = patch;
   const mode = approvalMode ?? (autoApprove === undefined ? undefined : autoApprove ? "auto" : "ask");
   if (mode === "full" && confirmFullAccess !== true) throw new Error("Confirm Full access for this thread first");
-  if ((mode === "full" || mode === "custom") && !bridge) throw new Error("This approval change requires the packaged desktop app");
-  if (mode && bridge) {
-    if (Object.keys(ordinary).length) await request(`/api/bots/${botId}/tasks/${threadId}`, { method: "PATCH", body: JSON.stringify(ordinary) });
-    return bridge.setMode(botId, mode, { threadId, threadOnly: true });
-  }
+  if (mode === "full" || mode === "custom") throw new Error("This approval change is not available in this build");
   const result = await request(`/api/bots/${botId}/tasks/${threadId}`, { method: "PATCH", body: JSON.stringify({ ...ordinary, approvalMode, autoApprove }) });
   return result.bot;
 }
 
-/** Persist one coalesced bot edit without ever putting Full/Custom authority
- * on the bot-accessible HTTP surface. Entering a trusted mode writes ordinary
- * fields first, then grants authority. Leaving Custom reverses that order so a
- * coalesced provider switch is validated after the bot is back in Ask/Auto.
- * Exported for a small ordering/security contract test. */
+/** Persist one coalesced bot edit through the ordinary HTTP API. */
 export async function persistBotUpdate(
   botId: string,
   patch: BotUpdatePatch,
   signal: AbortSignal,
   request: (path: string, init?: RequestInit) => Promise<{ bot: BotAnnouncement }> = api,
-  trustedApprovals: TrustedApprovalBridge | undefined = undefined,
-  currentBot?: BotAnnouncement,
 ): Promise<BotAnnouncement> {
   const {
     approvalMode,
-    confirmFullAccess,
-    applyToAllThreads,
+    confirmFullAccess: _confirmFullAccess,
+    applyToAllThreads: _applyToAllThreads,
     ...ordinaryPatch
   } = patch;
-  const trustedMode = approvalMode === "full" || approvalMode === "custom"
-    ? approvalMode
-    : null;
-  const leavesCustom = approvalMode !== undefined &&
-    approvalModeFor(currentBot ?? {}) === "custom" &&
-    approvalMode !== "custom";
-
-  if (!trustedMode && !leavesCustom) {
-    const result = await request(`/api/bots/${botId}`, {
-      method: "PATCH",
-      // The Full confirmation is renderer-local and has already been removed
-      // above, including when a rapid later Ask/Auto choice was coalesced.
-      body: JSON.stringify(
-        approvalMode === undefined ? ordinaryPatch : { ...ordinaryPatch, approvalMode },
-      ),
-      signal,
-    });
-    return result.bot;
+  if (approvalMode === "full" || approvalMode === "custom") {
+    throw new Error("This approval-level change is not available in this build");
   }
-
-  if (approvalMode === "full" && confirmFullAccess !== true) {
-    throw new Error("Confirm the Full access warning before enabling it");
-  }
-  if (!trustedApprovals || approvalMode === undefined) {
-    throw new Error("This approval-level change requires the packaged desktop app");
-  }
-
-  const trustedOptions = applyToAllThreads ? { allThreads: true } : {};
-
-  const rejectCancelledTrustedGrant = async () => {
-    if (!signal.aborted) return;
-    // IPC cannot cancel a grant that already reached the embedded server. If
-    // a newer selection or an unmount aborted this operation while
-    // Full/Custom was in flight, revoke it through the same private channel
-    // before reporting cancellation. The server permits this one fail-closed
-    // downgrade even if a turn happened to start in the response gap.
-    if (approvalMode === "full" || approvalMode === "custom") {
-      try {
-        await trustedApprovals.setMode(botId, "ask", applyToAllThreads ? { allThreads: true } : {});
-      } catch (error) {
-        throw new Error(
-          `The cancelled ${approvalMode === "full" ? "Full access" : "Custom approval"} grant could not be revoked: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
-      }
-    }
-    throw new DOMException("The bot update was cancelled", "AbortError");
-  };
-
-  if (leavesCustom) {
-    const modeBot = await trustedApprovals.setMode(botId, approvalMode, trustedOptions);
-    await rejectCancelledTrustedGrant();
-    if (Object.keys(ordinaryPatch).length === 0) return modeBot;
-    const result = await request(`/api/bots/${botId}`, {
-      method: "PATCH",
-      body: JSON.stringify(ordinaryPatch),
-      signal,
-    });
-    return result.bot;
-  }
-
-  if (Object.keys(ordinaryPatch).length > 0) {
-    await request(`/api/bots/${botId}`, {
-      method: "PATCH",
-      // Local-computer + Auto consent remains relevant when the approval
-      // transition itself uses the private channel (for example, a coalesced
-      // Auto -> Full edit). The HTTP computer update must retain that proof.
-      body: JSON.stringify(ordinaryPatch),
-      signal,
-    });
-  }
-  if (signal.aborted) throw new DOMException("The bot update was cancelled", "AbortError");
-  const modeBot = await trustedApprovals.setMode(botId, approvalMode, trustedOptions);
-  await rejectCancelledTrustedGrant();
-  return modeBot;
+  const result = await request(`/api/bots/${botId}`, {
+    method: "PATCH",
+    // The Full confirmation is renderer-local and is never sent over HTTP.
+    body: JSON.stringify(
+      approvalMode === undefined ? ordinaryPatch : { ...ordinaryPatch, approvalMode },
+    ),
+    signal,
+  });
+  return result.bot;
 }
 
 /** Bot removal is intentionally non-optimistic. The server first removes any
@@ -2570,8 +2470,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const botPatchQueue = useMemo(
     () =>
       createBotPatchQueue({
-        send: (botId, patch, signal, currentBot) =>
-          persistBotUpdate(botId, patch, signal, api, undefined, currentBot),
+        send: (botId, patch, signal) =>
+          persistBotUpdate(botId, patch, signal, api),
         reconcile: async (botId, signal) => {
           const result: { bots: BotAnnouncement[] } = await api(`/api/bots?messages=${MESSAGE_PAGE_SIZE}`, { signal });
           return result.bots.find((candidate) => candidate.id === botId) ?? null;
@@ -2650,7 +2550,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ? [...taskWrites.values()].filter((write) => write.botId === botId) : [];
       const promise = Promise.all([previous?.promise, ...defaults.map((write) => write.promise)].map((save) => save?.catch(() => {})))
         .then(async () => {
-          return persistTaskApproval(botId, threadId, patch, undefined);
+          return persistTaskApproval(botId, threadId, patch);
         });
       // Later edits still get saved after an earlier failure, but a send
       // awaiting this batch must observe every rejected setting in it. A

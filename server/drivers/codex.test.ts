@@ -846,7 +846,6 @@ describe("CodexDriver turns (fake app-server)", () => {
           command: process.execPath,
           args: ["/tmp/agents-proxy.js"],
           env: {
-            ELECTRON_RUN_AS_NODE: "1",
             RELAY_HARNESS_URL: "http://127.0.0.1:8799",
             RELAY_BOT_ID: "captain",
             RELAY_THREAD_ID: "t-agents",

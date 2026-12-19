@@ -54,7 +54,7 @@ const DAY_MS = 24 * 60 * 60_000;
  * only place looked at when set. Otherwise: beside the server root (a
  * checkout, where server/ and enterprise/ are siblings, and the npm package,
  * which copies the bundled layer to <package>/enterprise), then inside it
- * (the Docker image and the packaged desktop ship dist-server/ alone, and
+ * (the Docker image ships dist-server/ alone, and
  * scripts/bundle-server.mjs writes the layer to dist-server/enterprise). */
 export function enterpriseLayerDirs(env: NodeJS.ProcessEnv = process.env, serverRoot: string = SERVER_ROOT): string[] {
   if (env.RELAY_ENTERPRISE_DIR) return [env.RELAY_ENTERPRISE_DIR];
@@ -123,7 +123,7 @@ export function workspaceMembership(env: NodeJS.ProcessEnv = process.env):
 /** An operator may authorize new Full tasks only on a dedicated,
  * portal-managed server. This is not an HTTP setting or a desktop grant. */
 export function sharedWorkspaceFullAccessConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.RELAY_SHARED_WORKSPACE_FULL_ACCESS === "1" && env.RELAY_DESKTOP_PARENT !== "1" &&
+  return env.RELAY_SHARED_WORKSPACE_FULL_ACCESS === "1" &&
     hostedWorkspaceConfiguration(env)?.portalMembership === true;
 }
 

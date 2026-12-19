@@ -53,7 +53,7 @@ export function isApprovalMode(value: unknown): value is ApprovalMode {
 export function approvalModeFor(bot: {
   approvalMode?: unknown;
   autoApprove?: unknown;
-  /** Server-only two-phase grant marker. Until Electron confirms it, the
+  /** Server-only two-phase grant marker. Until confirmation completes, the
    * stored elevated selection is deliberately executable only as Ask. */
   approvalGrant?: unknown;
   threadId?: string;

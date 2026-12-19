@@ -46,8 +46,7 @@ export function useBotSettingsDerived(bot: Bot) {
   const engine = state.instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId);
   // The approval level (ask / auto / full / custom) as the shared rule reads
   // it from the record — bots saved before approvalMode existed still carry
-  // only autoApprove. Full and Custom need the packaged desktop's trusted
-  // channel, which this website does not have.
+  // only autoApprove. Full and Custom are not available in this browser build.
   const approvalMode = approvalModeFor(bot);
   const trustedModesAvailable = false;
   const canCoordinate = engine?.capabilities?.agentsMcp === true;

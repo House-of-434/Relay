@@ -34,7 +34,6 @@ const personal = (instanceId: string, ready: boolean): InstanceInfo => ({
 });
 const company = (ready: boolean): InstanceInfo => ({
   instanceId: "company.fixture.anthropic", driverKind: "claudeAgent", displayName: "Company · Fixture · Claude", readOnly: true,
-  managed: { organizationId: "fixture-org", organizationName: "Fixture" },
   snapshot: { state: ready ? "available" : "unavailable", authenticated: ready },
   models: { default: "m", options: [] },
 });

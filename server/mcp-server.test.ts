@@ -768,7 +768,7 @@ describe("connection security and discovery", () => {
 
   it("explains how to authorize packaged write refusals", async () => {
     globalThis.fetch = vi.fn(async () => jsonResponse(
-      { error: "desktop owner capability required" },
+      { error: "owner capability required" },
       { ok: false, status: 403, statusText: "Forbidden" },
     )) as any;
     await expect(request("/api/bots/bot-1/messages", {

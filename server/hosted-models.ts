@@ -28,7 +28,7 @@ export function hostedModelPolicy(dataDirectory: string, env: NodeJS.ProcessEnv 
   if (env.RELAY_HOSTED_MODELS === undefined && env.RELAY_HOSTED_MODEL_TOKEN === undefined) return null;
   if (cloudHomeConfigured(env)) return null;
   const hosted = hostedWorkspaceConfiguration(env);
-  if (!hosted?.portalMembership || env.RELAY_DESKTOP_PARENT === "1" || !/^relay_workspace_[A-Za-z0-9_-]{43}$/.test(env.RELAY_HOSTED_MODEL_TOKEN ?? "")) {
+  if (!hosted?.portalMembership || !/^relay_workspace_[A-Za-z0-9_-]{43}$/.test(env.RELAY_HOSTED_MODEL_TOKEN ?? "")) {
     throw new Error("Hosted model access requires complete portal-managed configuration.");
   }
   let catalog: HostedCatalog;

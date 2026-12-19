@@ -6,7 +6,7 @@ import { createConfiguredBot } from "./create-configured-bot";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("configured bot creation", () => {
-  function fixture(mode: "ask" | "auto" | "full" | "custom", fail = 0, selection?: Bot["modelSelection"]) {
+  function fixture(mode: "ask" | "auto" | "full" | "custom", selection?: Bot["modelSelection"]) {
     const draft = new BotCreationDraft(EMPTY_BOT_DEFAULTS, vi.fn());
     draft.patch({ name: "Fixture", approvalMode: mode, notifications: false, confirmFullAccess: true });
     let bot = { ...draft.bot, id: "created", threadId: "initial", approvalMode: "ask" } as Bot;
@@ -20,60 +20,42 @@ describe("configured bot creation", () => {
       if (init?.method === "PATCH") bot = { ...bot, ...body };
       return { bot };
     }) as unknown as typeof api;
-    let grants = 0;
-    const approvals = { setMode: vi.fn(async (_id: string, grant: string, options?: { threadId?: string }) => {
-      events.push(`grant ${options?.threadId ?? "bot"}`);
-      if (++grants === fail) throw new Error("Grant rejected");
-      bot = { ...bot, approvalMode: grant } as Bot;
-      return bot;
-    }) };
-    return { draft, events, bodies, request, approvals };
+    return { draft, events, bodies, request };
   }
 
   it("sets the chosen audience in the first creation request", async () => {
     const f = fixture("ask");
-    await createConfiguredBot(f.draft, f.request, persistBotUpdate, f.approvals, "admins");
+    await createConfiguredBot(f.draft, f.request, persistBotUpdate, "admins");
     expect(f.events[0]).toBe("POST /api/bots");
     expect(f.bodies[0]).toMatchObject({ visibility: "admins", useDefaults: false });
   });
 
   it("keeps the server-completed workspace effort when applying draft settings", async () => {
     const selection = { instanceId: "claude", model: "sonnet", effort: "high" as const };
-    const f = fixture("ask", 0, selection);
+    const f = fixture("ask", selection);
     f.draft.setModel({ instanceId: selection.instanceId, model: selection.model });
-    const result = await createConfiguredBot(f.draft, f.request, persistBotUpdate, f.approvals);
+    const result = await createConfiguredBot(f.draft, f.request, persistBotUpdate);
     expect(f.bodies[0]).toMatchObject({ modelSelection: { instanceId: "claude", model: "sonnet" } });
     expect(f.bodies[1]).toMatchObject({ modelSelection: selection });
     expect(result.bot.modelSelection).toEqual(selection);
   });
 
-  for (const mode of ["ask", "auto", "full", "custom"] as const) {
+  for (const mode of ["ask", "auto"] as const) {
     it(`commits ${mode} settings without reapplying the template`, async () => {
       const f = fixture(mode);
-      const result = await createConfiguredBot(f.draft, f.request, persistBotUpdate, f.approvals);
+      const result = await createConfiguredBot(f.draft, f.request, persistBotUpdate);
       expect(f.bodies[0]).toMatchObject({ useDefaults: false, name: "Fixture" });
       expect(result.bot).toMatchObject({ approvalMode: mode, notifications: false });
       expect(result.warnings).toEqual([]);
-      expect(f.events.filter(event => event.startsWith("grant"))).toEqual(
-        mode === "full" || mode === "custom" ? ["grant bot", "grant initial"] : [],
-      );
       expect(f.events).not.toContain("DELETE /api/bots/created");
     });
   }
 
-  for (const fail of [1, 2]) {
-    it(`rolls back when native grant ${fail} fails`, async () => {
-      const f = fixture("full", fail);
-      await expect(createConfiguredBot(f.draft, f.request, persistBotUpdate, f.approvals)).rejects.toThrow("Grant rejected");
+  for (const mode of ["full", "custom"] as const) {
+    it(`rolls back when ${mode} approval is unavailable in this build`, async () => {
+      const f = fixture(mode);
+      await expect(createConfiguredBot(f.draft, f.request, persistBotUpdate)).rejects.toThrow("not available in this build");
       expect(f.events.at(-1)).toBe("DELETE /api/bots/created");
     });
   }
-
-  it("does not grant the initial thread when the native bot grant returns the wrong mode", async () => {
-    const f = fixture("full");
-    f.approvals.setMode.mockImplementation(async () => ({ ...f.draft.bot, id: "created", threadId: "initial", approvalMode: "ask" }));
-    await expect(createConfiguredBot(f.draft, f.request, persistBotUpdate, f.approvals)).rejects.toThrow("was not granted");
-    expect(f.approvals.setMode).toHaveBeenCalledTimes(1);
-    expect(f.events.at(-1)).toBe("DELETE /api/bots/created");
-  });
 });

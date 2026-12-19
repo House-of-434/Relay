@@ -430,7 +430,7 @@ export interface BotRecord extends Omit<WireBot, "avatarUrl" | "tasks"> {
   /** provider-native continuation per instance (e.g. claude session id) */
   resumeCursors: Record<string, unknown>;
   /** Server-private elevation journal. Full/Custom executes as Ask until
-   * Electron confirms the exact prepared reply and then activates it over
+   * The trusted transition confirms the exact prepared reply and then activates it over
    * the utility-process channel. Any marker surviving a restart is revoked
    * during Store load. */
   approvalGrant?: {
@@ -792,7 +792,7 @@ export class Store {
         botsMigrated = true;
       }
       // A trusted elevation is a prepare/confirm/activate commit. If the
-      // desktop process or its private reply path died before activation,
+      // process or its private reply path died before activation,
       // the durable marker survives beside the mode in the same atomic
       // bots.json write. Revoke it before schedulers, listeners, or HTTP can
       // start any new work.

@@ -12,7 +12,7 @@
 // the machine's bootstrap secret (HMAC-SHA256 over the method, path, a
 // timestamp, a nonce and the body's hash); each valid request opens one
 // ordinary pairing window (sessions.ts: single use, at most ten minutes),
-// which the Admin hands to the person's signed-in desktop app. A request for
+// which the Admin hands to the person's signed-in Relay app. A request for
 // a browser sign-in (the Cloud page's "Use in your browser") names the
 // account that owns this Cloud and opens a window only this machine's web
 // page redeems, for at most two minutes, after showing whose Cloud it is.
@@ -86,7 +86,6 @@ function exactHttpsOrigin(raw: string | undefined, name: string): string {
  * throws (so the server refuses to start) on a partial or invalid one. */
 export function cloudHomeConfiguration(env: NodeJS.ProcessEnv = process.env): CloudHomeConfig | null {
   if (!cloudHomeConfigured(env)) return null;
-  if (env.RELAY_DESKTOP_PARENT === "1") invalid("the desktop app cannot run as a Cloud home machine");
   if (hostedWorkspaceConfigured(env)) invalid("a Cloud home is not a hosted team workspace; remove RELAY_ADMIN_URL, RELAY_ADMIN_WORKSPACE and RELAY_ADMIN_MEMBERSHIP");
   if (env.RELAY_CLOUD_ROLE !== "home") invalid('RELAY_CLOUD_ROLE must be "home"; this image runs the home machine');
   const machineId = env.RELAY_CLOUD_MACHINE_ID ?? "";

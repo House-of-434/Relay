@@ -81,7 +81,7 @@ export function loadBundledSkills(root = process.env.RELAY_SKILLS_DIR || join(pr
 }
 
 /** User skills are hot-loaded on each turn so a skill that was just enabled
- * or hand-authored works without restarting the desktop app. One broken
+ * or hand-authored works without restarting the server. One broken
  * folder is isolated instead of taking down every bot turn. */
 export function loadUserSkills(root: string): BundledSkill[] {
   if (!existsSync(root)) return [];

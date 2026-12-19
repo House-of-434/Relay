@@ -229,7 +229,7 @@ int8 (sherpa-onnx) → segments.
 | 14 | `/join` idempotent by `instance_id` (re-post returns the existing capture); shared-link unique violation → `skipped` row, not an error | feedback, incorporated |
 | 15 | `transcripts.meetings` has **no URL column** (stale + Zoom `?pwd=` risk) and **`invitees`** (plain guest-list emails, no auth link) instead of `attendees`; `scheduled_start/end` kept for date listing | feedback, incorporated |
 | 16 | One worker Chrome shared by Playwright (join + audio hook) and BladeBro attach (observe/fallback); Tool Layer lane bans bind research only | verified 2026-10-10, incorporated |
-| 17 | Failure/admin notices go to `RELAY_SIGNIN_EMAILS` (existing allow-list, `server/account-signin.ts:17-23`) — no Supabase `auth.users` change, no weekly probe | user, incorporated |
+| 17 | Failure/admin notices go to `RELAY_SIGNIN_EMAILS` (existing allow-list, the sign-in allow-list) — no Supabase `auth.users` change, no weekly probe | user, incorporated |
 
 `RELAY_MAILBOX_ADDRESS` / `RELAY_MAILBOX_USER_ID` come from Plan 1 — Scribe
 does not define them.
@@ -686,7 +686,7 @@ from the worker `/status`, identity from the calendar event.
 - System-level failures (`AuthSessionError` = profile signed out, repeated
   Meet refusals suggesting an IP/policy block) go to **admins** instead of
   the inviter: `RELAY_SIGNIN_EMAILS` (the existing allow-list,
-  `server/account-signin.ts:17-23` — no Supabase change). Same one-shot
+  the sign-in allow-list — no Supabase change). Same one-shot
   receipt pattern (`scribe.notify:<kind>:<instance_id>`); the auth template
   tells a human to re-run the one-time login (§7).
 

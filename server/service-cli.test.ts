@@ -19,7 +19,7 @@ describe("relay service", () => {
   afterEach(() => removeTempDir(dir));
 
   it("repeats the serve options, one access mode at a time", () => {
-    expect(serviceServeArgs({ port: 8799, dataDir: "/d", domain: "a.example.com", tunnel: true, label: "x" })).toEqual(["--port", "8799", "--data-dir", "/d", "--no-pair", "--domain", "a.example.com", "--label", "x"]);
+    expect(serviceServeArgs({ port: 8799, dataDir: "/d", domain: "a.example.com", label: "x" })).toEqual(["--port", "8799", "--data-dir", "/d", "--no-pair", "--domain", "a.example.com", "--label", "x"]);
     expect(serviceServeArgs({ port: 1, dataDir: "/d", tailscale: true })).toEqual(["--port", "1", "--data-dir", "/d", "--no-pair", "--tailscale"]);
   });
 
@@ -40,8 +40,8 @@ describe("relay service", () => {
   });
 
   it("writes a launchd agent on macOS and explains uninstall on both", () => {
-    expect(runServiceCommand({ action: "install", dataDir: dir, port: 8799, tunnel: true, script: "/opt/homebrew/lib/node_modules/relay/cli.js", node: "/opt/homebrew/bin/node", platform: "darwin", home: "/Users/relay" }, io)).toBe(0);
-    expect(readFileSync(join(dir, "com.relay.serve.plist"), "utf8")).toContain("<string>--tunnel</string>");
+    expect(runServiceCommand({ action: "install", dataDir: dir, port: 8799, tailscale: true, script: "/opt/homebrew/lib/node_modules/relay/cli.js", node: "/opt/homebrew/bin/node", platform: "darwin", home: "/Users/relay" }, io)).toBe(0);
+    expect(readFileSync(join(dir, "com.relay.serve.plist"), "utf8")).toContain("<string>--tailscale</string>");
     expect(out.join("\n")).toContain("launchctl bootstrap");
     out.length = 0;
     expect(runServiceCommand({ action: "uninstall", dataDir: dir, port: 8799, script: "/x", node: "/n", platform: "linux" }, io)).toBe(0);

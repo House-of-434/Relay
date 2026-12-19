@@ -120,7 +120,7 @@ export interface CodexConfig {
   cli: string;
   fullAuto: boolean;
   authMode?: "chatgpt-plan";
-  /** Ephemeral Company routing, supplied by the trusted desktop parent. */
+  /** Ephemeral Company routing supplied by the managed workspace. */
   managed?: { url: string; models: string[] };
 }
 

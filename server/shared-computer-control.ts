@@ -1,7 +1,7 @@
 import { TurnResources } from "./turn-resources.ts";
 
 /** A local desktop call competes with ordinary bot turns for the same screen.
- * Leases expire if Electron crashes; human takeover always wins renewal. */
+ * Leases expire if the caller crashes; human takeover always wins renewal. */
 const LEASE_EXPIRY_MS = 40_000;
 
 type SharedComputerLease = { timer: NodeJS.Timeout; generation: number; lastActivity: number };

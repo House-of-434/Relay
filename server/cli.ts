@@ -7,18 +7,14 @@
 //   relay setup [--data-dir ~/.relay]
 //   relay start [serve options]
 //   relay serve [--port 8799] [--data-dir ~/.relay] [--label "cab mini"]
-//                     [--public-url https://host] [--tailscale | --tunnel | --domain HOST] [--no-pair]
+//                     [--public-url https://host] [--tailscale | --domain HOST] [--no-pair]
 //   relay pair  [--label "My MacBook"] [--client] [--public-url https://host]
 //   relay sessions [revoke <id>]
 //   relay status
-//   relay login [--email you@example.com]
-//   relay logout
 //
 // `serve` starts the server, waits for it, and prints a pairing link with a
 // QR code: scan it with the phone or open it on a laptop. `--tailscale` asks
 // Tailscale to terminate HTTPS for it and uses the MagicDNS name in the link.
-// `--tunnel` (after `login`) serves at a public https://….relay.com
-// address through a Cloudflare tunnel: no domain, no proxy, no open port.
 //
 // This module only exports; relay.ts is the entry that runs main(), so
 // bundling this file into other entries (pair-cli.ts) never runs it twice.
@@ -31,12 +27,8 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import qrcode from "qrcode-terminal";
 
-import { parseAllowList } from "./account-signin.ts";
-import { appendAdminAction, flushAdminActivity, sharedSignIn } from "./admin-activity.ts";
-import { bindDecisionRetention, decisionRetentionDays } from "./decision-log.ts";
 import { hostedWorkspaceConfigured } from "./enterprise.ts";
 import { resolveLoopbackTrust } from "./request-auth.ts";
-import { writeFileAtomic } from "./atomic.ts";
 import { ensureCaddy, normalizeDomainOption, startCaddy, type RunningCaddy } from "./caddy.ts";
 import { runServiceCommand } from "./service-cli.ts";
 import { runFleetCommand, type FleetInput } from "./fleet-cli.ts";
@@ -46,28 +38,11 @@ import { explainTailscaleFailure, tailscaleServe, tailscaleServeOff, tailscaleSt
 import { defaultSetupIo, SetupCancelled, type SetupIo } from "./cli-prompts.ts";
 import { normalizePhoneOrigin, phonePairingInstructions, runPhoneSetup } from "./cli-phone-setup.ts";
 import type { AppConfig } from "./config.ts";
-import {
-  cleanupTunnelOrigin,
-  createTunnelAccount,
-  createTunnelOrigin,
-  describeTunnelAccount,
-  describeTunnelState,
-  ensureCloudflared,
-  FLEET_CREDENTIAL_ENV,
-  fleetAccess,
-  fleetCredential,
-  guardianEntry,
-  startTunnel,
-  tunnelAccess,
-  type CompanionOriginEndpoint,
-  type ManagedTunnelAccess,
-  type RunningTunnel,
-} from "./tunnel.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 export interface CliOptions {
-  command: "setup" | "start" | "serve" | "pair" | "sessions" | "status" | "login" | "logout" | "access" | "service" | "fleet" | "help";
+  command: "setup" | "start" | "serve" | "pair" | "sessions" | "status" | "service" | "fleet" | "help";
   port: number;
   dataDir: string;
   label?: string;
@@ -75,12 +50,9 @@ export interface CliOptions {
   /** `serve --domain host`: HTTPS on your own domain through a managed Caddy. */
   domain?: string;
   tailscale: boolean;
-  tunnel: boolean;
   client: boolean;
   pair: boolean;
   revoke?: string;
-  /** `access list|add|remove` */
-  accessAction?: "list" | "add" | "remove";
   chatOnly?: boolean;
   /** `service install|uninstall` */
   serviceAction?: "install" | "uninstall";
@@ -111,7 +83,7 @@ export interface CliOptions {
   phone?: "ios" | "android";
 }
 
-const COMMANDS = ["setup", "start", "serve", "pair", "sessions", "status", "login", "logout", "access", "service", "fleet", "help", "--help", "-h"];
+const COMMANDS = ["setup", "start", "serve", "pair", "sessions", "status", "service", "fleet", "help", "--help", "-h"];
 
 export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env): CliOptions | { error: string } {
   const implicitStart = !argv.length || (argv[0]!.startsWith("--") && argv[0] !== "--help");
@@ -124,7 +96,6 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
     port: Number(env.RELAY_PORT || 8799),
     dataDir: env.RELAY_DATA_DIR || join(homedir(), ".relay"),
     tailscale: false,
-    tunnel: false,
     client: false,
     pair: true,
     json: false,
@@ -149,7 +120,6 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
         if (typeof domain !== "string") return domain;
         options.domain = domain;
       }
-      else if (arg === "--tunnel") options.tunnel = true;
       else if (arg === "--client") options.client = true;
       // Which phone is about to scan, for a run with nobody at the keyboard.
       // `docker compose exec … pair` and any scripted pairing never reach the
@@ -165,10 +135,6 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
       else if (arg === "--json") options.json = true;
       else if (arg === "--email") options.email = value();
       else if (options.command === "sessions" && arg === "revoke") options.revoke = value();
-      else if (options.command === "access" && !options.accessAction && (arg === "list" || arg === "add" || arg === "remove")) {
-        options.accessAction = arg;
-        if (arg !== "list") options.email = value();
-      } else if (options.command === "access" && arg === "--chat-only") options.chatOnly = true;
       else if (options.command === "service" && !options.serviceAction && (arg === "install" || arg === "uninstall")) options.serviceAction = arg;
       else if (options.command === "fleet" && !options.fleetAction && ["init", "create", "list", "users", "suspend", "resume", "delete", "upgrade", "agent"].includes(arg)) options.fleetAction = arg as FleetInput["action"] | "agent";
       else if (options.command === "fleet" && options.fleetAction && !["init", "list", "upgrade", "agent"].includes(options.fleetAction) && !options.slug && !arg.startsWith("--")) options.slug = arg;
@@ -195,11 +161,9 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
   }
   if (!Number.isInteger(options.port) || options.port < 1 || options.port > 65_535) return { error: "--port must be 1-65535" };
   if (options.publicUrl && !/^https?:\/\//.test(options.publicUrl)) return { error: "--public-url must start with http:// or https://" };
-  if (options.tailscale && options.tunnel) return { error: "choose one of --tailscale (your tailnet) and --tunnel (a public address)" };
-  if (options.command === "access" && !options.accessAction) return { error: "access needs one of: list, add EMAIL [--chat-only], remove EMAIL" };
   if (options.command === "service" && !options.serviceAction) return { error: "service needs one of: install [the same options as serve], uninstall" };
-  if (options.domain && (options.tailscale || options.tunnel || options.publicUrl)) return { error: "--domain already gives the server its address; drop --tailscale, --tunnel and --public-url" };
-  if (options.local && (options.tailscale || options.tunnel || options.publicUrl)) return { error: "--local cannot be combined with a remote-access option" };
+  if (options.domain && (options.tailscale || options.publicUrl)) return { error: "--domain already gives the server its address; drop --tailscale and --public-url" };
+  if (options.local && (options.tailscale || options.publicUrl)) return { error: "--local cannot be combined with a remote-access option" };
   if (options.command === "fleet") {
     if (!options.fleetAction) return { error: "fleet needs one of: init --domain HOST [--operator USER], create NAME --admin EMAIL, list, users NAME add|remove EMAIL, suspend NAME, resume NAME, delete NAME --yes, upgrade, agent" };
     if (["create", "users", "suspend", "resume", "delete"].includes(options.fleetAction) && !options.slug) return { error: `fleet ${options.fleetAction} needs a workspace name` };
@@ -215,15 +179,12 @@ export const USAGE = `relay — your team of AI bots, ready in a few steps
   relay setup [--data-dir DIR]
   relay start [the same options as serve]
   relay serve [--port 8799] [--data-dir DIR] [--label NAME]
-                    [--public-url https://host] [--tailscale | --tunnel | --domain HOST] [--no-pair]
+                    [--public-url https://host] [--tailscale | --domain HOST] [--no-pair]
   relay pair  [--label NAME] [--client] [--phone ios|android]
                     [--public-url https://host]
   relay sessions [revoke ID]
   relay status
-  relay login [--email you@example.com]
-  relay logout
-  relay access list | add EMAIL [--chat-only] | remove EMAIL
-  relay service install [--domain HOST | --tunnel | --tailscale] [--port N] [--data-dir DIR] | uninstall
+  relay service install [--domain HOST | --tailscale] [--port N] [--data-dir DIR] | uninstall
   relay fleet init --domain HOST [--operator USER] | create NAME --admin EMAIL [--member EMAIL] [--brand FILE]
                     [--anthropic-key-file FILE] [--cap USD] [--license-key KEY] [--memory 1G]
                   | list | users NAME add|remove EMAIL [--chat-only] | suspend NAME | resume NAME
@@ -236,12 +197,6 @@ serve   starts the server without prompts and prints a pairing link + QR code
 pair    mints a pairing code against a running server (--client: chat only)
 sessions lists paired devices; "sessions revoke ID" signs one out
 status  what the server says about itself
-login   signs this machine in to a Relay account (an emailed code)
-        and reserves its public address for --tunnel
-logout  releases that address and signs out
-access  who may sign in with an emailed code at /pair: an address or
-        @domain; --chat-only gives chat and approvals without settings.
-        Takes effect at once, no restart.
 service keep the server running across reboots: writes a systemd unit
         (Linux) or a launchd agent (macOS) for the same serve options and
         prints the commands that install it. Install the package
@@ -257,9 +212,6 @@ fleet   many client workspaces on one Linux server, each its own account,
 --tailscale  serve over your tailnet: Tailscale terminates HTTPS and the
              link uses this machine's MagicDNS name (needs Tailscale signed in
              and HTTPS certificates enabled for the tailnet)
---tunnel     serve at a public https://….relay.com address through a
-             Cloudflare tunnel: no domain, no proxy, no open port. Run
-             \`relay login\` once on this machine first.
 --domain     serve at https://HOST on your own domain: a pinned Caddy is
              downloaded once and run alongside the server, and gets the
              certificate itself. Point the domain's DNS at this machine and
@@ -325,7 +277,7 @@ async function api(port: number, path: string, init: { method?: string; body?: s
 
 /** What to do when a server treats this command as a local service rather
  * than its owner (RELAY_LOOPBACK_TRUST=service, or a hosted workspace). */
-export const SERVICE_TRUST_HELP = "This server does not treat commands on this computer as its owner (RELAY_LOOPBACK_TRUST=service, or a hosted workspace), so it will not pair devices or list sessions for them. Sign in as an admin and use Settings → Remote access, let people sign in with their email (relay access add you@example.com), or restart the server with RELAY_LOOPBACK_TRUST=owner.";
+export const SERVICE_TRUST_HELP = "This server does not treat commands on this computer as its owner (RELAY_LOOPBACK_TRUST=service, or a hosted workspace), so it will not pair devices or list sessions for them. Sign in as an admin and use Settings → Remote access, or restart the server with RELAY_LOOPBACK_TRUST=owner.";
 
 function refusedAsService(status: number, body: any): boolean {
   return (status === 403 || status === 404) && typeof body?.error === "string" && /shared server|Sign in through the workspace portal/.test(body.error);
@@ -381,21 +333,21 @@ export async function verifyPhoneEndpoint(port: number, origin: string): Promise
 }
 
 export function applyStartupPreferences(options: CliOptions, saved: AppConfig["cliStartup"]): CliOptions {
-  if (options.local) return { ...options, tunnel: false, tailscale: false, publicUrl: undefined, phone: undefined };
-  if (!saved || options.tunnel || options.tailscale || options.publicUrl) return options;
+  if (options.local) return { ...options, tailscale: false, publicUrl: undefined, phone: undefined };
+  if (!saved || options.tailscale || options.publicUrl) return options;
   if (saved.access === "public-url" && (!saved.publicUrl || !normalizePhoneOrigin(saved.publicUrl))) {
     throw new Error("The saved phone address is not a valid HTTPS origin. Run relay setup to correct it, or relay --local to start only on this computer.");
   }
   return {
     ...options,
-    tunnel: saved.access === "tunnel", tailscale: saved.access === "tailscale",
+    tailscale: saved.access === "tailscale",
     publicUrl: saved.access === "public-url" ? saved.publicUrl : undefined,
     phone: saved.access === "local" ? undefined : saved.phone,
   };
 }
 
 function startupPreferences(options: CliOptions): NonNullable<AppConfig["cliStartup"]> {
-  const access = options.local ? "local" : options.tunnel ? "tunnel" : options.tailscale ? "tailscale" : options.publicUrl ? "public-url" : "local";
+  const access = options.local ? "local" : options.tailscale ? "tailscale" : options.publicUrl ? "public-url" : "local";
   const publicUrl = access === "public-url" ? normalizePhoneOrigin(options.publicUrl!) : null;
   if (access === "public-url" && !publicUrl) throw new Error("Use an HTTPS origin without a password, path or query for saved phone access. The address was not saved.");
   return {
@@ -533,7 +485,6 @@ export async function runPair(options: CliOptions): Promise<number> {
       const { readCliStartup } = await import("./cli-setup.ts");
       launch = applyStartupPreferences(options, readCliStartup(options.dataDir));
       origin = launch.publicUrl;
-      if (launch.tunnel) origin = describeTunnelAccount(createTunnelAccount({ dataDir: options.dataDir, version: serverVersion() }).credentials.read()).address ?? undefined;
       if (launch.tailscale) {
         const status = await tailscaleStatus();
         if (!("failure" in status) && status.status.dnsName) origin = `https://${status.status.dnsName}`;
@@ -623,155 +574,9 @@ export async function runStatus(options: CliOptions, io: CliIo = defaultIo()): P
     io.error(`no Relay server on http://127.0.0.1:${options.port}`);
     code = 1;
   }
-  if (!options.json) {
-    const account = describeTunnelAccount(createTunnelAccount({ dataDir: options.dataDir, version: serverVersion() }).credentials.read());
-    if (fleetCredential()) io.log(`public address: managed by the fleet (${FLEET_CREDENTIAL_ENV} is set; the address is fetched when serve --tunnel starts)`);
-    else if (account.address) io.log(`public address: ${account.address} (signed in as ${account.email ?? "?"}; serve it with --tunnel)`);
-  }
   return code;
 }
 
-/** The sign-in allow-list, edited straight in config.json: the server reads
- * it per request, so this works with the server running or stopped and
- * needs no restart. Environment variables (RELAY_SIGNIN_EMAILS) win when set.
- * Written the way the server writes it (atomic, 0600), touching only the
- * one key, so nothing else in the file moves. */
-export async function runAccess(options: CliOptions, io: CliIo = defaultIo()): Promise<number> {
-  const file = join(options.dataDir, "config.json");
-  let raw: Record<string, unknown> = {};
-  if (existsSync(file)) {
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("not an object");
-      raw = Object.fromEntries(Object.entries(parsed));
-    } catch (error) {
-      io.error(`${file} could not be read (${message(error)}); fix it before changing who can sign in`);
-      return 1;
-    }
-  }
-  const current = typeof raw.signIn === "object" && raw.signIn !== null ? Object(raw.signIn) : {};
-  const list = (value: unknown) => parseAllowList(Array.isArray(value) ? value.map(String).join(",") : "");
-  const admins = list(Reflect.get(current, "admins"));
-  const members = list(Reflect.get(current, "members"));
-  const overridden = process.env.RELAY_SIGNIN_EMAILS !== undefined || process.env.RELAY_SIGNIN_MEMBER_EMAILS !== undefined;
-  const write = async (next: { admins: string[]; members: string[] }) => {
-    mkdirSync(options.dataDir, { recursive: true, mode: 0o700 });
-    writeFileAtomic(file, `${JSON.stringify({ ...raw, signIn: next }, null, 2)}\n`, { mode: 0o600 });
-    // The same row Settings → People writes, named for the command line,
-    // pruned by the same window the server would use — kept, like the
-    // server's, only where more than one person signs in.
-    if (!sharedSignIn({ admins, members }) && !sharedSignIn(next) && !hostedWorkspaceConfigured()) return;
-    const decisions = raw.decisions && typeof raw.decisions === "object" ? (raw.decisions as { retentionDays?: unknown }).retentionDays : undefined;
-    bindDecisionRetention(() => decisionRetentionDays(typeof decisions === "number" ? decisions : undefined));
-    const changed = (["admins", "members"] as const).filter((key) => next[key].join(",") !== (key === "admins" ? admins : members).join(","));
-    appendAdminAction(options.dataDir, {
-      category: "people", action: "people.update", target: { kind: "settings" }, actor: { kind: "cli" },
-      changed: changed.map((key) => `signIn.${key}`),
-      before: Object.fromEntries(changed.map((key) => [`signIn.${key}`, key === "admins" ? admins : members])),
-      after: Object.fromEntries(changed.map((key) => [`signIn.${key}`, next[key]])),
-    });
-    await flushAdminActivity(options.dataDir);
-  };
-  if (options.accessAction === "list") {
-    if (!admins.length && !members.length) {
-      io.log("nobody can sign in with an email yet; pairing codes only. Add someone with: relay access add you@example.com");
-      return 0;
-    }
-    for (const entry of admins) io.log(`${entry.padEnd(40)} full access`);
-    for (const entry of members) io.log(`${entry.padEnd(40)} chat and approvals`);
-    if (overridden) io.log("(RELAY_SIGNIN_EMAILS / RELAY_SIGNIN_MEMBER_EMAILS are set in the environment and win over this list while the server runs)");
-    return 0;
-  }
-  const entry = (options.email ?? "").trim().toLowerCase();
-  if (!entry || (!entry.startsWith("@") && !entry.includes("@")) || /\s/.test(entry)) {
-    io.error("give an email address, or @domain for everyone at that domain");
-    return 2;
-  }
-  const without = (items: string[]) => items.filter((item) => item !== entry);
-  if (options.accessAction === "remove") {
-    if (!admins.includes(entry) && !members.includes(entry)) {
-      io.error(`${entry} is not on the list`);
-      return 1;
-    }
-    await write({ admins: without(admins), members: without(members) });
-    io.log(`${entry} can no longer sign in (existing sessions stay until they expire or are revoked with \`relay sessions revoke\`)`);
-    return 0;
-  }
-  await write(options.chatOnly ? { admins: without(admins), members: [...without(members), entry] } : { admins: [...without(admins), entry], members: without(members) });
-  io.log(`${entry} can sign in at /pair with an emailed code (${options.chatOnly ? "chat and approvals" : "full access"})`);
-  if (overridden) io.log("note: RELAY_SIGNIN_EMAILS / RELAY_SIGNIN_MEMBER_EMAILS are set in the environment and win over this list while the server runs");
-  return 0;
-}
-
-export async function runLogin(options: CliOptions, io: CliIo = defaultIo()): Promise<number> {
-  const account = createTunnelAccount({ dataDir: options.dataDir, version: serverVersion() });
-  if (fleetCredential()) io.log(`note: ${FLEET_CREDENTIAL_ENV} is set, so serve --tunnel will use that credential rather than this account`);
-  if (account.credentials.status === "unavailable") {
-    io.error(`${account.credentials.file} exists but could not be read; fix or remove it, then try again`);
-    return 1;
-  }
-  if (!account.controlPlane) {
-    io.error("RELAY_CONTROL_PLANE_URL must be set to an https control-plane origin");
-    return 1;
-  }
-  const existing = describeTunnelAccount(account.credentials.read());
-  if (existing.address) io.log(`already signed in as ${existing.email ?? "?"} (${existing.address}); signing in again refreshes it`);
-  const email = (options.email ?? (await io.ask("Email for your Relay account: "))).trim();
-  if (!email) {
-    io.error("an email address is needed: relay login --email you@example.com");
-    return 1;
-  }
-  try {
-    await account.service.requestCode(email);
-  } catch (error) {
-    io.error(`could not send a sign-in code: ${message(error)}`);
-    return 1;
-  }
-  const code = (await io.ask(`Enter the 8-digit code we emailed to ${email}: `)).trim();
-  let state;
-  try {
-    state = await account.service.verifyCode(email, code);
-  } catch (error) {
-    io.error(`sign-in failed: ${message(error)}`);
-    return 1;
-  }
-  const signedIn = describeTunnelAccount(account.credentials.read());
-  if (!signedIn.address) {
-    io.error(`signed in, but no public address was issued${state.message ? `: ${state.message}` : ""}`);
-    return 1;
-  }
-  io.log(`Signed in as ${signedIn.email ?? email}.`);
-  io.log(`This machine's public address: ${signedIn.address}`);
-  io.log("Serve there with:  relay serve --tunnel");
-  return 0;
-}
-
-export async function runLogout(options: CliOptions, io: CliIo = defaultIo()): Promise<number> {
-  const account = createTunnelAccount({ dataDir: options.dataDir, version: serverVersion() });
-  const before = describeTunnelAccount(account.credentials.read());
-  if (!before.email) {
-    io.log("this machine is not signed in");
-    return 0;
-  }
-  let state;
-  try {
-    state = await account.service.signOut();
-  } catch (error) {
-    io.error(`sign-out failed: ${message(error)}`);
-    return 1;
-  }
-  const after = describeTunnelAccount(account.credentials.read());
-  if (after.email) {
-    io.error(`still signed in${state.message ? `: ${state.message}` : ""}`);
-    return 1;
-  }
-  io.log(`Signed out ${before.email}${before.address ? `; ${before.address} is released` : ""}.`);
-  return 0;
-}
-
-/** Where the server bundle lives relative to this file: next to it in the
- * npm package and the image (dist-server/), or the TypeScript source in a
- * checkout. */
 export function serverEntry(here = HERE): { command: string; args: string[]; staticDir: string | null; skillsDir: string | null } {
   const bundled = join(here, "index.js");
   const root = resolve(here, "..");
@@ -783,53 +588,6 @@ export function serverEntry(here = HERE): { command: string; args: string[]; sta
   const source = join(here, "index.ts");
   const staticDir = existsSync(join(root, "dist", "index.html")) ? join(root, "dist") : null;
   return { command: process.execPath, args: ["--experimental-strip-types", source], staticDir, skillsDir: existsSync(join(root, "skills")) ? join(root, "skills") : null };
-}
-
-interface TunnelPlan {
-  access: ManagedTunnelAccess;
-  binary: string;
-  guardian: string;
-  origin: CompanionOriginEndpoint;
-}
-
-/** Everything `--tunnel` needs before the server starts, or the one reason
- * it cannot have it. Fails closed: no silent fallback to a local-only server. */
-async function planTunnel(options: CliOptions, log: (line: string) => void): Promise<TunnelPlan | { error: string }> {
-  let access: ManagedTunnelAccess | null = null;
-  const credential = fleetCredential();
-  if (credential) {
-    // A fleet-started container: the credential is the whole identity.
-    log(`tunnel: using the installation credential from ${FLEET_CREDENTIAL_ENV}`);
-    try {
-      access = await fleetAccess({ credential });
-    } catch (error) {
-      return { error: `--tunnel: ${message(error)}` };
-    }
-  } else {
-    const account = createTunnelAccount({ dataDir: options.dataDir, version: serverVersion() });
-    if (account.credentials.status === "unavailable") return { error: `${account.credentials.file} exists but could not be read; fix or remove it` };
-    if (!describeTunnelAccount(account.credentials.read()).email) {
-      return { error: "no account on this machine yet: run `relay login` first, then `relay serve --tunnel`" };
-    }
-    // A fresh connector token when the control plane answers; the saved one otherwise.
-    try {
-      const state = await account.service.retry();
-      if (state.message && !tunnelAccess(account.credentials.read())) log(`tunnel: ${state.message}`);
-    } catch (error) {
-      log(`tunnel: control plane not reachable right now (${message(error)}); using the saved address`);
-    }
-    access = tunnelAccess(account.credentials.read());
-    if (!access) return { error: "this machine has no public address; run `relay login` again" };
-  }
-  let binary: string;
-  try {
-    binary = await ensureCloudflared({ dataDir: options.dataDir, log });
-  } catch (error) {
-    return { error: `--tunnel: ${message(error)}` };
-  }
-  const guardian = guardianEntry();
-  if (!guardian) return { error: "--tunnel: the connector guardian is missing from this install" };
-  return { access, binary, guardian, origin: createTunnelOrigin() };
 }
 
 export async function runServe(options: CliOptions, log: (line: string) => void = console.log): Promise<number> {
@@ -846,17 +604,6 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
       return 1;
     }
     tailscale = probe.status;
-  }
-  let plan: TunnelPlan | null = null;
-  if (options.tunnel) {
-    const planned = await planTunnel(options, log);
-    if ("error" in planned) {
-      console.error(planned.error);
-      return 1;
-    }
-    plan = planned;
-    if (publicUrl && publicUrl !== plan.access.endpoint) log(`note: --public-url is ignored with --tunnel; the address is ${plan.access.endpoint}`);
-    publicUrl = plan.access.endpoint;
   }
   let caddyBinary: string | null = null;
   if (options.domain) {
@@ -881,14 +628,13 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
   // CLI's included. Hand the server we start a per-launch secret over its
   // stdin (not its environment, which every engine it starts inherits) so
   // this process alone can still print the pairing code.
-  const serviceTrust = resolveLoopbackTrust({ env, desktopManaged: false, hostedWorkspace: hostedWorkspaceConfigured(env) }).trust === "service";
+  const serviceTrust = resolveLoopbackTrust({ env, hostedWorkspace: hostedWorkspaceConfigured(env) }).trust === "service";
   const ownerToken = serviceTrust ? randomBytes(32).toString("base64url") : undefined;
   if (ownerToken) env.RELAY_CLI_OWNER_STDIN = "1";
   else delete env.RELAY_CLI_OWNER_STDIN;
   if (entry.staticDir) env.RELAY_STATIC_DIR = entry.staticDir;
   if (entry.skillsDir && !process.env.RELAY_SKILLS_DIR) env.RELAY_SKILLS_DIR = entry.skillsDir;
   if (options.label && !process.env.RELAY_ENVIRONMENT_LABEL) env.RELAY_ENVIRONMENT_LABEL = options.label;
-  if (plan) env.RELAY_TUNNEL_SOCKET = plan.origin.socketPath;
   let logPath: string | undefined;
   let logFd: number | undefined;
   let tailscaleServing = false;
@@ -927,7 +673,6 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     }
   } catch (error) {
     if ((tailscaleServing || (startupCancelled && tailscaleAttempted)) && tailscale) await tailscaleServeOff(tailscale).catch(() => undefined);
-    if (plan) cleanupTunnelOrigin(plan.origin);
     if (error instanceof SetupCancelled) {
       log("Startup cancelled. No server was started; your saved work is unchanged.");
       return 130;
@@ -943,13 +688,11 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     child.once("error", () => { exited = 1; done(1); });
     child.once("exit", (code, signal) => { exited = code ?? (signal === "SIGTERM" || signal === "SIGINT" ? 0 : 1); done(exited); });
   });
-  let tunnel: RunningTunnel | null = null;
   let caddy: RunningCaddy | null = null;
   let stopping: Promise<void> | null = null;
   const stop = () => {
     stopping ??= (async () => {
-      // The gateway and the edge stop accepting before the server they forward to goes away.
-      if (tunnel) await tunnel.stop().catch(() => undefined);
+      // The edge stops accepting before the server it forwards to goes away.
       if (caddy) await caddy.stop().catch(() => undefined);
       if (tailscaleServing && tailscale) await tailscaleServeOff(tailscale).catch(() => undefined);
       if (exited === null) {
@@ -959,7 +702,6 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
         await childExit;
         clearTimeout(timer);
       }
-      if (plan) cleanupTunnelOrigin(plan.origin);
     })();
     return stopping;
   };
@@ -997,17 +739,6 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
         return 1;
       }
     }
-    if (plan && child.pid) {
-      tunnel = startTunnel({
-        dataDir: options.dataDir,
-        access: plan.access,
-        originTarget: { pid: child.pid, socketPath: plan.origin.socketPath },
-        binaryPath: plan.binary,
-        guardian: plan.guardian,
-        onState: (state) => log(describeTunnelState(state, plan.access.endpoint)),
-      });
-      tunnel.started.catch((error: unknown) => log(`tunnel: ${message(error)}`));
-    }
     log("");
     log(`Relay is running on http://127.0.0.1:${options.port}${publicUrl ? `, reachable at ${publicUrl}` : ""}`);
     if (options.guided) {
@@ -1019,15 +750,6 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     }
     if (options.pair && options.phone) {
       log("");
-      if (tunnel) {
-        // A connector may take a moment to become reachable; no pairing secret
-        // is created or sent to the public address until identity is verified.
-        log("Preparing the phone connection…");
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        await Promise.race([tunnel.started.catch(() => undefined), childExit,
-          new Promise((done) => { timer = setTimeout(done, 15_000); })]);
-        if (timer) clearTimeout(timer);
-      }
       if (!stopping && exited === null) await showPhonePairing(options, publicUrl, log).catch((error: unknown) => log(`no pairing code: ${message(error)}`));
     } else if (options.pair && !options.guided) {
       log("");
@@ -1067,7 +789,7 @@ export async function runOnboardingCommand(
   }
   process.env.RELAY_DATA_DIR = options.dataDir;
   if (options.command !== "setup" && await (flow.running ?? isWorkspaceRunning)(options)) {
-    if (options.local || options.tunnel || options.tailscale || options.publicUrl) {
+    if (options.local || options.tailscale || options.publicUrl) {
       io.error("This workspace is already running. Stop it before changing local or remote access; the current connection was not changed.");
       return 1;
     }
@@ -1095,13 +817,7 @@ export async function runOnboardingCommand(
     let launch = options.command === "setup" ? options : applyStartupPreferences(options, saved);
     if (interactive && options.pair && !options.local && (options.command === "setup" || !saved)) {
       io.log("\nOne optional step: connect your phone. You can skip this and start chatting here.");
-      const result = await (flow.phoneSetup ?? runPhoneSetup)(launch, prompts, {
-        accountReady: (value) => !!describeTunnelAccount(createTunnelAccount({ dataDir: value.dataDir, version: serverVersion() }).credentials.read()).email,
-        login: (value, ui) => runLogin(value, {
-          log: ui.log, error: ui.log,
-          ask: (question) => /code/i.test(question) ? ui.secret(question) : ui.ask(question),
-        }),
-      });
+      const result = await (flow.phoneSetup ?? runPhoneSetup)(launch, prompts);
       launch = { ...result.options, phone: result.phone };
       saveCliStartup(options.dataDir, startupPreferences(launch));
     }
@@ -1140,17 +856,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       return runSessions(options);
     case "status":
       return runStatus(options);
-    case "login":
-      return runLogin(options);
-    case "access":
-      return runAccess(options);
     case "service":
       return runServiceCommand({
         action: options.serviceAction ?? "install",
         dataDir: options.dataDir,
         port: options.port,
         domain: options.domain,
-        tunnel: options.tunnel,
         tailscale: options.tailscale,
         label: options.label,
         script: process.argv[1] ?? "",
@@ -1194,8 +905,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         node: process.execPath,
         script: process.argv[1] ?? "",
       }, { log: (line) => console.log(line), error: (line) => console.error(line) });
-    case "logout":
-      return runLogout(options);
     default:
       console.log(USAGE);
       return 0;

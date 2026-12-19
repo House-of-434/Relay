@@ -151,7 +151,7 @@ const threadsPatchSchema = threadsConfigSchema.extend({
 const appConfigSchema = z.object({
   /** Verified by the dedicated domain endpoint, never a generic config patch. */
   customDomain: z.string().optional(),
-  /** Who may sign in with an emailed code (server/account-signin.ts):
+  /** Membership allow-list entries:
    * addresses or `@domain` entries; admins get every scope, members chat only. */
   signIn: z.object({ admins: z.array(z.string().max(320)).max(500).optional(), members: z.array(z.string().max(320)).max(5000).optional() }).optional(),
   defaultModelSelection: defaultModelSelectionSchema.optional(),
@@ -160,7 +160,7 @@ const appConfigSchema = z.object({
   newBots: newBotsConfigSchema.optional(),
   /** CLI-only launch preferences. Never enable remote access implicitly. */
   cliStartup: z.object({
-    access: z.enum(["local", "tunnel", "tailscale", "public-url"]),
+    access: z.enum(["local", "tailscale", "public-url"]),
     publicUrl: z.string().url().optional(),
     phone: z.enum(["ios", "android"]).optional(),
   }).optional(),
@@ -292,7 +292,7 @@ export interface AppConfig {
   /** Defaults for newly created bots that no model selection carries. */
   newBots?: { effort?: EffortLevel };
   cliStartup?: {
-    access: "local" | "tunnel" | "tailscale" | "public-url";
+    access: "local" | "tailscale" | "public-url";
     publicUrl?: string;
     phone?: "ios" | "android";
   };
@@ -650,8 +650,7 @@ export const WORKSPACE_CREDENTIAL_ENV = [
   "RELAY_CLOUD_DECIDER_TOKEN",
   // Harness-private filesystem hints are not credentials themselves, but
   // exposing them to a shell-capable agent points straight at app-owned
-  // state. The browser connection entry covers the file Electron still
-  // exports; nothing here reads it anymore.
+  // state.
   "RELAY_BROWSER_CONNECTION",
   "RELAY_USER_DATA",
 ] as const;
@@ -660,7 +659,7 @@ export const WORKSPACE_CREDENTIAL_ENV = [
  * key, a fleet container's installation credential, and everything a hosting
  * control plane injects under `RELAY_CLOUD_` (the readiness token, the bootstrap
  * document and its gateway token). Only this process reads them. The prefix
- * ends in an underscore on purpose: `RELAY_CLOUDFLARED_PATH` is not one of them.
+ * ends in an underscore on purpose, so ordinary RELAY_* settings stay visible.
  * What an engine is meant to receive arrives under another name through its
  * instance environment (the hosted model token as ANTHROPIC_API_KEY or
  * RELAY_COMPANY_API_KEY), so nothing here is ever an engine's input. */

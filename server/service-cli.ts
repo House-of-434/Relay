@@ -11,7 +11,6 @@ export interface ServiceInstallInput {
   dataDir: string;
   port: number;
   domain?: string;
-  tunnel?: boolean;
   tailscale?: boolean;
   label?: string;
   /** This CLI's own entry, as node saw it (process.argv[1]) and node itself (process.execPath). */
@@ -28,10 +27,9 @@ export interface ServiceIo {
 }
 
 /** The `serve` arguments the service repeats, from the options given to `service install`. */
-export function serviceServeArgs(input: Pick<ServiceInstallInput, "port" | "dataDir" | "domain" | "tunnel" | "tailscale" | "label">): string[] {
+export function serviceServeArgs(input: Pick<ServiceInstallInput, "port" | "dataDir" | "domain" | "tailscale" | "label">): string[] {
   const args = ["--port", String(input.port), "--data-dir", input.dataDir, "--no-pair"];
   if (input.domain) args.push("--domain", input.domain);
-  else if (input.tunnel) args.push("--tunnel");
   else if (input.tailscale) args.push("--tailscale");
   if (input.label) args.push("--label", input.label);
   return args;

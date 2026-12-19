@@ -105,12 +105,12 @@ describe("Chat MCP session", () => {
   it("keeps the operator's control-plane secrets from a chat bot's tool servers, but not what the descriptor grants", async () => {
     const secrets = ["RELAY_CLOUD_READY_TOKEN", "RELAY_CLOUD_BOOTSTRAP", "RELAY_LICENSE_KEY", "RELAY_INSTALLATION_CREDENTIAL"];
     for (const name of secrets) vi.stubEnv(name, "should-not-leak");
-    vi.stubEnv("RELAY_CLOUDFLARED_PATH", "/usr/local/bin/cloudflared");
+    vi.stubEnv("RELAY_OPERATOR_FLAG", "plain-value");
     const f = fixture();
     f.server.env = { ...f.server.env, RELAY_COMMS_TOKEN: "turn-capability" };
     await f.mount();
     const seen = f.read().relay;
-    expect(seen).toMatchObject({ RELAY_CLOUDFLARED_PATH: "/usr/local/bin/cloudflared", RELAY_COMMS_TOKEN: "turn-capability" });
+    expect(seen).toMatchObject({ RELAY_OPERATOR_FLAG: "plain-value", RELAY_COMMS_TOKEN: "turn-capability" });
     for (const name of secrets) expect(seen).not.toHaveProperty(name);
   });
 

@@ -8,7 +8,6 @@ import {
   clearSessionCookie,
   clientBotPatchViolation,
   clientGroupPatchViolation,
-  ipcPeer,
   isAllowedOrigin,
   isLoopbackHost,
   isProxied,
@@ -161,42 +160,6 @@ describe("resolveRequestAuth", () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it("accepts authenticated relay mutations without exposing the desktop owner capability", () => {
-    const headers = {
-      host: "127.0.0.1:8799",
-      "x-relay-companion": "1",
-      "x-relay-companion-device": "phone-1",
-      "x-relay-companion-auth": "relay-secret",
-    };
-    const check = (method: string, path: string, overrides: Record<string, string> = {}, relay = "relay-secret") =>
-      resolveRequestAuth(request({ ...headers, ...overrides }, method), {
-        sessions, cookieName, streamPath: "/api/events", url: new URL(path, "http://localhost"),
-        loopbackMutationToken: "desktop-secret", companionMutationToken: relay,
-      });
-    for (const [method, path] of [
-      ["POST", "/api/bots"], ["POST", "/api/bots/b/messages"],
-      ["POST", "/api/bots/b/read"], ["POST", "/api/bots/b/respond"],
-      ["POST", "/api/bots/b/secret-cards/card/provide"],
-      ["GET", "/api/events"], ["PATCH", "/api/bots/b/profile"],
-    ]) expect(check(method, path).auth?.kind, path).toBe("loopback");
-    const forged: Record<string, string>[] = [
-      { "x-relay-companion-auth": "" },
-      { "x-relay-companion-auth": "desktop-secret" },
-      { "x-relay-companion-device": "" },
-      { "x-relay-companion": "0" },
-      { origin: "https://evil.example" },
-      { "x-forwarded-for": "203.0.113.1" },
-      { host: "remote.example" },
-    ];
-    for (const overrides of forged) expect(check("POST", "/api/bots/b/read", overrides).auth).toBeNull();
-    expect(check("POST", "/api/bots/b/read", {}, "").auth).toBeNull();
-    for (const [method, path] of [
-      ["PUT", "/api/config"], ["POST", "/api/auth/pairing"],
-      ["POST", "/api/internal/anything"], ["GET", "/api/auth/sessions"],
-      ["POST", "/api/not-yet-supported"],
-    ]) expect(check(method, path).auth, path).toBeNull();
-  });
-
   function pairedToken(scopes: Array<"admin" | "client"> = ["admin", "client"]): string {
     const { code } = sessions.openPairing({ scopes });
     const result = sessions.exchange({ code, label: "test", source: "1.2.3.4" });
@@ -258,47 +221,6 @@ describe("resolveRequestAuth", () => {
     const expired = resolve({ host: "bots.example.com", cookie: `${cookieName}=${token}`, origin: "http://bots.example.com" });
     expect(expired.status).toBe(401);
     expect(sessions.list()).toEqual([]); // expired: gone, not renewed
-  });
-
-  it("requires the packaged desktop capability for public loopback mutations", () => {
-    const options = (path: string) => ({
-      sessions,
-      cookieName,
-      streamPath: "/api/events",
-      url: new URL(path, "http://x"),
-      loopbackMutationToken: "owner-token-123",
-    });
-    const denied = resolveRequestAuth(
-      request({ host: "127.0.0.1:8799" }, "PATCH"),
-      options("/api/bots/bot-1"),
-    );
-    expect(denied.auth).toBeNull();
-    expect(denied.status).toBe(403);
-    expect(denied.error).toMatch(/desktop app or a paired device/);
-
-    const desktop = resolveRequestAuth(
-      request({
-        host: "127.0.0.1:8799",
-        "x-relay-desktop-owner": "owner-token-123",
-      }, "POST"),
-      options("/api/routines"),
-    );
-    expect(desktop.auth?.kind).toBe("loopback");
-
-    expect(resolveRequestAuth(
-      request({ host: "127.0.0.1:8799" }, "GET"),
-      options("/api/bots"),
-    ).auth?.kind).toBe("loopback");
-    const connectorRefresh = resolveRequestAuth(
-      request({ host: "127.0.0.1:8799" }, "GET"),
-      options("/api/bots/bot-1/connector-cards/card-1/status?threadId=thread-1"),
-    );
-    expect(connectorRefresh.auth).toBeNull();
-    expect(connectorRefresh.status).toBe(403);
-    expect(resolveRequestAuth(
-      request({ host: "127.0.0.1:8799" }, "POST"),
-      options("/api/internal/ask-bot"),
-    ).auth?.kind).toBe("loopback");
   });
 
   it("never grants loopback trust to a request that came through a proxy, whatever Host it carries", () => {
@@ -434,52 +356,15 @@ describe("resolveRequestAuth", () => {
   });
 });
 
-describe("an IPC listener (relay serve --tunnel) is remote by construction", () => {
-  // SAFETY: only headers, method and the socket peer are read; a unix-socket peer has no address
-  const overSocket = (headers: Record<string, string>) => ({ headers, method: "GET", socket: {} }) as unknown as IncomingMessage;
-
-  it("counts as proxied whatever the headers say; a bare mock without a socket does not", () => {
-    expect(ipcPeer(overSocket({ host: "127.0.0.1:8799" }))).toBe(true);
-    expect(isProxied(overSocket({ host: "localhost" }))).toBe(true);
-    expect(ipcPeer(request({ host: "127.0.0.1:8799" }))).toBe(false);
-    expect(isProxied(request({ host: "127.0.0.1:8799" }))).toBe(false);
-  });
-
-  it("attributes pairing attempts to the address the tunnel forwarded", () => {
-    expect(requestSource(overSocket({ "x-forwarded-for": "203.0.113.9" }))).toBe("203.0.113.9");
-    expect(requestSource(overSocket({}))).toBe("unknown");
-  });
-
-  it("never grants loopback trust over the socket, even with a loopback Host and no forwarded headers; a session works", () => {
-    const dir = mkdtempSync(join(tmpdir(), "relay-auth-ipc-"));
-    try {
-      const sessions = new SessionRegistry({ file: join(dir, "sessions.json") });
-      const gate = { sessions, cookieName: "relay_session_test", streamPath: "/api/events", url: new URL("/api/bots", "http://x") };
-      const denied = resolveRequestAuth(overSocket({ host: "127.0.0.1:8799" }), gate);
-      expect(denied.auth).toBeNull();
-      expect(denied.status).toBe(403);
-      expect(denied.error).toMatch(/through a proxy/);
-      const { code } = sessions.openPairing({ scopes: ["admin", "client"] });
-      const paired = sessions.exchange({ code, label: "phone", source: "203.0.113.9" });
-      if (!paired.ok) throw new Error(paired.error);
-      const admitted = resolveRequestAuth(overSocket({ host: "c-1.relay.com", authorization: `Bearer ${paired.token}` }), gate);
-      expect(admitted.auth?.kind).toBe("session");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-});
-
 describe("loopback trust: owner on one person's machine, service on a shared workspace", () => {
   let dir: string;
   let sessions: SessionRegistry;
   const cookieName = "relay_session_8799_env";
   const local = { host: "127.0.0.1:8799" };
-  const check = (method: string, path: string, options: { trust?: "owner" | "service"; headers?: Record<string, string>; desktopToken?: string } = {}) =>
+  const check = (method: string, path: string, options: { trust?: "owner" | "service"; headers?: Record<string, string> } = {}) =>
     resolveRequestAuth(request({ ...local, ...options.headers }, method), {
       sessions, cookieName, streamPath: "/api/events", url: new URL(path, "http://x"),
       ...(options.trust ? { loopbackTrust: options.trust } : {}),
-      ...(options.desktopToken !== undefined ? { loopbackMutationToken: options.desktopToken } : {}),
     });
 
   beforeEach(() => {
@@ -551,14 +436,9 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
     expect(check("PUT", "/api/config", { trust: "service", headers: { authorization: `Bearer ${member.token}` } }).status).toBe(403);
   });
 
-  it("ignores service trust while the desktop capability is in force", () => {
-    expect(check("PUT", "/api/config", { trust: "service", desktopToken: "owner-token", headers: { "x-relay-desktop-owner": "owner-token" } }).auth)
-      .toEqual({ kind: "loopback", scopes: ["admin", "client"] });
-  });
-
   it("defaults to service on a hosted workspace, owner elsewhere, and lets the operator choose", () => {
-    const pick = (env: NodeJS.ProcessEnv, flags: { desktopManaged?: boolean; hostedWorkspace?: boolean } = {}) =>
-      resolveLoopbackTrust({ env, desktopManaged: false, hostedWorkspace: false, ...flags });
+    const pick = (env: NodeJS.ProcessEnv, flags: { hostedWorkspace?: boolean } = {}) =>
+      resolveLoopbackTrust({ env, hostedWorkspace: false, ...flags });
     expect(pick({})).toEqual({ trust: "owner", reason: "self-hosted default" });
     expect(pick({}, { hostedWorkspace: true })).toEqual({ trust: "service", reason: "hosted workspace" });
     expect(pick({ RELAY_LOOPBACK_TRUST: "service" })).toEqual({ trust: "service", reason: "RELAY_LOOPBACK_TRUST" });
@@ -571,13 +451,10 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
     expect(typo.warning).toMatch(/not owner or service/);
     expect(typo.warning).not.toContain("\n");
     expect(pick({ RELAY_LOOPBACK_TRUST: "" }).trust).toBe("owner");
-    const desktop = pick({ RELAY_LOOPBACK_TRUST: "service" }, { desktopManaged: true, hostedWorkspace: true });
-    expect(desktop.trust).toBe("owner");
-    expect(desktop.warning).toMatch(/ignored in the desktop app/);
   });
 
   it("is always service on a Relay Cloud home, where a local request is only ever a process on the machine", () => {
-    const pick = (env: NodeJS.ProcessEnv) => resolveLoopbackTrust({ env, desktopManaged: false, hostedWorkspace: false, cloudHome: true });
+    const pick = (env: NodeJS.ProcessEnv) => resolveLoopbackTrust({ env, hostedWorkspace: false, cloudHome: true });
     expect(pick({})).toEqual({ trust: "service", reason: "Relay Cloud home" });
     expect(pick({ RELAY_LOOPBACK_TRUST: "service" })).toEqual({ trust: "service", reason: "Relay Cloud home" });
     const forced = pick({ RELAY_LOOPBACK_TRUST: "owner" });

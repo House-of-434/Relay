@@ -111,7 +111,7 @@ describe("Preset bots in the real renderer", () => {
     const [filePreset] = (await api("/api/bot-presets")).presets as Array<{ id: string }>;
 
     // An organization preset, as the organization library stores one.
-    const presetsFile = join(info!.dataDir, "org-library", "presets.json");
+    const presetsFile = join(info!.dataDir, "presets.json");
     const stored = JSON.parse(readFileSync(presetsFile, "utf8"));
     const orgRow = { ...stored.presets[0], id: "org-preset-1", source: "org", installId: "0123456789abcdef0123456789abcdef", publisherName: "Acme Partners",
       publisher: { organizationId: "org-acme", slug: "acme", name: "Acme Partners" }, ref: "acme/sky", sha256: "a".repeat(64), name: "Acme closer" };

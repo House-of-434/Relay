@@ -3230,7 +3230,7 @@ describe("harness HTTP API", () => {
       ]) {
         const rejected = await isolatedApi("PATCH", `/api/bots/${custom.id}`, body);
         expect(rejected.status, JSON.stringify(body)).toBe(403);
-        expect(rejected.body.error).toMatch(/packaged desktop app/i);
+        expect(rejected.body.error).toMatch(/not available from this API/i);
       }
       const stillCustom = (await isolatedApi("GET", "/api/bots?messages=0")).body.bots.find(
         (candidate: { id: string }) => candidate.id === custom.id,
@@ -4148,7 +4148,7 @@ describe("harness HTTP API", () => {
 
       // Both modes are equivalent to native Codex configuration grants. A
       // tool can call this loopback route, so even a forged renderer-only
-      // acknowledgement must not cross the trusted desktop boundary.
+      // acknowledgement must not cross the trusted transition boundary.
       for (const approvalMode of ["full", "custom"]) {
         for (const body of [
           { approvalMode },
@@ -4156,7 +4156,7 @@ describe("harness HTTP API", () => {
         ]) {
           const rejected = await api("PATCH", `/api/bots/${bot.id}`, body);
           expect(rejected.status, JSON.stringify(body)).toBe(403);
-          expect(rejected.body.error).toMatch(/desktop app/i);
+          expect(rejected.body.error).toMatch(/not available from this API/i);
         }
       }
 
@@ -4169,7 +4169,7 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("requires private desktop consent for Claude Full and rejects Codex-only Custom", async () => {
+  it("refuses Claude Full over HTTP and rejects Codex-only Custom", async () => {
     const bot = (await api("POST", "/api/bots", {
       modelSelection: { instanceId: "claude", model: "fixture-claude-model" },
     })).body.bot;
@@ -4180,7 +4180,7 @@ describe("harness HTTP API", () => {
           acknowledgeFullAccess: true,
         });
         expect(rejected.status, approvalMode).toBe(approvalMode === "full" ? 403 : 400);
-        expect(rejected.body.error).toMatch(approvalMode === "full" ? /desktop app/i : /does not support/i);
+        expect(rejected.body.error).toMatch(approvalMode === "full" ? /not available from this API/i : /does not support/i);
       }
       const stored = (await api("GET", "/api/bots")).body.bots.find(
         (candidate: { id: string }) => candidate.id === bot.id,
@@ -6394,9 +6394,9 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("keeps avatar providers and externally stored image credentials separate", async () => {
+  it("stores avatar provider credentials without echoing them", async () => {
     try {
-      const saved = await api("PUT", "/api/config?secretStorage=external", {
+      const saved = await api("PUT", "/api/config", {
         imageGen: { provider: "custom", key: "openai-avatar-fixture", customApiKey: "custom-avatar-fixture",
           customUrl: "http://127.0.0.1:4321/v1/images/generations", customModel: "local/image" },
       });
@@ -6406,10 +6406,9 @@ describe("harness HTTP API", () => {
         openaiConfigured: true, xaiConfigured: false, customKeyConfigured: true });
       for (const secret of ["openai-avatar-fixture", "custom-avatar-fixture"]) {
         expect(JSON.stringify(saved.body)).not.toContain(secret);
-        expect(readFileSync(join(home, ".relay", "config.json"), "utf8")).not.toContain(secret);
       }
       const disk = JSON.parse(readFileSync(join(home, ".relay", "config.json"), "utf8"));
-      expect(disk.imageGen).toMatchObject({ key: "", customApiKey: "", provider: "custom" });
+      expect(disk.imageGen).toMatchObject({ key: "openai-avatar-fixture", customApiKey: "custom-avatar-fixture", provider: "custom" });
 
       const preset = await api("PUT", "/api/config", { imageGen: { provider: "openai" } });
       expect(preset.body.imageGen).toMatchObject({ provider: "openai", configured: true, customKeyConfigured: true });

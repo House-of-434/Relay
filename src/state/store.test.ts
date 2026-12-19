@@ -21,7 +21,6 @@ import {
   visibleNotificationThread,
   type AppState,
   type Bot,
-  type BotAnnouncement,
   type ConfigStatusFrame,
   type Group,
   type Message,
@@ -45,25 +44,17 @@ describe("api refusals", () => {
 });
 
 describe("composer thread approval persistence", () => {
-  it.each(["ask", "edits", "auto", "full", "custom"] as const)("saves %s through the scoped bridge and returns its committed state", async mode => {
-    const bot = { id: "bot", approvalMode: "ask", tasks: [{ threadId: "thread", approvalMode: mode }] } as BotAnnouncement;
-    const bridge = { setMode: vi.fn().mockResolvedValue(bot) };
+  it("rejects Full or Custom without sending them over HTTP", async () => {
     const request = vi.fn();
-    expect(await persistTaskApproval("bot", "thread", { approvalMode: mode, confirmFullAccess: true }, bridge, request)).toBe(bot);
-    expect(bridge.setMode).toHaveBeenCalledExactlyOnceWith("bot", mode, { threadId: "thread", threadOnly: true });
+    for (const mode of ["full", "custom"] as const) {
+      await expect(persistTaskApproval("bot", "thread", { approvalMode: mode, confirmFullAccess: true }, request)).rejects.toThrow("not available in this build");
+    }
     expect(request).not.toHaveBeenCalled();
   });
-  it("never falls back to HTTP for Full or Custom, or grants Full without confirmation", async () => {
-    const request = vi.fn(), bridge = { setMode: vi.fn() };
-    await expect(persistTaskApproval("bot", "thread", { approvalMode: "full" }, bridge, request)).rejects.toThrow("Confirm Full");
-    for (const mode of ["full", "custom"] as const) await expect(persistTaskApproval("bot", "thread", { approvalMode: mode, confirmFullAccess: true }, undefined, request)).rejects.toThrow("packaged desktop");
-    expect(request).not.toHaveBeenCalled(); expect(bridge.setMode).not.toHaveBeenCalled();
-  });
-  it("does not send local confirmation metadata over HTTP and propagates failed grants", async () => {
+  it("does not send local confirmation metadata over HTTP", async () => {
     const request = vi.fn().mockResolvedValue({ bot: { id: "bot" } });
-    await persistTaskApproval("bot", "thread", { approvalMode: "ask", confirmFullAccess: true }, undefined, request);
+    await persistTaskApproval("bot", "thread", { approvalMode: "ask", confirmFullAccess: true }, request);
     expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({ approvalMode: "ask" });
-    await expect(persistTaskApproval("bot", "thread", { approvalMode: "full", confirmFullAccess: true }, { setMode: vi.fn().mockRejectedValue(new Error("gone")) }, request)).rejects.toThrow("gone");
   });
 });
 
@@ -366,7 +357,7 @@ describe("connector grants persistence", () => {
   });
 });
 
-describe("trusted approval-mode persistence", () => {
+describe("bot approval-mode persistence", () => {
   const announcement = (approvalMode: Bot["approvalMode"] = "ask") => ({
     id: "bot-1",
     threadId: "thread-1",
@@ -380,39 +371,6 @@ describe("trusted approval-mode persistence", () => {
     approvalMode,
   });
 
-  it("commits ordinary edits before granting Full through the private bridge", async () => {
-    const order: string[] = [];
-    const request = vi.fn(async (_path: string, _init?: RequestInit) => {
-      order.push("http");
-      return { bot: announcement("ask") };
-    });
-    const setMode = vi.fn(async () => {
-      order.push("private");
-      return announcement("full");
-    });
-
-    await expect(persistBotUpdate(
-      "bot-1",
-      { approvalMode: "full", confirmFullAccess: true, title: "Ops" },
-      new AbortController().signal,
-      request,
-      { setMode },
-    )).resolves.toMatchObject({ approvalMode: "full" });
-
-    expect(order).toEqual(["http", "private"]);
-    expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({ title: "Ops" });
-    expect(setMode).toHaveBeenCalledWith("bot-1", "full", {});
-  });
-
-  it("passes all-threads scope only through the private grant", async () => {
-    const request = vi.fn(async (_path: string, _init?: RequestInit) => ({ bot: announcement("ask") }));
-    const setMode = vi.fn(async () => announcement("full"));
-    await persistBotUpdate("bot-1", { approvalMode: "full", confirmFullAccess: true, applyToAllThreads: true, title: "Chief" },
-      new AbortController().signal, request, { setMode });
-    expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({ title: "Chief" });
-    expect(setMode).toHaveBeenCalledWith("bot-1", "full", { allThreads: true });
-  });
-
   it("never sends a Full confirmation over HTTP after a rapid switch back to Ask", async () => {
     const request = vi.fn(async (_path: string, _init?: RequestInit) => ({ bot: announcement("ask") }));
     await persistBotUpdate(
@@ -424,127 +382,17 @@ describe("trusted approval-mode persistence", () => {
     expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({ approvalMode: "ask" });
   });
 
-  it("fails closed when trusted modes have no packaged desktop bridge", async () => {
+  it("rejects Full and Custom without sending them over HTTP", async () => {
     const request = vi.fn(async (_path: string, _init?: RequestInit) => ({ bot: announcement("ask") }));
-    await expect(persistBotUpdate(
-      "bot-1",
-      { approvalMode: "custom" },
-      new AbortController().signal,
-      request,
-      undefined,
-    )).rejects.toThrow("packaged desktop app");
+    for (const approvalMode of ["full", "custom"] as const) {
+      await expect(persistBotUpdate(
+        "bot-1",
+        { approvalMode, confirmFullAccess: true },
+        new AbortController().signal,
+        request,
+      )).rejects.toThrow("not available in this build");
+    }
     expect(request).not.toHaveBeenCalled();
-  });
-
-  it("uses the private bridge to leave Custom instead of the bot-callable HTTP API", async () => {
-    const request = vi.fn(async (_path: string, _init?: RequestInit) => ({ bot: announcement("custom") }));
-    const setMode = vi.fn(async () => announcement("ask"));
-
-    await expect(persistBotUpdate(
-      "bot-1",
-      { approvalMode: "ask" },
-      new AbortController().signal,
-      request,
-      { setMode },
-      announcement("custom"),
-    )).resolves.toMatchObject({ approvalMode: "ask" });
-
-    expect(request).not.toHaveBeenCalled();
-    expect(setMode).toHaveBeenCalledWith("bot-1", "ask", {});
-  });
-
-  it("revokes a trusted mode that completes after its save was cancelled", async () => {
-    let finishFull!: (bot: BotAnnouncement) => void;
-    const lateFull = new Promise<BotAnnouncement>((resolve) => {
-      finishFull = resolve;
-    });
-    const calls: string[] = [];
-    const setMode = vi.fn(async (_botId: string, mode: "ask" | "auto" | "full" | "custom") => {
-      calls.push(mode);
-      return mode === "full" ? lateFull : announcement(mode);
-    });
-    const controller = new AbortController();
-    const pending = persistBotUpdate(
-      "bot-1",
-      { approvalMode: "full", confirmFullAccess: true },
-      controller.signal,
-      vi.fn(),
-      { setMode },
-      announcement("ask"),
-    );
-    await Promise.resolve();
-
-    controller.abort();
-    finishFull(announcement("full"));
-
-    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
-    expect(calls).toEqual(["full", "ask"]);
-  });
-
-  it("revokes a late Custom-to-Full grant when a newer save supersedes it", async () => {
-    let finishFull!: (bot: BotAnnouncement) => void;
-    const lateFull = new Promise<BotAnnouncement>((resolve) => {
-      finishFull = resolve;
-    });
-    const calls: string[] = [];
-    const setMode = vi.fn(async (_botId: string, mode: "ask" | "auto" | "full" | "custom") => {
-      calls.push(mode);
-      return mode === "full" ? lateFull : announcement(mode);
-    });
-    const controller = new AbortController();
-    const pending = persistBotUpdate(
-      "bot-1",
-      { approvalMode: "full", confirmFullAccess: true },
-      controller.signal,
-      vi.fn(),
-      { setMode },
-      announcement("custom"),
-    );
-    await Promise.resolve();
-
-    controller.abort();
-    finishFull(announcement("full"));
-
-    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
-    expect(calls).toEqual(["full", "ask"]);
-  });
-
-  it("leaves Custom before persisting a coalesced non-Codex model switch", async () => {
-    const order: string[] = [];
-    const request = vi.fn(async (_path: string, _init?: RequestInit) => {
-      order.push("http");
-      return {
-        bot: {
-          ...announcement("ask"),
-          modelSelection: { instanceId: "gemini", model: "gemini-3.1-pro" },
-        },
-      };
-    });
-    const setMode = vi.fn(async () => {
-      order.push("private");
-      return announcement("ask");
-    });
-
-    await expect(persistBotUpdate(
-      "bot-1",
-      {
-        approvalMode: "ask",
-        modelSelection: { instanceId: "gemini", model: "gemini-3.1-pro" },
-      },
-      new AbortController().signal,
-      request,
-      { setMode },
-      announcement("custom"),
-    )).resolves.toMatchObject({
-      approvalMode: "ask",
-      modelSelection: { instanceId: "gemini", model: "gemini-3.1-pro" },
-    });
-
-    expect(order).toEqual(["private", "http"]);
-    expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({
-      modelSelection: { instanceId: "gemini", model: "gemini-3.1-pro" },
-    });
-    expect(setMode).toHaveBeenCalledWith("bot-1", "ask", {});
   });
 });
 
@@ -2058,13 +1906,6 @@ describe("live config frames", () => {
       openaiCompat: { configured: true, url: "http://127.0.0.1:1/v1" },
       fleet: { available: true },
     });
-  });
-
-  it("carries the organisation's read-only desktop policy through a config frame", () => {
-    const managedPolicy = { organizationName: "Fixture Agency", version: 2, companyModelsOnly: true, allowedEngines: ["codex"],
-      mcp: { allowCustom: false, allowlist: ["github"] }, computers: { thisComputer: false, localVm: true, box: true, vps: true }, remoteAccess: false };
-    expect(configStatusFromFrame({ ...baseFrame, managedPolicy }).managedPolicy).toEqual(managedPolicy);
-    expect(configStatusFromFrame({ ...baseFrame, managedPolicy: null }).managedPolicy).toBeNull();
   });
 
   it("keeps edition, budgets and billing in state.config after a config SSE frame lands", () => {

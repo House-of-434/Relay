@@ -61,7 +61,7 @@ export function isPublicDomainAddress(address: string): boolean {
   return family === 6 && globalIpv6.check(address, "ipv6") && !excludedAddresses.check(address, "ipv6");
 }
 
-/** Local interfaces only: a tunnel/CDN address or an external IP-echo service
+/** Local interfaces only: a proxy/CDN address or an external IP-echo service
  * does not identify the server where the customer's HTTPS proxy runs. */
 export function customDomainIpv4(
   interfaces = networkInterfaces(),

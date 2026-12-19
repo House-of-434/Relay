@@ -375,9 +375,6 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
     // FAKE_CLAUDE_DUMP stays the launcher's: assertions read fixtureDumpPath.
     if (key.startsWith("FAKE_CLAUDE_") && key !== "FAKE_CLAUDE_DUMP" && value) childEnv[key] = value;
   }
-  // A test's key for relaying an organization library into the fixture
-  // (POST /api/testing/org-library); the route does not exist without it.
-  if (parentEnv.RELAY_TEST_ORG_LIBRARY_KEY) childEnv.RELAY_TEST_ORG_LIBRARY_KEY = parentEnv.RELAY_TEST_ORG_LIBRARY_KEY;
   // Voice-note e2e fault injection: arms the one-shot audio-append failure
   // prelude inside the fixture server (see fail-audio-append-once.mjs).
   if (parentEnv.RELAY_TEST_FAIL_AUDIO_APPEND_ONCE) {

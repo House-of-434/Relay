@@ -268,8 +268,7 @@ function whichWin(cli: string, env?: NodeJS.ProcessEnv): string | null {
 }
 
 /** node.exe to run a script with: the one npm's shim would pick, else PATH,
- * else this executable only when it really is Node. In a packaged app,
- * process.execPath is Electron and must never be mistaken for node.exe. */
+ * else this Node executable. */
 function nodeExe(near: string, env?: NodeJS.ProcessEnv): string | null {
   const local = join(near, "node.exe");
   if (isFile(local)) return local;
@@ -277,7 +276,7 @@ function nodeExe(near: string, env?: NodeJS.ProcessEnv): string | null {
   // make a stray node.cmd hide the real node.exe beside it.
   const onPath = whichWin("node.exe", env);
   if (onPath && extname(onPath).toLowerCase() === ".exe") return onPath;
-  return (process.versions as Record<string, string | undefined>).electron ? null : process.execPath;
+  return process.execPath;
 }
 
 /** npm/pnpm .cmd shims all spell their target as "%dp0%\..." (or

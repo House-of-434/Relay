@@ -67,7 +67,7 @@ describe("Settings → Engines → Codex", () => {
 });
 
 describe("Settings → Engines → setup cards", () => {
-  it("shows every Company provider as read-only while preserving personal controls", () => {
+  it("shows every server-managed provider as read-only while preserving personal controls", () => {
     vi.stubGlobal("window", {});
     fixture.bots = [];
     fixture.instances = ["claudeAgent", "codex", "openai-compat"].map((driverKind) => ({
@@ -78,7 +78,6 @@ describe("Settings → Engines → setup cards", () => {
     }));
     const companyOnly = renderToStaticMarkup(createElement(EnginesSettings));
     for (const driver of ["claudeAgent", "codex", "openai-compat"]) expect(companyOnly).toContain(`Company ${driver}`);
-    expect(companyOnly).toContain("managed by your organization");
     for (const control of ["Set CLI", "CLI path and updates", "Sign out of ChatGPT", "Update Claude", "fixture login"]) expect(companyOnly).not.toContain(control);
     fixture.instances.push({ instanceId: "personal", displayName: "Personal Claude", driverKind: "claudeAgent", cliDefault: "claude",
       snapshot: { state: "available" }, models: { default: "sonnet", options: [] } });

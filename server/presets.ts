@@ -9,7 +9,7 @@
 // preset says can widen what a bot may do. The person creating the bot
 // keeps their own choices for all of that.
 //
-// Where presets live: `DATA_DIR/org-library/presets.json` (contract §3.4).
+// Where presets live: `DATA_DIR/presets.json` (contract §3.4).
 // One row per preset, stamped with where it came from ("file" or "org") and
 // the install it belongs to, plus the skill and playbook definitions each
 // install's presets use, so a bot can be created from a preset long after
@@ -56,7 +56,7 @@ import {
 } from "../shared/package-format.ts";
 import { parseSkillMd } from "../shared/skill-md.ts";
 
-export const PRESETS_FILE = join(DATA_DIR, "org-library", "presets.json");
+export const PRESETS_FILE = join(DATA_DIR, "presets.json");
 /** What this installation last shared as a preset file (skills + presets, no team). */
 export const PUBLISHED_LIBRARY_FILE = join(DATA_DIR, "published-library.json");
 
@@ -251,7 +251,7 @@ export function createPresetStore(file: string = PRESETS_FILE): PresetStore {
       // before state.json was written) refreshes them in place, keeping
       // their ids, and drops keys the release no longer has. Nothing is
       // duplicated, and nothing here decides whether it was added before:
-      // that is org-library.ts's index, rebuilt from the records.
+      // that is the preset file, rebuilt from the records.
       const ownRow = (row: StoredPreset) => row.source === "org" && row.installId === context.installId;
       let refreshed = false;
       if (org) {
@@ -336,15 +336,13 @@ function usedContent(row: StoredPreset, content: InstallContent | undefined): In
 // ── the organization's install statuses (W2-1) ─────────────────────────────
 
 /** An organization install's status (contract §3.4). The map comes from
- * OrgLibrary.installStatuses() (org-library.ts), the library's own state, so
- * New bot never disagrees with it. An install it does not know (or no
- * organization at all) has no entry: that preset is shown like any copy that
- * stays after sign-out. */
+ * An install it does not know has no entry: that preset is shown like any
+ * copy that stays after sign-out. */
 export type OrgInstallStatus = "installed" | "withdrawn" | "removed";
 
 /** Whether New bot may use this preset: not one from an organization
  * release that was withdrawn or an install that was removed. */
-export function presetOffered(row: StoredPreset, statuses: ReadonlyMap<string, OrgInstallStatus>): boolean {
+export function presetOffered(row: StoredPreset, statuses: ReadonlyMap<string, OrgInstallStatus> = new Map()): boolean {
   if (row.source !== "org") return true;
   const status = statuses.get(row.installId);
   return status !== "withdrawn" && status !== "removed";
@@ -373,7 +371,7 @@ export interface WireBotPreset {
 /** Every preset the New bot dialog offers: the organization's first (by
  * publisher, then name), then imported files (newest first). A preset from a
  * release the organization withdrew, or an install removed, is not offered. */
-export function listBotPresets(store: Pick<PresetStore, "list" | "resolve">, statuses: ReadonlyMap<string, OrgInstallStatus>): WireBotPreset[] {
+export function listBotPresets(store: Pick<PresetStore, "list" | "resolve">, statuses: ReadonlyMap<string, OrgInstallStatus> = new Map()): WireBotPreset[] {
   const wire: Array<WireBotPreset & { addedAt: number }> = [];
   for (const row of store.list()) {
     if (!presetOffered(row, statuses)) continue;
@@ -433,7 +431,7 @@ const ORG_INSTALL_ID = /^[a-f0-9]{32}$/;
  * writes (contract §3.2: install, skill name, release, and the SKILL.md
  * hashes as released and as written), so an automatic update can tell the
  * person's edit from the publisher's change. It is marked `via: "preset"`,
- * and org-library.ts never counts a preset-made bot toward the install. */
+ * so a preset-made bot never counts toward the install. */
 export function applyPresetToBot(botId: string, resolved: ResolvedPreset, deps: PresetApplyDeps): { skills: string[]; notes: number } {
   const { row, preset } = resolved;
   const org = row.source === "org";

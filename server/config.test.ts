@@ -807,7 +807,7 @@ describe("workspace credential env strip", () => {
       PATH: "/usr/bin", ANTHROPIC_API_KEY: "hosted-token", ANTHROPIC_AUTH_TOKEN: "hosted-token",
       ANTHROPIC_BASE_URL: "https://admin.example.test/api/gateway/w/anthropic", RELAY_COMPANY_API_KEY: "hosted-token",
       RELAY_MANAGED_CODEX_TOKEN: "hosted-token", CODEX_HOME: "/data/codex", RELAY_HOOK_TOKEN_FILE: "/data/hook-tokens/a.token",
-      RELAY_CLOUDFLARED_PATH: "/usr/local/bin/cloudflared", RELAY_CLOUD: "not-prefixed", MY_RELAY_CLOUD_NOTE: "user",
+      RELAY_OPERATOR_FLAG: "plain-value", RELAY_CLOUD: "not-prefixed", MY_RELAY_CLOUD_NOTE: "user",
     };
     for (const strip of [stripControlPlaneEnv, stripWorkspaceCredentialEnv]) {
       const env: Record<string, string | undefined> = { ...operator, ...engine };

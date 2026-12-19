@@ -5,10 +5,8 @@
 // anything: the sidecar owns its own sockets in index.ts, and this file only
 // answers the question the pairing page has to print.
 //
-// It used to hold a `RemoteListener` as well — the socket the harness opened
-// for a phone back when the companion lived inside it. Moving out made it a
-// class with no callers, and a second implementation of a socket lifecycle
-// nobody runs is a thing that rots. index.ts owns the listeners now.
+// Socket lifecycle belongs to index.ts; this file only answers address and
+// hostname questions for pairing links.
 import { execFile } from "node:child_process";
 import { homedir, networkInterfaces } from "node:os";
 import { delimiter, join } from "node:path";
@@ -57,7 +55,7 @@ export function lanAddresses(interfaces = networkInterfaces()): string[] {
  * Worth telling apart from a LAN address because it behaves completely
  * differently: it does not change when you join another wifi, it works from
  * anywhere the tailnet reaches, and it survives the guest network that
- * isolates its clients. For a companion it is the *better* address, and the
+ * isolates its clients. For a remote phone it is the *better* address, and the
  * only one that keeps working when you leave the house. */
 export function tailscaleAddress(addresses: string[] = lanAddresses()): string | null {
   for (const address of addresses) {
@@ -88,7 +86,7 @@ export function tailnetName(): string | null {
 
 /** Every place the Tailscale CLI is plausibly installed, best first. */
 export function tailscaleCandidates(home = homedir()): string[] {
-  // Absolute paths first, PATH last: a process the desktop app forks inherits
+  // Absolute paths first, PATH last: a process launched from Finder inherits
   // whatever PATH the app was launched with, and an app opened from Finder
   // gets /usr/bin:/bin:/usr/sbin:/sbin — no Homebrew, no /usr/local. Relying
   // on the lookup alone works in a terminal and fails in the real app, which

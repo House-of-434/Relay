@@ -17,13 +17,6 @@ process.env.USERPROFILE = home;
 delete process.env.RELAY_DATA_DIR;
 // Do not let a developer's Hermes global config path leak into per-test homes.
 delete process.env.HERMES_HOME;
-// The companion keeps its paired devices in its own directory, and resolves
-// it from homedir() the same way — so the redirect above already covers it.
-// Named explicitly all the same: the device tests delete this directory
-// wholesale, and "it is safe because of a line in another file" is not the
-// footing that delete should stand on.
-process.env.RELAY_COMPANION_DIR = join(home, ".relay-companion");
-
 // Product code follows navigator.language, which makes English assertions
 // depend on the developer or CI host locale. Keep the shared default stable;
 // dedicated i18n tests explicitly select every translated pack they exercise.

@@ -156,7 +156,7 @@ function ensureMemoryIndex(db: DatabaseSync): void {
 // search below stays as it is — substring find over a single thread wants
 // every occurrence, not a relevance ranking.
 /** FTS5 is in every runtime Relay supports — node:sqlite on Node ≥ 24
- * (package.json engines) and the Node inside Electron 43 — so a SQLite
+ * (package.json engines) and bundled Node runtimes — so a SQLite
  * without it is a mis-installed runtime, not a mode to run in. Say that,
  * instead of surfacing SQLite's own "no such module: fts5" from deep inside
  * open() with nothing about what to do. Anything else is rethrown as-is. */

@@ -82,12 +82,9 @@ or Claude CLI. The saved model applies only to new bots; existing bots and
 conversations keep their settings.
 
 One optional step connects your phone, defaulting to Skip for now. Choose
-an explicitly approved managed public HTTPS endpoint protected by pairing,
-existing Tailscale, or an HTTPS reverse proxy you already configured.
-Managed access uses a separate Relay account and asks permission for
-the public endpoint and possible connector download. The pairing page and
-basic server identity are public; chat and settings require pairing.
-Tailscale must already be installed and signed in on both devices.
+existing Tailscale or an HTTPS reverse proxy you already configured. The
+pairing page and basic server identity are public; chat and settings require
+pairing. Tailscale must already be installed and signed in on both devices.
 
 After the HTTPS connection is checked, scan the QR with your phone. When
 you pair an Android phone the QR is an app link, so scan it inside the
@@ -126,19 +123,16 @@ endpoints.
 API connections currently support chat only. Setup asks before a short,
 potentially billable API test; native setup confirms sign-in, with model
 access checked when you send a message. API billing is separate from
-ChatGPT/Claude subscriptions. New API keys in config.json and managed
-account credentials in tunnel-account.json are plaintext, not encrypted,
-with owner-only permissions (0600 on Unix). Keep these files private.
+ChatGPT/Claude subscriptions. New API keys in config.json are plaintext, not
+encrypted, with owner-only permissions (0600 on Unix). Keep this file private.
 
 Ctrl-C before saving AI setup leaves its pending setup changes unapplied.
 During the later phone step, it keeps the AI setup already saved and exits
 without starting a server. Completed installs and sign-ins remain; run
 \`relay setup\` to continue without deleting your data.
 
-For a service, use \`serve --tunnel\` after \`login\` for managed HTTPS,
-\`serve --tailscale\` for your tailnet, or your own reverse proxy. The
-\`login\` command signs in to a Relay account, not an AI provider;
-it does not start the tunnel itself.
+For a service, use \`serve --tailscale\` for your tailnet, or your own
+reverse proxy.
 
 [Setup guide](https://github.com/House-of-434/Relay/blob/main/docs/cli-onboarding.md)
 · [Hosting guide](https://github.com/House-of-434/Relay/blob/main/docs/self-hosting.md)

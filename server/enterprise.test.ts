@@ -23,13 +23,13 @@ afterEach(async () => {
 });
 
 describe("enterprise hook point", () => {
-  it("requires an explicit operator policy on a complete portal-managed non-desktop workspace", () => {
+  it("requires an explicit operator policy on a complete portal-managed workspace", () => {
     const env = { RELAY_ADMIN_URL: "https://admin.example.test", RELAY_ADMIN_WORKSPACE: "acme", RELAY_PUBLIC_URL: "https://acme.example.test",
       RELAY_ADMIN_MEMBERSHIP: "portal", RELAY_SHARED_WORKSPACE_FULL_ACCESS: "1" };
     expect(sharedWorkspaceFullAccessConfigured(env)).toBe(true);
     for (const patch of [
       { RELAY_SHARED_WORKSPACE_FULL_ACCESS: undefined }, { RELAY_SHARED_WORKSPACE_FULL_ACCESS: "true" },
-      { RELAY_DESKTOP_PARENT: "1" }, { RELAY_ADMIN_MEMBERSHIP: "local" }, { RELAY_ADMIN_MEMBERSHIP: undefined },
+      { RELAY_ADMIN_MEMBERSHIP: "local" }, { RELAY_ADMIN_MEMBERSHIP: undefined },
       { RELAY_ADMIN_URL: "http://admin.example.test" }, { RELAY_PUBLIC_URL: "" }, { RELAY_ADMIN_WORKSPACE: "" },
     ]) expect(sharedWorkspaceFullAccessConfigured({ ...env, ...patch })).toBe(false);
     expect(sharedWorkspaceFullAccessConfigured({ RELAY_SHARED_WORKSPACE_FULL_ACCESS: "1" })).toBe(false);

@@ -2,7 +2,6 @@ import { rm } from "node:fs/promises";
 
 const generatedPaths = [
   "dist",
-  "dist-native",
   "dist-server",
   "release",
 ];

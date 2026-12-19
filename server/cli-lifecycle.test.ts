@@ -7,16 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isWorkspaceRunning, qrToString, runOnboardingCommand, runServe, type CliOptions } from "./cli.ts";
 
 const mocks = vi.hoisted(() => ({
-  // the fleet path is off in these tests: no credential in the environment
-  fleetCredential: vi.fn(() => null),
-  fleetAccess: vi.fn(),
-  FLEET_CREDENTIAL_ENV: "RELAY_INSTALLATION_CREDENTIAL",
   denyLogOpen: false,
   spawn: vi.fn(),
   tailscaleStatus: vi.fn(), tailscaleServe: vi.fn(), tailscaleServeOff: vi.fn(),
-  createTunnelAccount: vi.fn(), createTunnelOrigin: vi.fn(), cleanupTunnelOrigin: vi.fn(),
-  describeTunnelAccount: vi.fn(), tunnelAccess: vi.fn(), ensureCloudflared: vi.fn(),
-  guardianEntry: vi.fn(), startTunnel: vi.fn(),
 }));
 vi.mock("node:child_process", async (original) => ({
   ...await original<typeof import("node:child_process")>(), spawn: mocks.spawn,
@@ -37,7 +30,6 @@ vi.mock("./tailscale.ts", () => ({
   tailscaleStatus: mocks.tailscaleStatus, tailscaleServe: mocks.tailscaleServe,
   tailscaleServeOff: mocks.tailscaleServeOff, explainTailscaleFailure: (failure: string) => failure,
 }));
-vi.mock("./tunnel.ts", () => ({ ...mocks, describeTunnelState: () => "Fixture tunnel" }));
 vi.mock("./cli-setup.ts", () => ({
   runSetup: () => { throw new Error("An existing workspace must not rerun setup"); },
 }));
@@ -74,19 +66,12 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.denyLogOpen = false;
   dataDir = mkdtempSync(join(process.env.HOME!, "cli-lifecycle-"));
-  options = { command: "serve", port: 18451, dataDir, tailscale: false, tunnel: false, client: false, pair: false, json: false, guided: true, open: false };
+  options = { command: "serve", port: 18451, dataDir, tailscale: false, client: false, pair: false, json: false, guided: true, open: false };
   signalListeners = new Map(["SIGINT", "SIGTERM"].map((signal) => [signal as NodeJS.Signals, new Set(process.listeners(signal))]));
   mocks.spawn.mockImplementation(() => childProcess());
   mocks.tailscaleStatus.mockResolvedValue({ status: { cli: "/fixture/tailscale", dnsName: "fixture.tail.test", addresses: [], backendState: "Running" } });
   mocks.tailscaleServe.mockResolvedValue({ origin: "https://fixture.tail.test" });
   mocks.tailscaleServeOff.mockResolvedValue(undefined);
-  mocks.createTunnelAccount.mockReturnValue({ credentials: { status: "available", read: () => ({}) }, service: { retry: async () => ({}) } });
-  mocks.describeTunnelAccount.mockReturnValue({ email: "fixture@example.test" });
-  mocks.tunnelAccess.mockReturnValue({ endpoint: "https://fixture.relay.test" });
-  mocks.ensureCloudflared.mockResolvedValue("/fixture/cloudflared");
-  mocks.guardianEntry.mockReturnValue("/fixture/guardian");
-  mocks.createTunnelOrigin.mockReturnValue({ socketPath: join(dataDir, "fixture.sock") });
-  mocks.startTunnel.mockReturnValue({ started: Promise.resolve(), stop: vi.fn().mockResolvedValue(undefined) });
   vi.stubGlobal("fetch", vi.fn(() => { throw new Error("Unexpected fixture request"); }));
 });
 
@@ -143,22 +128,6 @@ describe("CLI startup lifecycle", () => {
     for (const [signal, before] of signalListeners) {
       expect(process.listeners(signal).filter((handler) => !before.has(handler))).toEqual([]);
     }
-  });
-
-  it("does not start a tunnel after SIGINT during the final readiness response", async () => {
-    let healthRequests = 0;
-    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
-      expect(String(url)).toBe(`http://127.0.0.1:${options.port}/api/health`);
-      healthRequests++;
-      if (healthRequests === 1) return Response.json({}, { status: 503 });
-      if (healthRequests === 3) interrupt();
-      return Response.json({ app: "relay", pid: childPid });
-    }));
-    expect(await runServe({ ...options, tunnel: true }, vi.fn())).toBe(0);
-    expect(healthRequests).toBe(3);
-    expect(mocks.startTunnel).not.toHaveBeenCalled();
-    expect(children[0]!.kill).toHaveBeenCalledWith("SIGTERM");
-    expect(mocks.cleanupTunnelOrigin).toHaveBeenCalledOnce();
   });
 
   it("reopens a matching workspace even when its server PID differs from the lease owner", async () => {

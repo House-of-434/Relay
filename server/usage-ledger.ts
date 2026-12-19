@@ -15,7 +15,7 @@ import { billableFor, type PriceList } from "./prices.ts";
 
 /** Who asked for the turn. A person is named by the email they signed in
  * with when the server knows it (email sign-in), else by their device
- * label; `owner` is the machine itself (loopback, the desktop app). */
+ * label; `owner` is the machine itself (loopback). */
 export type UsageTrigger =
   | { kind: "user"; email?: string; label?: string }
   | { kind: "owner" }
