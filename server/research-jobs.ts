@@ -1,7 +1,6 @@
 import { z } from "zod";
 
 import { newId } from "./contracts.ts";
-import { EFFORT_LEVELS, type ModelSelection } from "../shared/wire.ts";
 
 /**
  * One-shot deep-research jobs. A research request is a bounded operation
@@ -27,18 +26,10 @@ const MAX_PENDING_PER_THREAD = 10;
 const MAX_TITLE = 200;
 const MAX_BRIEF = 24_000;
 
-const researchModelSelectionSchema = z.object({
-  instanceId: z.string().trim().min(1),
-  model: z.string().trim().min(1),
-  effort: z.enum(EFFORT_LEVELS).optional(),
-  variant: z.string().trim().min(1).optional(),
-}).strict();
-
 const researchProposalSchema = z.object({
   title: z.string().trim().min(1).max(MAX_TITLE),
   brief: z.string().trim().min(1).max(MAX_BRIEF),
   timeoutMinutes: z.number().int().min(5).max(1_440).optional(),
-  modelSelection: researchModelSelectionSchema.optional(),
 }).strict();
 
 export type ResearchStatus =
@@ -67,9 +58,6 @@ export interface ResearchJob {
    * threaded into the completion wake so its reply posts to Slack. */
   sourceRequestId: string | undefined;
   timeoutMinutes: number | undefined;
-  /** Model override for this one research thread only. The bot's default
-   * model selection is never changed. */
-  modelSelection: ModelSelection | undefined;
   /** What the run is configured to use. The executed report must record
    * the actual provider (and any fallback) in its methodology section. */
   requestedProvider: "tinyfish";
@@ -95,13 +83,10 @@ export function researchDisplay(job: ResearchJob): { title: string; subtitle: st
   const plan = job.brief.length > MAX_DISPLAY_BRIEF
     ? `${job.brief.slice(0, MAX_DISPLAY_BRIEF)}\n\n…(truncated for display; the run uses the full brief)`
     : job.brief;
-  const model = job.modelSelection
-    ? `\n\nRun model: ${job.modelSelection.instanceId}/${job.modelSelection.model} (this run only; the bot's default model is unchanged).`
-    : "";
   return {
     title: "Confirm deep research",
     subtitle: job.title,
-    detail: `${plan}${model}\n\nConfirming runs this investigation once and delivers a cited report. Nothing is scheduled.`,
+    detail: `${plan}\n\nConfirming runs this investigation once and delivers a cited report. Nothing is scheduled.`,
   };
 }
 const MAX_DISPLAY_BRIEF = 2_000;
@@ -125,7 +110,6 @@ export class PendingResearchJobs {
     title: unknown;
     brief: unknown;
     timeoutMinutes?: unknown;
-    modelSelection?: unknown;
     idempotencyKey?: unknown;
     botId: string;
     threadId: string;
@@ -137,7 +121,6 @@ export class PendingResearchJobs {
       title: args.title,
       brief: args.brief,
       timeoutMinutes: args.timeoutMinutes,
-      modelSelection: args.modelSelection,
     });
     if (!parsed.success) throw new ResearchJobError("invalid research proposal", 400);
     const key = typeof args.idempotencyKey === "string" && args.idempotencyKey.trim()
@@ -176,7 +159,6 @@ export class PendingResearchJobs {
       sourceBotId: args.sourceBotId,
       sourceRequestId: args.sourceRequestId,
       timeoutMinutes: parsed.data.timeoutMinutes,
-      modelSelection: parsed.data.modelSelection ? structuredClone(parsed.data.modelSelection) : undefined,
       requestedProvider: "tinyfish",
       status: "proposed",
       executionThreadId: undefined,

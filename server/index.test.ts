@@ -5798,6 +5798,56 @@ describe("harness HTTP API", () => {
     }
   });
 
+  it("keeps a session-scoped model card off the bot default", async () => {
+    const chief = (await api("POST", "/api/bots", { name: "Clive" })).body.bot;
+    const scout = (await api("POST", "/api/bots", { name: "Scout" })).body.bot;
+    try {
+      expect((await api("PATCH", `/api/bots/${chief.id}`, { chiefOfStaff: true })).status).toBe(200);
+      expect((await api("PATCH", `/api/bots/${scout.id}`, {
+        modelSelection: { instanceId: "claude", model: "claude-haiku-5-5" },
+      })).status).toBe(200);
+      const token = await mintTestCapability(BASE, chief.id, chief.threadId);
+      const response = await fetch(`${BASE}/api/internal/model-requests`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          fromBotId: chief.id,
+          fromThreadId: chief.threadId,
+          forBotId: scout.id,
+          scope: "session",
+          modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
+          reason: "this session only",
+        }),
+      });
+      expect(response.status).toBe(201);
+      const proposed = z.object({ requestId: z.string() }).parse(await response.json());
+      const initial = (await api("GET", "/api/bots")).body;
+      const card = initial.bots
+        .find((candidate: { id: string }) => candidate.id === chief.id)
+        ?.messages.find((message: { card?: { requestId?: string } }) => message.card?.requestId === proposed.requestId);
+      expect(card?.card).toMatchObject({ proposal: "model", modelRequest: { scope: "session" } });
+      expect(card?.card.subtitle).toContain("only to this session");
+      expect(card?.card.subtitle).not.toContain("Default models apply to groups");
+
+      const confirmed = await api("POST", `/api/threads/${chief.threadId}/respond`, {
+        requestId: proposed.requestId,
+        behavior: "allow",
+      });
+      expect(confirmed.status).toBe(200);
+      const after = (await api("GET", "/api/bots")).body.bots;
+      expect(after.find((candidate: { id: string }) => candidate.id === scout.id).modelSelection)
+        .toMatchObject({ instanceId: "claude", model: "claude-haiku-5-5" });
+      const stored = JSON.parse(readFileSync(join(home, ".relay", "bots.json"), "utf8"));
+      const chiefRecord = stored.find((candidate: { id: string }) => candidate.id === chief.id);
+      const sourceTask = chiefRecord.tasks.find((task: { threadId: string }) => task.threadId === chief.threadId);
+      expect(sourceTask.sessionModels[scout.id]).toMatchObject({ instanceId: "claude", model: "claude-sonnet-5" });
+    } finally {
+      await api("POST", `/api/bots/${chief.id}/interrupt`);
+      await api("DELETE", `/api/bots/${chief.id}`);
+      await api("DELETE", `/api/bots/${scout.id}`);
+    }
+  });
+
   it("keeps a proposed tightening inert until confirmed, fails closed when loosened, and never leaks the receipt", async () => {
     const bot = (await api("POST", "/api/bots", { name: "Scout" })).body.bot;
     try {

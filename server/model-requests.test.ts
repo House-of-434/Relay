@@ -18,6 +18,8 @@ class MemoryStore implements ModelRequestStore {
   readonly bots = new Map<string, BotRecord>();
   readonly threads = new Map<string, StoredMessage[]>();
   readonly applied: Array<{ id: string; selection: ModelSelection }> = [];
+  readonly appliedSession: Array<{ sourceBotId: string; sourceThreadId: string; targetBotId: string; selection: ModelSelection }> = [];
+  readonly sessions = new Map<string, ModelSelection>();
   private sequence = 0;
 
   bot(id: string): BotRecord | undefined {
@@ -52,6 +54,18 @@ class MemoryStore implements ModelRequestStore {
     this.applied.push({ id, selection: structuredClone(selection) });
     bot.modelSelection = structuredClone(selection);
     return bot;
+  }
+
+  applySessionModel(sourceBotId: string, sourceThreadId: string, targetBotId: string, selection: ModelSelection): BotRecord | null {
+    const target = this.bots.get(targetBotId);
+    if (!target) return null;
+    this.appliedSession.push({ sourceBotId, sourceThreadId, targetBotId, selection: structuredClone(selection) });
+    this.sessions.set(`${sourceThreadId}:${targetBotId}`, structuredClone(selection));
+    return target;
+  }
+
+  sessionModelSelection(_sourceBotId: string, sourceThreadId: string, targetBotId: string): ModelSelection | undefined {
+    return this.sessions.get(`${sourceThreadId}:${targetBotId}`);
   }
 }
 
@@ -209,6 +223,27 @@ describe("ModelRequestService", () => {
     expect(result).toMatchObject({ claimed: true, state: "denied" });
     expect(store.messagesFor(bot.threadId)[0].card?.answered).toBe("deny");
     expect(store.applied).toHaveLength(0);
+  });
+
+  it("applies a session-scoped change without touching the bot default", () => {
+    const store = new MemoryStore();
+    const chief = addBot(store, "Clive", { instanceId: "claude", model: "haiku" });
+    const scout = addBot(store, "Scout", { instanceId: "claude", model: "haiku" });
+    const service = new ModelRequestService({ store });
+    const proposal = service.propose({
+      botId: chief.id, threadId: chief.threadId, targetBotId: scout.id, scope: "session",
+      selection: { instanceId: "claude", model: "sonnet" }, reason: "this research run only",
+    });
+    const card = store.messagesFor(chief.threadId)[0].card!;
+    expect(card.title).toContain("in this session");
+    expect(card.subtitle).toContain("Other sessions and the bot's default model stay unchanged");
+    expect(card.modelRequest).toMatchObject({ scope: "session", targetBotId: scout.id, before: { model: "haiku" } });
+    const result = service.resolve({ botId: chief.id, threadId: chief.threadId, requestId: proposal.requestId, behavior: "allow" });
+    expect(result).toMatchObject({ claimed: true, state: "applied", targetBotId: scout.id });
+    expect(store.applied).toHaveLength(0);
+    expect(store.appliedSession).toEqual([{ sourceBotId: chief.id, sourceThreadId: chief.threadId, targetBotId: scout.id, selection: { instanceId: "claude", model: "sonnet" } }]);
+    expect(scout.modelSelection).toEqual({ instanceId: "claude", model: "haiku" });
+    expect(store.sessionModelSelection(chief.id, chief.threadId, scout.id)).toEqual({ instanceId: "claude", model: "sonnet" });
   });
 
   it("rejects no-op, malformed and unattributable proposals", () => {

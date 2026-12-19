@@ -134,12 +134,15 @@ export interface TaskRecord extends WireTask {
     /** The thread that started the hop; clearing is scoped to it. */
     sourceThreadId: string;
   };
+  /** Session-scoped model overrides requested in this conversation, keyed by
+   * target bot id. Used when that bot opens a new thread from this session. */
+  sessionModels?: Record<string, ModelSelection>;
 }
 
 /** TaskRecord fields no client may see. Everything else must be on WireTask:
  * the exactness assertion below fails to compile when either side drifts,
  * so a new server field forces a decision — wire-visible or private here. */
-export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "mailRouted" | "mailRoutedVia" | "slackRouted" | "slackMirrorVia";
+export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "mailRouted" | "mailRoutedVia" | "slackRouted" | "slackMirrorVia" | "sessionModels";
 export type TaskWireProjection = Pick<TaskRecord, Exclude<keyof TaskRecord, TaskWirePrivateKeys>>;
 type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 type AssertSameKeys<A, B> = [keyof A] extends [keyof B] ? ([keyof B] extends [keyof A] ? true : never) : never;
@@ -154,7 +157,7 @@ export function toWireTask(task: TaskRecord): WireTask {
   const { resumeCursors: _resumeCursors, lastInstanceId: _lastInstanceId, handedMessages: _handedMessages,
     appliedCompactionId: _appliedCompactionId, contextFloor: _contextFloor, lastContextModel: _lastContextModel,
     mailRouted: _mailRouted, mailRoutedVia: _mailRoutedVia, slackRouted: _slackRouted,
-    slackMirrorVia: _slackMirrorVia,
+    slackMirrorVia: _slackMirrorVia, sessionModels: _sessionModels,
     ...wire } = task;
   return wire;
 }
@@ -1934,6 +1937,35 @@ export class Store {
     this.bots = this.bots.map((candidate) => candidate.id === id ? next : candidate);
     this.emit({ type: "bot", botId: id });
     return next;
+  }
+
+  /** A reviewed session-scoped model request: remember the selection for the
+   * target bot in this conversation. A bot's own session also switches the
+   * task now; a Chief's cross-bot request is carried when the target bot opens
+   * its next thread from this conversation. The bot default is untouched. */
+  applySessionModel(sourceBotId: string, sourceThreadId: string, targetBotId: string, selection: ModelSelection): BotRecord | null {
+    const sourceBot = this.bot(sourceBotId);
+    const target = this.bot(targetBotId);
+    const sourceTask = this.taskByThread(sourceBotId, sourceThreadId);
+    if (!sourceBot || !target || !sourceTask) return null;
+    sourceTask.sessionModels = { ...sourceTask.sessionModels, [targetBotId]: structuredClone(selection) };
+    if (sourceBotId === targetBotId) {
+      return this.switchTaskModel(targetBotId, sourceThreadId, selection, false, false) ? target : null;
+    }
+    if (sourceBot.threadId === sourceThreadId) this.mirrorActiveTask(sourceBot, sourceTask);
+    this.saveBots();
+    return target;
+  }
+
+  /** Session-scoped selection for the target bot in this conversation: an
+   * explicit session override, or the bot's own task selection when it owns
+   * this thread. */
+  sessionModelSelection(sourceBotId: string, sourceThreadId: string, targetBotId: string): ModelSelection | undefined {
+    const task = this.taskByThread(sourceBotId, sourceThreadId);
+    const override = task?.sessionModels?.[targetBotId];
+    if (override) return structuredClone(override);
+    if (sourceBotId === targetBotId && task) return structuredClone(task.modelSelection);
+    return undefined;
   }
 
   /** A bot created while nothing was runnable keeps an empty selection (the

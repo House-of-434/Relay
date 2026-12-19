@@ -7,13 +7,18 @@
  */
 import type { ModelSelection } from "./wire.ts";
 
+export type ModelRequestScope = "default" | "session";
+
 export interface ModelRequestCardData {
   version: 1;
   requestId: string;
   /** The proposing conversation; authority is fixed here. */
   botId: string;
   threadId: string;
-  /** Whose default model changes: the proposer, or a section peer named by a Chief. */
+  /** "session" changes only this conversation's selection for the target bot;
+   * "default" changes the bot's default for future sessions. */
+  scope?: ModelRequestScope;
+  /** Whose model changes: the proposer, or a section peer named by a Chief. */
   targetBotId: string;
   targetName: string;
   createdAt: number;

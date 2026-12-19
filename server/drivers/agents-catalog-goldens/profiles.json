@@ -1,7 +1,7 @@
 {
   "direct": {
-    "bytes": 50781,
-    "sha256": "52b2984aeb688e07653b93260f50d756cc2afac9195254513293ddc709cd78a9",
+    "bytes": 50198,
+    "sha256": "9f6193c6b30e0de7202d40e37275aad588e92481338ee862a65f3756343b3658",
     "tools": [
       "tool_result_read",
       "list_bots",
@@ -39,8 +39,8 @@
     ]
   },
   "direct+github-git": {
-    "bytes": 52759,
-    "sha256": "df259585f831a6e64602b105a2b752a9325fc1f15b3980ec2c02c3e0e301f673",
+    "bytes": 52176,
+    "sha256": "b99bb9cab24bc95a177ef029a43cb9845fa3474b24aa42fa8321667c27652a9b",
     "tools": [
       "tool_result_read",
       "list_bots",
@@ -80,8 +80,8 @@
     ]
   },
   "direct+shared": {
-    "bytes": 52526,
-    "sha256": "868a0d29e8b25ed42bba34ac0d3b47a851f2c18123b1c7d9c9c5ed252ba1ce42",
+    "bytes": 51943,
+    "sha256": "51810dc35ab620d10dbe324a4e6985f4ef70c2d1206573e5a7235b2b30189738",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -121,8 +121,8 @@
     ]
   },
   "direct+shared+github-git": {
-    "bytes": 54504,
-    "sha256": "4ce3672d27256c32cde44374caa84ed9317c1498101461a932723e9e9e7ab37d",
+    "bytes": 53921,
+    "sha256": "c2a0c630132be2d667586a9f84a47972bf9be5e2acf1216ae999772cb589013d",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -164,8 +164,8 @@
     ]
   },
   "direct+skills": {
-    "bytes": 52707,
-    "sha256": "ef69a4527f9ac1df06ead0b59f449ec637dc53a5396946abbf5185e2476d7d10",
+    "bytes": 52124,
+    "sha256": "9e2eb45539ec4180d57d72e0ef7054c06f5963e343533a24b31335b282e87275",
     "tools": [
       "tool_result_read",
       "list_bots",
@@ -205,8 +205,8 @@
     ]
   },
   "direct+skills+github-git": {
-    "bytes": 54685,
-    "sha256": "b3607d253a3941023a2e5a0325fb6f8c942d042f2ad2cf98d7b86544d93df639",
+    "bytes": 54102,
+    "sha256": "573f41c94720925291cb9d64ac88aa4667a212c92b49b1fa5ee68de81529aaf6",
     "tools": [
       "tool_result_read",
       "list_bots",
@@ -248,8 +248,8 @@
     ]
   },
   "direct+skills+shared": {
-    "bytes": 54452,
-    "sha256": "6b09760250303591ba40231bf9c442ce94bca260cebcd7f2db5143dce7b63bfd",
+    "bytes": 53869,
+    "sha256": "d6093e29eb41b129d4e5f1604a9865d3507fe8598bbf10b6322587910f6f2f83",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -291,8 +291,8 @@
     ]
   },
   "direct+skills+shared+github-git": {
-    "bytes": 56430,
-    "sha256": "b650893437cd830be8948b64f10f3065b0009fe6ac0d982b7c5b0a0122fbcf91",
+    "bytes": 55847,
+    "sha256": "44e5a7b390d3982fe1aa579ab79052453bea5edd76c821c86be82b1fa4a8fe79",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -336,8 +336,8 @@
     ]
   },
   "room": {
-    "bytes": 47022,
-    "sha256": "13214b9958c83a83588bb6a95da2506ca515481e7e2a027559dca26e5ebd6b2a",
+    "bytes": 46439,
+    "sha256": "712620823644b00e6530455ccfe2022935e2008d2b97227e6c3b480776b7f2d4",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -370,8 +370,8 @@
     ]
   },
   "room+shared": {
-    "bytes": 48767,
-    "sha256": "34c82589d48983590ecbe7f0caa4b0adf5b0cabc71fabc1c7eb50f0009fb29ae",
+    "bytes": 48184,
+    "sha256": "51c898f882b6e699129100282349f2d445b3fe121dd81914339ba47d048162ad",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -406,8 +406,8 @@
     ]
   },
   "room+skills": {
-    "bytes": 48948,
-    "sha256": "a695ccc73ffac3efcdbfc984a3b65145fa9e776f55dcd2fb8032e0f93cb10c90",
+    "bytes": 48365,
+    "sha256": "a87e5a45f7b22b017af717c5a8eea235463538d5a81784438f41b69779d6e5b8",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -442,8 +442,8 @@
     ]
   },
   "room+skills+shared": {
-    "bytes": 50693,
-    "sha256": "207aac9dc4434232a69b3f293b7f2e382e840b66817b3a9843e0917ee2406d28",
+    "bytes": 50110,
+    "sha256": "b6f0b78ecdef0621feea88537a91ba6194a572d45d29af4dee02b6f3e8767c31",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -480,8 +480,8 @@
     ]
   },
   "room+own-thread": {
-    "bytes": 48578,
-    "sha256": "bdf07d4616f1ae613cf22533f9f8394a354d3b74d2d978ea99c7eaa66753750f",
+    "bytes": 47995,
+    "sha256": "e4a267e5ae6c4f28f7fbe57f6ae0dbcdd1fe88067a6d3e033efa327ab597f7a6",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -515,8 +515,8 @@
     ]
   },
   "room+own-thread+shared": {
-    "bytes": 50323,
-    "sha256": "47288bd4ccdbc56e7abf734c578ec2d575b66bc87c30cb2dd3042a0af44ca50a",
+    "bytes": 49740,
+    "sha256": "2f6eda9055eae80fa65252bf289bb24aa3a48d8361473b77fb04bb032ffb2443",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -552,8 +552,8 @@
     ]
   },
   "room+own-thread+skills": {
-    "bytes": 50504,
-    "sha256": "dadebada33e9394667a87445612027094b53005b271bb81aead5cc715fe28054",
+    "bytes": 49921,
+    "sha256": "40740e28c658ac32c5451bef6f88d026aebd76bc107933375b6fc0efda7b7e36",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -589,8 +589,8 @@
     ]
   },
   "room+own-thread+skills+shared": {
-    "bytes": 52249,
-    "sha256": "4247cc55c98dcdf9722a96aeb1dfbaa915215932cc84880741fc5c793f9210e1",
+    "bytes": 51666,
+    "sha256": "54743468cfcdae254791daeed357b178cec6dce6aa209285ca6e748f88edbc22",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -628,8 +628,8 @@
     ]
   },
   "direct+skills+shared+github-git+drive": {
-    "bytes": 63596,
-    "sha256": "86ee3e7d15494465e5cfc4d63edce98345d711fd34f6c5ce2e95460fd7f9f6d8",
+    "bytes": 63013,
+    "sha256": "af4c92315e0f4891f8bce373da594cd81d1c366fd52617823a7a51bcde31d311",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -681,8 +681,8 @@
     ]
   },
   "room+own-thread+skills+shared+drive": {
-    "bytes": 59415,
-    "sha256": "14eec1336a9184a2308b542b04320b7175d45ab0d81d28e74d4773860729be9b",
+    "bytes": 58832,
+    "sha256": "e059f4ebb76cb7563485da72bb100a4adb5d75ddd9d6e4a75bf4b6f7bc05fd5f",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -728,8 +728,8 @@
     ]
   },
   "direct+skills+shared+cloud-home": {
-    "bytes": 54452,
-    "sha256": "6b09760250303591ba40231bf9c442ce94bca260cebcd7f2db5143dce7b63bfd",
+    "bytes": 53869,
+    "sha256": "d6093e29eb41b129d4e5f1604a9865d3507fe8598bbf10b6322587910f6f2f83",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -771,8 +771,8 @@
     ]
   },
   "room+own-thread+skills+shared+cloud-home": {
-    "bytes": 52249,
-    "sha256": "4247cc55c98dcdf9722a96aeb1dfbaa915215932cc84880741fc5c793f9210e1",
+    "bytes": 51666,
+    "sha256": "54743468cfcdae254791daeed357b178cec6dce6aa209285ca6e748f88edbc22",
     "tools": [
       "tool_result_read",
       "list_shared_computers",

@@ -1327,7 +1327,7 @@
     },
     {
       "name": "propose_deep_research",
-      "description": "Propose a bounded one-shot investigation: a thorough research task the person asked for, or a question complex enough that quick inline search cannot answer it. Pass a short title plus the full brief and plan preview (which sources to check and what to compare — not a rigid query list). If the person or delegator asked for a specific model for this run only, pass it as model_selection; it applies only to this research thread and never changes the bot's default model. The confirmation card shows the plan; on Confirm Relay opens a dedicated research thread and runs the investigation there exactly once, delivering a cited report; Cancel runs nothing. This creates no routine, no schedule, and no calendar entry — never use propose_routine for one-shot research. Read the result: granted Full Access may apply the change immediately. If applied, continue the requested work without another confirmation. Only a pending result requires ending the turn and waiting for the in-app decision. Never claim success from the permission mode alone; report failed or cancelled results honestly. This does not elevate another bot's execution permissions.",
+      "description": "Propose a bounded one-shot investigation: a thorough research task the person asked for, or a question complex enough that quick inline search cannot answer it. Pass a short title plus the full brief and plan preview (which sources to check and what to compare — not a rigid query list). The confirmation card shows the plan; on Confirm Relay opens a dedicated research thread and runs the investigation there exactly once, delivering a cited report; Cancel runs nothing. This creates no routine, no schedule, and no calendar entry — never use propose_routine for one-shot research. Read the result: granted Full Access may apply the change immediately. If applied, continue the requested work without another confirmation. Only a pending result requires ending the turn and waiting for the in-app decision. Never claim success from the permission mode alone; report failed or cancelled results honestly. This does not elevate another bot's execution permissions.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1349,35 +1349,6 @@
             "minimum": 5,
             "maximum": 1440,
             "description": "Safety cap for active work in minutes. Omit for the default."
-          },
-          "model_selection": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "instanceId": {
-                "type": "string",
-                "minLength": 1,
-                "description": "Engine instance id, for example claude or codex."
-              },
-              "model": {
-                "type": "string",
-                "minLength": 1,
-                "description": "Exact model id on that instance."
-              },
-              "effort": {
-                "type": "string",
-                "description": "Optional effort level the instance offers; omit for the engine default."
-              },
-              "variant": {
-                "type": "string",
-                "description": "Optional explicit model variant; choose this or effort, not both."
-              }
-            },
-            "required": [
-              "instanceId",
-              "model"
-            ],
-            "description": "Optional model for this research run only; the bot's default model stays unchanged. Use exact ids from the person or list_team_setup. Omit to use the bot's current model."
           },
           "idempotency_key": {
             "type": "string",
@@ -1828,7 +1799,7 @@
     },
     {
       "name": "propose_model",
-      "description": "Submit a user-requested switch of this bot's DEFAULT engine and model for future sessions. Use ONLY when the person explicitly asks to change the default model or use a model going forward; never use it for a model requested for one task/run (for deep research pass model_selection to propose_deep_research instead). Use the exact instance and model ids the person named, or for a Chief the ids from the team-setup catalog. The card warns about capabilities the switch gains or loses; existing threads keep their current models. Read the result: granted Full Access may apply the change immediately. If applied, continue the requested work without another confirmation. Only a pending result requires ending the turn and waiting for the in-app decision. Never claim success from the permission mode alone; report failed or cancelled results honestly. This does not elevate another bot's execution permissions.",
+      "description": "Submit a user-requested model change through a confirmation card. Use scope session when the person names a model for this session or task only (for example deep research on Sonnet for this run); it changes only this session and leaves the bot's default model unchanged. Use scope default only when the person explicitly asks to change the bot's default model or use it going forward; existing threads keep their current models. Use the exact instance and model ids the person named, or for a Chief the ids from the team-setup catalog. Read the result: granted Full Access may apply the change immediately. If applied, continue the requested work without another confirmation. Only a pending result requires ending the turn and waiting for the in-app decision. Never claim success from the permission mode alone; report failed or cancelled results honestly. This does not elevate another bot's execution permissions.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1860,7 +1831,15 @@
               "instanceId",
               "model"
             ],
-            "description": "The new default selection."
+            "description": "The new model selection."
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "session",
+              "default"
+            ],
+            "description": "session: apply only to this session/conversation, leaving the bot default unchanged. default: change the bot's default model for future sessions only when the person explicitly asks for that. Omit only when the person explicitly asked to change the default."
           },
           "reason": {
             "type": "string",
@@ -1870,7 +1849,7 @@
           },
           "for_bot_id": {
             "type": "string",
-            "description": "Chief of Staff only: the id of another bot in your section whose default model this changes. Omit to change your own."
+            "description": "Chief of Staff only: the id of another bot in your section whose model this changes. Omit to change your own."
           }
         },
         "required": [

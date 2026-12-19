@@ -5,7 +5,7 @@
 // exactly like applyTeamSetup: saved per-thread selections are never
 // rewritten. Staleness is a snapshot of the one field being changed, not
 // the team-setup plan's whole-state revision hash.
-import type { ModelRequestCardData } from "../shared/model-request.ts";
+import type { ModelRequestCardData, ModelRequestScope } from "../shared/model-request.ts";
 import type { ProposalKind } from "../shared/proposal-card.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import { harnessCapabilityLines, type DriverCapabilities } from "./harness-capabilities.ts";
@@ -15,6 +15,7 @@ import type { BotRecord } from "./store.ts";
 
 const MAX_REASON = 500;
 const STALE = "This bot's default model changed after this card was prepared. Ask the bot to review it and propose again.";
+const SESSION_STALE = "This session's model changed after this card was prepared. Ask the bot to review it and propose again.";
 const NO_SUCH_BOT = "That bot no longer exists";
 
 export interface OptionCardLike {
@@ -47,6 +48,12 @@ export interface ModelRequestStore {
   /** The reviewed commit path: replaces the default and stamps tasks the
    * same way applyTeamSetup does, so per-thread selections survive. */
   applyModelDefault(id: string, selection: ModelSelection): BotRecord | null;
+  /** The session-scoped commit path: changes only the source conversation's
+   * selection for the target bot; the bot's default stays untouched. */
+  applySessionModel(sourceBotId: string, sourceThreadId: string, targetBotId: string, selection: ModelSelection): BotRecord | null;
+  /** Current session-scoped selection for (source conversation, target bot),
+   * when one exists. Absence means no session override yet. */
+  sessionModelSelection?(sourceBotId: string, sourceThreadId: string, targetBotId: string): ModelSelection | undefined;
 }
 
 export interface ModelRequestServiceOptions {
@@ -120,11 +127,25 @@ function parseSelection(input: unknown): ModelSelection {
 export function modelCardCopy(args: {
   targetName: string;
   crossBot: boolean;
+  scope: ModelRequestScope;
   before: ModelSelection;
   selection: ModelSelection;
   reason: string;
   capabilityLines: string[];
 }): { title: string; summary: string; detail: string } {
+  if (args.scope === "session") {
+    const title = args.crossBot
+      ? "Use " + args.selection.model + " for @" + args.targetName + " in this session?"
+      : "Change " + args.targetName + "'s model for this session?";
+    const lines: string[] = args.crossBot
+      ? ["Whose session model: @" + args.targetName, "Why: " + args.reason]
+      : ["Why: " + args.reason];
+    lines.push("Session engine/model: " + JSON.stringify(args.before) + " → " + JSON.stringify(args.selection));
+    lines.push(...args.capabilityLines);
+    lines.push("This applies only to this session. Other sessions and the bot's default model stay unchanged.");
+    lines.push("Nothing runs.");
+    return { title, summary: title + " · session engine/model", detail: lines.join("\n") };
+  }
   const title = args.crossBot
     ? "Change @" + args.targetName + "'s default engine/model?"
     : "Change " + args.targetName + "'s default engine/model?";
@@ -163,6 +184,7 @@ export class ModelRequestService {
     botId: string;
     threadId: string;
     targetBotId?: string;
+    scope?: ModelRequestScope;
     selection: unknown;
     reason: unknown;
     from?: { botId: string; name: string; color: string };
@@ -183,6 +205,7 @@ export class ModelRequestService {
     const selection = parseSelection(args.selection);
 
     const targetBotId = args.targetBotId?.trim() || args.botId;
+    const scope: ModelRequestScope = args.scope === "session" ? "session" : "default";
     const target = this.store.bot(targetBotId);
     if (!target) throw new ModelRequestError(NO_SUCH_BOT, 404);
     const crossBot = targetBotId !== args.botId;
@@ -190,7 +213,12 @@ export class ModelRequestService {
       const refusal = this.validateTarget(args.botId, targetBotId);
       if (refusal) throw new ModelRequestError(refusal, 403);
     }
-    if (sameSelection(selection, target.modelSelection)) throw new ModelRequestError("Nothing would change");
+    const before = structuredClone(
+      scope === "session"
+        ? (this.store.sessionModelSelection?.(args.botId, args.threadId, targetBotId) ?? target.modelSelection)
+        : target.modelSelection,
+    );
+    if (sameSelection(selection, before)) throw new ModelRequestError("Nothing would change");
     if (this.validateModel) {
       const refusal = this.validateModel(selection, target);
       if (refusal) throw new ModelRequestError(refusal, 400);
@@ -198,7 +226,6 @@ export class ModelRequestService {
 
     const requestId = newId();
     const targetName = redactSecretsInText(target.name);
-    const before = structuredClone(target.modelSelection);
     const capabilityLines = this.driverCapabilities
       ? harnessCapabilityLines(this.driverCapabilities(before.instanceId), this.driverCapabilities(selection.instanceId))
       : [];
@@ -207,6 +234,7 @@ export class ModelRequestService {
       requestId,
       botId: args.botId,
       threadId: args.threadId,
+      scope,
       targetBotId,
       targetName,
       createdAt: this.now(),
@@ -214,7 +242,7 @@ export class ModelRequestService {
       selection,
       before,
     };
-    const copy = modelCardCopy({ targetName, crossBot, before, selection, reason, capabilityLines });
+    const copy = modelCardCopy({ targetName, crossBot, scope, before, selection, reason, capabilityLines });
     const persistence = this.canPersist?.(args.botId, args.threadId);
     if (persistence && !persistence.ok) throw new ModelRequestError(persistence.error, persistence.status);
     const automatic = submitted && this.autoApply?.(args.botId, args.threadId) === true;
@@ -282,24 +310,31 @@ export class ModelRequestService {
         this.store.patchMessage(args.threadId, message.id, { card: { ...card, answered: "deny", held: undefined } });
         return { claimed: true, state: "denied" };
       }
-      // Idempotent close: if the exact requested selection is already the
-      // default (a crash after apply, or the same change arriving twice),
-      // settle the card without mutating anything again.
-      if (sameSelection(payload.selection, target.modelSelection)) {
+      const sessionScope = payload.scope === "session";
+      const current = sessionScope
+        ? (this.store.sessionModelSelection?.(payload.botId, payload.threadId, payload.targetBotId) ?? payload.before)
+        : target.modelSelection;
+      // Idempotent close: if the exact requested selection is already live
+      // (a crash after apply, or the same change arriving twice), settle the
+      // card without mutating anything again.
+      if (sameSelection(payload.selection, current)) {
         const settled = this.store.patchMessage(args.threadId, message.id, {
           card: { ...card, answered: "allow", held: undefined, modelRequest: { ...payload, appliedAt: payload.appliedAt ?? this.now() } },
         });
         if (!settled) throw new ModelRequestError("This model confirmation card is no longer available", 409);
         return { claimed: true, state: "already_settled", behavior: "allow" };
       }
-      if (!sameSelection(payload.before, target.modelSelection)) {
-        throw new ModelRequestError(STALE, 409);
+      if (!sameSelection(payload.before, current)) {
+        throw new ModelRequestError(sessionScope ? SESSION_STALE : STALE, 409);
       }
       if (this.validateModel) {
         const refusal = this.validateModel(payload.selection, target);
         if (refusal) throw new ModelRequestError(refusal, 409);
       }
-      if (!this.store.applyModelDefault(target.id, payload.selection)) throw new ModelRequestError(NO_SUCH_BOT, 404);
+      const applied = sessionScope
+        ? this.store.applySessionModel(payload.botId, payload.threadId, payload.targetBotId, payload.selection)
+        : this.store.applyModelDefault(target.id, payload.selection);
+      if (!applied) throw new ModelRequestError(NO_SUCH_BOT, 404);
 
       const appliedAt = this.now();
       const settled = this.store.patchMessage(args.threadId, message.id, {
@@ -310,10 +345,14 @@ export class ModelRequestService {
     } catch (error) {
       const status = error instanceof ModelRequestError ? error.status : 400;
       const detail = error instanceof Error ? error.message : String(error);
-      const applied = sameSelection(payload.selection, this.store.bot(payload.targetBotId)?.modelSelection ?? payload.before);
+      const sessionScope = payload.scope === "session";
+      const nowSelection = sessionScope
+        ? (this.store.sessionModelSelection?.(payload.botId, payload.threadId, payload.targetBotId) ?? this.store.bot(payload.targetBotId)?.modelSelection)
+        : this.store.bot(payload.targetBotId)?.modelSelection;
+      const applied = sameSelection(payload.selection, nowSelection ?? payload.before);
       const notice = card.dismissed && card.options.length === 0
-        ? "Default model saved. Recording the operation receipt could not finish; the change will not be applied again."
-        : "Default model saved. Confirm again to finish recording this decision; the change will not be applied again.";
+        ? "Model saved. Recording the operation receipt could not finish; the change will not be applied again."
+        : "Model saved. Confirm again to finish recording this decision; the change will not be applied again.";
       try {
         this.store.patchMessage(args.threadId, message.id, {
           card: { ...card, held: applied ? notice : redactSecretsInText(detail).slice(0, 500) },
