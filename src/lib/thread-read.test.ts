@@ -3,7 +3,7 @@ import { initialState, reducer, type AppState, type Bot, type BotAnnouncement, t
 import { botUnreadThreadIds, folderUnreadThreadIds, markBotRead, markFolderRead } from "./thread-read";
 
 const bot: Bot = {
-  id: "maus", threadId: "elsewhere", name: "Maus", title: "", description: "", notifications: true,
+  id: "relay", threadId: "elsewhere", name: "Relay", title: "", description: "", notifications: true,
   color: "green", unread: true, messages: [], modelSelection: { instanceId: "fake", model: "test" },
   projects: [{ id: "archive", name: "Archived" }, { id: "work", name: "Work" }],
   tasks: [
@@ -36,10 +36,10 @@ describe("mark bot as read", () => {
     await markBotRead(bot, request, onRead);
 
     expect(request.mock.calls).toEqual([
-      ["/api/bots/maus/read", { method: "POST", body: '{"threadId":"archive-done"}' }],
-      ["/api/bots/maus/read", { method: "POST", body: '{"threadId":"archive-waiting"}' }],
-      ["/api/bots/maus/read", { method: "POST", body: '{"threadId":"elsewhere"}' }],
-      ["/api/bots/maus/read", { method: "POST", body: '{"threadId":"loose"}' }],
+      ["/api/bots/relay/read", { method: "POST", body: '{"threadId":"archive-done"}' }],
+      ["/api/bots/relay/read", { method: "POST", body: '{"threadId":"archive-waiting"}' }],
+      ["/api/bots/relay/read", { method: "POST", body: '{"threadId":"elsewhere"}' }],
+      ["/api/bots/relay/read", { method: "POST", body: '{"threadId":"loose"}' }],
     ]);
     expect(state.selectedId).toBe(before.selectedId);
     expect(state.bots[0]!.unread).toBe(false);
@@ -84,8 +84,8 @@ describe("mark folder as read", () => {
     await markFolderRead(owner, "archive", request, onRead);
 
     expect(request.mock.calls).toEqual([
-      ["/api/bots/maus/read", { method: "POST", body: '{"threadId":"archive-done"}' }],
-      ["/api/bots/maus/read", { method: "POST", body: '{"threadId":"archive-waiting"}' }],
+      ["/api/bots/relay/read", { method: "POST", body: '{"threadId":"archive-done"}' }],
+      ["/api/bots/relay/read", { method: "POST", body: '{"threadId":"archive-waiting"}' }],
     ]);
     expect(onRead.mock.calls.map(([updated]) => updated.tasks!.filter((task) => task.unread).map((task) => task.threadId))).toEqual([
       ["archive-waiting", "elsewhere", "loose"], ["elsewhere", "loose"],

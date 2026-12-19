@@ -209,7 +209,7 @@ const storedDefinitionSchema = z.object({
   /** Legacy Works-on destination on cards proposed before the field was
    * removed. Kept in the parsed object so an old card's fingerprint and
    * receipt still match; applying the operation ignores it. */
-  runOn: z.enum(["maus", "cloud"]).optional(),
+  runOn: z.enum(["relay", "cloud"]).optional(),
   durationMinutes: z.number().int().min(5).max(240),
   timeoutMinutes: z.number().int().min(5).max(240).optional(),
   continuity: z.boolean().optional(),

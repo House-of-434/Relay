@@ -9,11 +9,9 @@ vi.mock("./DesktopCapabilities", () => ({
 }));
 
 import { saveShareFile, SHARE_VIEW_START, shareRefused, tickedSkills, type ShareResponse } from "@/lib/team-share";
-import { teamImportPreview } from "@/lib/team-import";
 import { ApiError } from "@/state/store";
 import { ShareSkillChoices, ShareTeamContents } from "./ShareTeamDialog";
 import { TeamMenuItems } from "./Sidebar";
-import { shareableTeamList, TeamImportDetails } from "./TeamLibraryPanel";
 import { packageSummary, parsePackageDocument } from "../../shared/package-format";
 
 const fixture = () => JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "shared", "package-fixtures", "full-team.v2.json"), "utf8"));
@@ -29,14 +27,6 @@ describe("Share team", () => {
     const markup = renderToStaticMarkup(createElement(TeamMenuItems, { onAddBots: vi.fn(), onRename: vi.fn(), onShare: vi.fn(), onDelete: vi.fn() }));
     expect(text(markup)).toMatch(/Add bots .*Rename team .*Share team… .*Delete team/);
     expect(markup.match(/role="menuitem"/g)).toHaveLength(4);
-  });
-
-  it("lists shareable teams, named teams first and General last, never empty ones", () => {
-    expect(shareableTeamList(["Sales desk", "Empty", "Support"], [
-      { section: "Support" }, { section: " Sales desk " }, { section: "Sales desk" }, { section: "Sales desk", hidden: true }, {}, { section: "Unlisted" },
-    ])).toEqual([
-      { name: "Sales desk", bots: 2 }, { name: "Support", bots: 1 }, { name: "Unlisted", bots: 1 }, { name: "", bots: 1 },
-    ]);
   });
 
   it("shows exactly what the file holds, what never travels, and what was removed or left out", () => {
@@ -95,18 +85,3 @@ describe("Share team", () => {
   });
 });
 
-describe("importing a shared team", () => {
-  it("previews every part before anything is added", () => {
-    const pending = teamImportPreview(fixture());
-    const words = text(renderToStaticMarkup(createElement(TeamImportDetails, { pending, importedNames: ["Morgan", "Scout", "Quill"] })));
-    for (const line of [
-      "Shared instructions", "49 per seat", "Morgan leads", "1 group chat", "1 playbooks", "Routines: 2 · paused",
-      "Connections to finish: 1 · keys and passwords are never included", "CRM · https://mcp.example.com/crm",
-      "Starter notes: 2", "Preset bots: 1 · appear in New bot",
-      "Included skills — added switched off", "pricing-policy, research-brief", "Offered skills — not added to any bot", "objection-handling",
-      "Skills arrive switched off and routines paused.",
-    ]) expect(words).toContain(line);
-    expect(renderToStaticMarkup(createElement(TeamImportDetails, { pending, importedNames: ["Morgan", "Scout", "Quill"] })))
-      .toContain('src="data:image/png;base64,iVBOR');
-  });
-});

@@ -1143,7 +1143,7 @@
           "run_on": {
             "type": "string",
             "enum": [
-              "maus"
+              "relay"
             ],
             "description": "Keep the bot's selected model and configured computer. Omit this field for normal schedules."
           },
@@ -1353,7 +1353,7 @@
               "run_on": {
                 "type": "string",
                 "enum": [
-                  "maus"
+                  "relay"
                 ],
                 "description": "Keep the bot's selected model and configured computer. Omit this field for normal schedules."
               },

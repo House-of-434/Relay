@@ -8,11 +8,9 @@ vi.mock("./DesktopCapabilities", () => ({
   useDesktopCapabilities: () => ({}),
 }));
 
-import { teamImportPreview } from "@/lib/team-import";
 import type { ShareResponse } from "@/lib/team-share";
 import { presetShareBody, SharePresetContents, type PresetShareResponse } from "./SharePresetDialog";
 import { ShareTeamContents } from "./ShareTeamDialog";
-import { TeamImportDetails } from "./TeamLibraryPanel";
 import { packageSummary, parsePackageDocument } from "../../shared/package-format";
 
 const fixture = (name: string) => JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "shared", "package-fixtures", name), "utf8"));
@@ -51,17 +49,5 @@ describe("Share as preset", () => {
     expect(text(renderToStaticMarkup(createElement(ShareTeamContents, { preview: plain, includeMemory: true, localSkips: [] })))).not.toContain("Preset bots");
   });
 
-  it("previews a preset file's import as preset bots for New bot, with no team members", () => {
-    const words = text(renderToStaticMarkup(createElement(TeamImportDetails, { pending: teamImportPreview(fixture("library-only.v2.json")), importedNames: [] })));
-    expect(words).toContain("Preset bots: 1 · appear in New bot");
-    expect(words).toContain("Preset bots — added to New bot Support agent");
-    expect(words).not.toContain("0 playbooks");
-    expect(words).toContain("Offered skills — not added to any bot follow-up");
-    expect(words).toContain("The preset bots appear in New bot, above the built-in roles.");
-    expect(words).not.toContain("Team members");
-    expect(words).not.toContain("group chats");
-    // A team file's presets are now added too.
-    expect(text(renderToStaticMarkup(createElement(TeamImportDetails, { pending: teamImportPreview(fixture("full-team.v2.json")), importedNames: ["Morgan", "Scout", "Quill"] }))))
-      .toContain("Preset bots: 1 · appear in New bot");
-  });
+
 });

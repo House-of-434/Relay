@@ -15,9 +15,9 @@ import {
 const frame: NotifyFrame = {
   kind: "done",
   botId: "bot-1",
-  botName: "Maus",
+  botName: "Relay",
   threadId: "thread-1",
-  title: "Maus finished",
+  title: "Relay finished",
   body: "All done",
 };
 

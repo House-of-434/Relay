@@ -1,7 +1,7 @@
-import { MAUS_COLORS, type MausColor } from "./mascot";
+import { RELAY_COLORS, type RelayColor } from "./mascot";
 import { isMentionBoundary, isMentionNameContinuation } from "../../shared/mention-boundary";
 
-export type MentionPeer = { name: string; hidden?: boolean; color?: MausColor };
+export type MentionPeer = { name: string; hidden?: boolean; color?: RelayColor };
 export type MentionRange = { start: number; end: number; color?: string };
 
 /** Filter the composer's mention roster without silently truncating it.
@@ -31,7 +31,7 @@ export function mentionRanges(text: string, peers: readonly MentionPeer[], every
     const length = all ? 8 : peer?.name.length;
     if (length === undefined) continue;
     // Only palette values enter CSS. @everyone has no individual bot identity.
-    const color = !all && peer?.color && Object.hasOwn(MAUS_COLORS, peer.color) ? MAUS_COLORS[peer.color] : undefined;
+    const color = !all && peer?.color && Object.hasOwn(RELAY_COLORS, peer.color) ? RELAY_COLORS[peer.color] : undefined;
     ranges.push({ start: at, end: at + length + 1, ...(color ? { color } : {}) });
     at += length;
   }

@@ -11,13 +11,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ANCHOR_EFFECTS, currentStep, stepNumber, TOUR_STEPS, withTourFinished, type TourEffect, type TourStep } from "@/lib/guided-tour";
 import { t } from "@/lib/i18n";
 import { emailGateDone, readTourSeen, tourStorage, writeTourSeen } from "@/lib/first-run";
-import type { MausState } from "@/lib/mascot";
+import type { RelayState } from "@/lib/mascot";
 import { EMPTY_ONBOARDING, hintSeenPatch, type OnboardingStatus } from "@/lib/onboarding";
 import type { LocaleKey } from "@/locales";
 import { api, useStore } from "@/state/store";
 import { Spotlight } from "./Spotlight";
 
-const MASCOT: Record<TourStep["id"], MausState> = {
+const MASCOT: Record<TourStep["id"], RelayState> = {
   "tour.composer": "happy",
   "tour.tools": "curious",
   "tour.apps": "happy",

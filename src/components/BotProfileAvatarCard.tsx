@@ -6,11 +6,11 @@ import { useBotEditor } from "./bot-settings/BotEditorContext";
 import { imageAttachmentFromFile } from "@/lib/composer-attachments";
 import { cn } from "@/lib/cn";
 import {
-  MAUS_COLORS,
+  RELAY_COLORS,
   mascotBodyFor,
-  MAUS_COLOR_NAMES,
-  type MausMotion,
-  type MausState,
+  RELAY_COLOR_NAMES,
+  type RelayMotion,
+  type RelayState,
 } from "@/lib/mascot";
 import {
   AVATAR_FOCUS_CENTER,
@@ -23,7 +23,7 @@ import {
   type BotAvatarCrop,
 } from "../../shared/bot-avatar";
 import { MASCOT_BODIES, MASCOT_BODY_IDS } from "../../shared/mascot-bodies";
-import { BotAvatar, MausAvatar } from "./Avatar";
+import { BotAvatar, RelayAvatar } from "./Avatar";
 import { useOrganizationBranding } from "@/lib/use-organization-branding";
 
 type AvatarPatch = Partial<
@@ -131,8 +131,8 @@ export function BotProfileAvatarCard({
   onPatch,
 }: {
   bot: Bot;
-  activeState: MausState;
-  mascotMotion: { kind: Exclude<MausMotion, "none">; nonce: number } | null;
+  activeState: RelayState;
+  mascotMotion: { kind: Exclude<RelayMotion, "none">; nonce: number } | null;
   onPatch: (patch: AvatarPatch) => void;
 }) {
   const { uploadAvatar } = useBotEditor();
@@ -271,7 +271,7 @@ export function BotProfileAvatarCard({
               Color
             </div>
             <div className="flex flex-wrap gap-2.5">
-              {MAUS_COLOR_NAMES.map((color) => (
+              {RELAY_COLOR_NAMES.map((color) => (
                 <button
                   key={color}
                   type="button"
@@ -282,7 +282,7 @@ export function BotProfileAvatarCard({
                     "size-10 rounded-full border-2 border-transparent transition-transform hover:scale-110 disabled:opacity-50",
                     bot.color === color && "ring-2 ring-accent-border ring-offset-2 ring-offset-card",
                   )}
-                  style={{ backgroundColor: MAUS_COLORS[color] }}
+                  style={{ backgroundColor: RELAY_COLORS[color] }}
                   title={color}
                   aria-label={`Use ${color} mascot color`}
                 />
@@ -308,7 +308,7 @@ export function BotProfileAvatarCard({
                       : "text-ink-secondary hover:bg-control/60",
                   )}
                 >
-                  <MausAvatar color={bot.color} bodyId={id} size={34} animated={false} trackPointer={false} />
+                  <RelayAvatar color={bot.color} bodyId={id} size={34} animated={false} trackPointer={false} />
                 </button>
               ))}
             </div>

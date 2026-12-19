@@ -104,7 +104,7 @@ it("takes cron through the real routine tools and confirmation, preserving its z
       name: "Explicit Boat", instructions: "Run on the Boat-hosted agent.", schedule, run_on: "box",
     }, "Try the separate Boat runner without a Boat account.", true);
     const boatResponse = providerEvidence().at(-1).evidence.find((entry: any) => entry.step?.tool === "propose_routine").response;
-    expect(boatResponse.result.content[0].text).toContain('only supports "maus"');
+    expect(boatResponse.result.content[0].text).toContain('only supports "relay"');
     const before = await current();
     for (const invalid of [
       { type: "cron", expression: "0 9 1 * *" },

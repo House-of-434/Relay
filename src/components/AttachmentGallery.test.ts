@@ -121,8 +121,8 @@ describe("message gallery", () => {
   });
 
   it("sends a Windows path with its backslash before punctuation intact", () => {
-    expect(collectMessageFiles("[report](C:\\Users\\Maus\\.relay\\workspaces\\bot\\report.md)")).toEqual([
-      { path: "C:\\Users\\Maus\\.relay\\workspaces\\bot\\report.md", name: "report.md", linked: true },
+    expect(collectMessageFiles("[report](C:\\Users\\Relay\\.relay\\workspaces\\bot\\report.md)")).toEqual([
+      { path: "C:\\Users\\Relay\\.relay\\workspaces\\bot\\report.md", name: "report.md", linked: true },
     ]);
   });
 

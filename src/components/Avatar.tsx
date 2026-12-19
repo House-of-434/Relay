@@ -1,8 +1,8 @@
 // Bot avatar — the Blob Studio "Cursor" mascot (CursorAvatar.tsx), wrapped
-// in the app's historical MausAvatar API so no call site changes: per-bot
+// in the app's historical RelayAvatar API so no call site changes: per-bot
 // color becomes a body gradient, the app's one-shot motion beats borrow the
 // face/state for a moment, and the eyes follow the pointer. The previous
-// hand-built Maus body + face engine (maus-engine/face/driver) is gone;
+// hand-built Relay body + face engine (relay-engine/face/driver) is gone;
 // CursorAvatar owns morphing, blinking, drift, body motion and effects.
 import {
   forwardRef,
@@ -13,7 +13,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { MAUS_COLORS, mascotBodyFor, type MausColor, type MausMotion, type MausState } from "@/lib/mascot";
+import { RELAY_COLORS, mascotBodyFor, type RelayColor, type RelayMotion, type RelayState } from "@/lib/mascot";
 import { CursorAvatar, type CursorAvatarHandle } from "./CursorAvatar";
 import { botAvatarProfile, clampAvatarFocus, clampAvatarZoom, type BotAvatarCrop } from "../../shared/bot-avatar";
 import { MASCOT_BODIES, botMascotBody, type MascotBodyId } from "../../shared/mascot-bodies";
@@ -34,7 +34,7 @@ const POINTER_GAZE = { forward: 1, authored: 0.25 };
  */
 interface MotionFaces
   extends Partial<
-    Record<Exclude<MausMotion, "none">, { state?: MausState; blink?: boolean; spin?: number }>
+    Record<Exclude<RelayMotion, "none">, { state?: RelayState; blink?: boolean; spin?: number }>
   > {}
 
 const MOTION_FACE: MotionFaces = {
@@ -74,22 +74,22 @@ function mix(hex: string, toward: string, t: number): string {
  * shadow), with the same light/dark spread as the pack's default green
  * ["#9FE6B5", "#3FAE6E", "#1C7A4C"].
  */
-const gradientFor = (color: MausColor): [string, string, string] => {
-  const fill = MAUS_COLORS[color] ?? MAUS_COLORS.green;
+const gradientFor = (color: RelayColor): [string, string, string] => {
+  const fill = RELAY_COLORS[color] ?? RELAY_COLORS.green;
   return [mix(fill, "#ffffff", 0.55), fill, mix(fill, "#000000", 0.42)];
 };
 
-export type MausAvatarHandle = CursorAvatarHandle;
+export type RelayAvatarHandle = CursorAvatarHandle;
 
-export type MausAvatarProps = {
-  color: MausColor;
+export type RelayAvatarProps = {
+  color: RelayColor;
   /** Named behaviour — drives the expression pool, its cadence and blinking. */
-  state?: MausState;
+  state?: RelayState;
   /** Pin one of the 25 faces and stop the state's own drift. */
   expression?: number;
   size?: number;
   label?: string;
-  motion?: MausMotion;
+  motion?: RelayMotion;
   motionKey?: number;
   /** Head turn in degrees. */
   turn?: number;
@@ -121,7 +121,7 @@ export type MausAvatarProps = {
   face?: boolean;
 };
 
-function MausAvatarComponent(
+function RelayAvatarComponent(
   {
     color,
     state = "idle",
@@ -144,8 +144,8 @@ function MausAvatarComponent(
     pattern = null,
     patternOpacity,
     face = true,
-  }: MausAvatarProps,
-  ref: React.Ref<MausAvatarHandle>,
+  }: RelayAvatarProps,
+  ref: React.Ref<RelayAvatarHandle>,
 ) {
   const silhouette = MASCOT_BODIES[botMascotBody(bodyId)];
   const inner = useRef<CursorAvatarHandle>(null);
@@ -156,7 +156,7 @@ function MausAvatarComponent(
   }));
 
   // A one-shot motion borrows the state for a moment, then hands it back.
-  const [motionState, setMotionState] = useState<MausState | null>(null);
+  const [motionState, setMotionState] = useState<RelayState | null>(null);
   useEffect(() => {
     if (motion === "none" || !animated) return;
     const beat = MOTION_FACE[motion];
@@ -212,13 +212,13 @@ function MausAvatarComponent(
   );
 }
 
-export const MausAvatar = memo(forwardRef(MausAvatarComponent));
+export const RelayAvatar = memo(forwardRef(RelayAvatarComponent));
 
-export type BotAvatarProps = Omit<MausAvatarProps, "color" | "pattern"> & {
+export type BotAvatarProps = Omit<RelayAvatarProps, "color" | "pattern"> & {
   bot: {
     id?: string;
     name?: string;
-    color: MausColor;
+    color: RelayColor;
     avatarUrl?: string | null;
     avatarCrop?: BotAvatarCrop;
     avatarZoom?: number;
@@ -279,9 +279,9 @@ export function BotAvatar({ bot, size = 44, label, ...mascotProps }: BotAvatarPr
     const seed = boringSeed(bot);
     const pattern = bot.bodyTexture === "none"
       ? null
-      : { seed, colors: paletteFor(MAUS_COLORS[bot.color] ?? MAUS_COLORS.green), variant: DEFAULT_BORING_VARIANT };
+      : { seed, colors: paletteFor(RELAY_COLORS[bot.color] ?? RELAY_COLORS.green), variant: DEFAULT_BORING_VARIANT };
     return (
-      <MausAvatar
+      <RelayAvatar
         bodyId={mascotBodyFor(bot)}
         {...mascotProps}
         pattern={pattern}

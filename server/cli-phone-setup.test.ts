@@ -56,13 +56,13 @@ describe("phone origin validation", () => {
   });
 
   it.each([
-    "", "not a url", "http://maus.example", "https:maus.example", "https:///maus.example", "https://@maus.example",
+    "", "not a url", "http://relay.example", "https:relay.example", "https:///relay.example", "https://@relay.example",
     "https://localhost", "https://localhost.",
     "https://mini.localhost", "https://127.0.0.1:8799", "https://127.1", "https://2130706433",
     "https://0.0.0.0", "https://[::]", "https://[::1]", "https://[::ffff:127.0.0.1]",
-    "https://[::ffff:0.0.0.0]", "https://user:password@maus.example", "https://relay.example/pair",
+    "https://[::ffff:0.0.0.0]", "https://user:password@relay.example", "https://relay.example/pair",
     "https://relay.example/?token=secret", "https://relay.example/#code=ABCD-EFGH-JKLM",
-    "https://relay.example/?", "https://relay.example/#", "https://maus.\nexample",
+    "https://relay.example/?", "https://relay.example/#", "https://relay.\nexample",
     "https://relay.example\\private", "relay://pair?token=secret",
   ])("rejects a local, credential-bearing or non-origin input: %s", (input) => {
     expect(normalizePhoneOrigin(input)).toBeNull();

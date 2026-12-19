@@ -1235,7 +1235,7 @@ export function ChatView({ bot: profile, filesQuery = "", onFilesQueryChange }: 
           <StreamingBubble threadId={bot.threadId} text={streaming} reasoning={reasoning} />
           <TurnPresence
             avatar={
-              // BotAvatar, not a bare MausAvatar: an uploaded profile image
+              // BotAvatar, not a bare RelayAvatar: an uploaded profile image
               // (and a chosen mascot body) must match the sidebar row.
               <BotAvatar
                 bot={bot}

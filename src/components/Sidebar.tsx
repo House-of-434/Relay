@@ -11,7 +11,6 @@ import {
   Crown,
   FolderMinus,
   FolderPlus,
-  Library,
   Loader2,
   MoreHorizontal,
   Pencil,
@@ -40,7 +39,6 @@ import { WorkingDots } from "./WorkingIndicator";
 import { nextRename } from "@/lib/rename";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { MIN_QUERY, SearchResults } from "./SearchResults";
-import { TeamLibraryPanel } from "./TeamLibraryPanel";
 import { ShareTeamDialog } from "./ShareTeamDialog";
 import { TeamDialog } from "./TeamDialog";
 import { RenameTitle } from "./RenameTitle";
@@ -151,7 +149,7 @@ function groupPreview(group: Group, bots: Bot[]): string {
 }
 
 /** A small member stack identifies a group without turning it into a card. */
-function StackedMauses({ members, density, iconSize }: { members: Bot[]; density: SidebarDensity; /** Avatar pixel size in icons density; defaults to 44. */ iconSize?: number }) {
+function StackedRelayes({ members, density, iconSize }: { members: Bot[]; density: SidebarDensity; /** Avatar pixel size in icons density; defaults to 44. */ iconSize?: number }) {
   const iconOnly = density === "icons";
   const slotSize = iconOnly ? "size-12" : density === "compact" ? "size-7" : "size-8";
   // A sized rail shrinks the slot with the avatar so rows stay tight.
@@ -236,7 +234,7 @@ export function GroupListItem({
       aria-label={density === "icons" ? group.name : undefined}
     >
       <span className="relative flex shrink-0">
-        <StackedMauses members={members} density={density} iconSize={iconSize} />
+        <StackedRelayes members={members} density={density} iconSize={iconSize} />
         {density === "icons" && groupStatus && (
           <span data-testid="working-dot" className="absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-panel bg-success" />
         )}
@@ -1013,7 +1011,6 @@ export function Sidebar({ open, onClose, desktopOpen = true, onToggleDesktop }: 
   // shared instructions. Same gate as SettingsModal/BotSettingsDialog —
   // null while loading counts as hidden.
   const canManage = useOwnerOrAdmin() === true;
-  const importReturnRef = useRef<HTMLButtonElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
   const [confirm, setConfirm] = useState<{ kind: BotConfirmKind; bot: Bot } | null>(null);
   const cancelConfirm = useCallback(() => setConfirm(null), []);
@@ -1048,7 +1045,6 @@ export function Sidebar({ open, onClose, desktopOpen = true, onToggleDesktop }: 
   const [plusOpen, setPlusOpen] = useState(false);
   const plusMotion = useMenuMotion(plusOpen);
   const [newRoom, setNewRoom] = useState(false);
-  const [teamLibraryOpen, setTeamLibraryOpen] = useState(false);
   const [teamFeedback, setTeamFeedback] = useState<{
     error: boolean;
     text: string;
@@ -1405,8 +1401,7 @@ export function Sidebar({ open, onClose, desktopOpen = true, onToggleDesktop }: 
         {canManage && (
         <div className="relative flex items-center gap-1">
           <button
-            ref={importReturnRef}
-            onClick={() => setPlusOpen((o) => !o)}
+              onClick={() => setPlusOpen((o) => !o)}
             aria-label={t("sidebar.newOrShare")}
             className="flex size-8 items-center justify-center rounded-md text-ink-secondary hover:text-ink"
             title={t("sidebar.newOrShare")}
@@ -1446,19 +1441,6 @@ export function Sidebar({ open, onClose, desktopOpen = true, onToggleDesktop }: 
                 >
                   <FolderPlus size={15} className="text-ink-secondary" /> {t("team.create")}
                 </button>
-                {/* Team library (templates) needs reworking — dev builds only. */}
-                {import.meta.env.DEV && (
-                <button
-                  onClick={() => {
-                    setPlusOpen(false);
-                    setTeamLibraryOpen(true);
-                  }}
-                  className="tactile-menu-item w-full text-left"
-                >
-                  <Library size={15} className="text-ink-secondary" />
-                  {t("sidebar.teamLibrary")}
-                </button>
-                )}
               </div>
             </>
           )}
@@ -1701,27 +1683,6 @@ export function Sidebar({ open, onClose, desktopOpen = true, onToggleDesktop }: 
           }}
         />
       {newRoom && <NewRoomPanel onClose={() => setNewRoom(false)} />}
-      {teamLibraryOpen && (
-        <TeamLibraryPanel
-          returnFocusRef={importReturnRef}
-          onClose={() => {
-            setTeamLibraryOpen(false);
-          }}
-          onImported={(result) => {
-            setTeamLibraryOpen(false);
-            setTeamFeedback({
-              error: false,
-              text:
-                (result.members === 0 && result.presets
-                  ? t("sidebar.presetsImported", { count: result.presets })
-                  : result.members === 1
-                  ? t("sidebar.teamImportedOne")
-                  : t("sidebar.teamImportedMany", { count: result.members })) +
-                (result.connections ? ` · ${t("sidebar.connectionsToFinish", { count: result.connections })}` : ""),
-            });
-          }}
-        />
-      )}
       {teamFeedback &&
         createPortal(
           <div

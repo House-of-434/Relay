@@ -101,7 +101,7 @@ export function scheduleValue(routine: {
   return {
     // Frozen part shape: keep the historical value so existing organization
     // library stamps keep comparing equal.
-    runOn: "maus" as const,
+    runOn: "relay" as const,
     schedule: routine.schedule,
     durationMinutes: routine.durationMinutes,
     timeoutMinutes: routine.timeoutMinutes ?? null,

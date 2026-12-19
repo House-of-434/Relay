@@ -8,7 +8,7 @@
 // bound to a seeded role server-side and `relayAgent` never reaches the
 // client, so anything more specific here would be a guess. Each agent's
 // description is the server's own sentence about what it does.
-import { MausAvatar } from "@/components/Avatar";
+import { RelayAvatar } from "@/components/Avatar";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { agentRoster } from "@/lib/onboarding";
@@ -48,7 +48,7 @@ function RosterRow({ entry, bot, index }: { entry: ReturnType<typeof agentRoster
       className="animate-rise flex items-start gap-3 rounded-xl border border-hairline/40 bg-inset/40 px-3.5 py-3"
       style={staggerIndex(index)}
     >
-      <MausAvatar
+      <RelayAvatar
         color={bot?.color ?? "green"}
         state="happy"
         size={34}

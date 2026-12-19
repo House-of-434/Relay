@@ -5,8 +5,8 @@ import { lastNonReceipt } from "./receipts";
 
 /** The mascot's behaviour vocabulary — CursorAvatar's states, under the
  * app's historical names. */
-export type MausState = CursorState;
-export const MAUS_STATES = CURSOR_STATES;
+export type RelayState = CursorState;
+export const RELAY_STATES = CURSOR_STATES;
 
 /** CursorAvatar ships French group labels; the app shows these instead. The
  * memberships mirror its STATE_GROUPS exactly. */
@@ -33,9 +33,9 @@ export const STATE_GROUPS = {
     "notifying",
     "alerting",
   ],
-} satisfies Record<string, MausState[]>;
+} satisfies Record<string, RelayState[]>;
 
-export const MAUS_COLOR_NAMES = [
+export const RELAY_COLOR_NAMES = [
   "green",
   "blue",
   "red",
@@ -48,7 +48,7 @@ export const MAUS_COLOR_NAMES = [
   "coral",
 ] as const;
 
-export type MausColor = (typeof MAUS_COLOR_NAMES)[number];
+export type RelayColor = (typeof RELAY_COLOR_NAMES)[number];
 
 /**
  * The body a bot wears when it has not chosen one. Left unset, every bot would
@@ -66,7 +66,7 @@ export function mascotBodyFor(bot: {
   return MASCOT_BODY_IDS[hashCode(seed) % MASCOT_BODY_IDS.length];
 }
 
-export const MAUS_COLORS = {
+export const RELAY_COLORS = {
   green: "#009957",
   blue: "#377FE6",
   red: "#D94B52",
@@ -77,9 +77,9 @@ export const MAUS_COLORS = {
   yellow: "#D8A729",
   teal: "#01A492",
   coral: "#E5634E",
-} satisfies Record<MausColor, string>;
+} satisfies Record<RelayColor, string>;
 
-export const MAUS_MOTIONS = [
+export const RELAY_MOTIONS = [
   "arrive",
   "switch",
   "customize",
@@ -94,7 +94,7 @@ export const MAUS_MOTIONS = [
   "failure",
 ] as const;
 
-export type MausMotion = "none" | (typeof MAUS_MOTIONS)[number];
+export type RelayMotion = "none" | (typeof RELAY_MOTIONS)[number];
 
 /**
  * The face used to be ten hand-drawn SVGs; it is now the engine's state vocabulary.
@@ -103,7 +103,7 @@ export type MausMotion = "none" | (typeof MAUS_MOTIONS)[number];
  * face should survive a downgrade too.
  */
 interface LegacyStates {
-  [state: string]: MausState;
+  [state: string]: RelayState;
 }
 
 const LEGACY_STATES: LegacyStates = {
@@ -119,12 +119,12 @@ const LEGACY_STATES: LegacyStates = {
   mischievous: "playful",
 };
 
-const KNOWN_STATES = new Set<string>(MAUS_STATES);
+const KNOWN_STATES = new Set<string>(RELAY_STATES);
 
 /** Resolves any stored value — current, legacy or junk — to a real state. */
-export function normalizeState(value: string | null | undefined): MausState | null {
+export function normalizeState(value: string | null | undefined): RelayState | null {
   if (!value) return null;
-  if (KNOWN_STATES.has(value)) return value as MausState;
+  if (KNOWN_STATES.has(value)) return value as RelayState;
   return LEGACY_STATES[value] ?? null;
 }
 
@@ -141,7 +141,7 @@ export function normalizeState(value: string | null | undefined): MausState | nu
  * Across the states there are only 11 distinct resting faces, so this is one
  * state per face, chosen for the clearest name. Every swatch looks different.
  */
-export const PICKABLE_STATES: MausState[] = [
+export const PICKABLE_STATES: RelayState[] = [
   "idle", // expression 0
   "happy", // 2
   "curious", // 3
@@ -174,7 +174,7 @@ export type MascotBotProfile = {
  * The keyword groups deliberately overlap as little as possible so a bot's
  * visual identity stays stable while its title and description are edited.
  */
-export function stateForBot(bot: MascotBotProfile): MausState {
+export function stateForBot(bot: MascotBotProfile): RelayState {
   const pinned = normalizeState(bot.mascotExpression);
   if (pinned) return pinned;
 

@@ -73,12 +73,12 @@ describe("message-linked files", () => {
     ))
       .toBe(false);
     expect(messageReferencesFile(
-      "[Open it](C:\\Users\\Maus\\report.md)",
-      "C:\\Users\\Maus\\report.md",
+      "[Open it](C:\\Users\\Relay\\report.md)",
+      "C:\\Users\\Relay\\report.md",
     )).toBe(true);
     expect(messageReferencesFile(
-      "[Open it](file:///C:/Users/Maus/release%20notes.md)",
-      "C:\\Users\\Maus\\release notes.md",
+      "[Open it](file:///C:/Users/Relay/release%20notes.md)",
+      "C:\\Users\\Relay\\release notes.md",
     )).toBe(true);
     expect(messageReferencesFile(
       "[Open it](file://server/share/phone%20report.md)",
@@ -98,19 +98,19 @@ describe("message-linked files", () => {
     // Equivalent separators and dot segments are normalised within a path
     // flavour, but distinct path flavours and casing remain distinct.
     expect(messageReferencesFile(
-      "[Open it](C:/Users/Maus/drafts/../report.md)",
-      "C:\\Users\\Maus\\report.md",
+      "[Open it](C:/Users/Relay/drafts/../report.md)",
+      "C:\\Users\\Relay\\report.md",
     )).toBe(true);
-    expect(messageReferencesFile("[Open it](/C:/Users/Maus/report.md)", "C:/Users/Maus/report.md"))
+    expect(messageReferencesFile("[Open it](/C:/Users/Relay/report.md)", "C:/Users/Relay/report.md"))
       .toBe(false);
-    expect(messageReferencesFile("[Open it](C:/Users/Maus/report.md)", "c:/users/maus/report.md"))
+    expect(messageReferencesFile("[Open it](C:/Users/Relay/report.md)", "c:/users/relay/report.md"))
       .toBe(false);
   });
 
   it("normalizes encoded Windows and UNC targets before authorization", () => {
     expect(messageReferencesFile(
-      "[Open it](C:/Users/Maus/release%20notes.md?download=1#latest)",
-      "C:\\Users\\Maus\\release notes.md",
+      "[Open it](C:/Users/Relay/release%20notes.md?download=1#latest)",
+      "C:\\Users\\Relay\\release notes.md",
     )).toBe(true);
     expect(messageReferencesFile(
       "[Web link](//server/share/team%20notes.md?download=1#latest)",
@@ -124,22 +124,22 @@ describe("message-linked files", () => {
     // Decoding is deliberately single-pass: a double-encoded space must not
     // authorize the ordinary decoded path.
     expect(messageReferencesFile(
-      "[Open it](C:/Users/Maus/release%2520notes.md?download=1)",
-      "C:\\Users\\Maus\\release notes.md",
+      "[Open it](C:/Users/Relay/release%2520notes.md?download=1)",
+      "C:\\Users\\Relay\\release notes.md",
     )).toBe(false);
   });
 
   it("keeps a Windows path's backslash before punctuation, as in \\.relay", () => {
-    const report = "C:\\Users\\Maus\\.relay\\workspaces\\bot\\_drafts\\report.md";
-    const chart = "C:\\Users\\Maus\\.relay\\workspaces\\bot\\chart.png";
-    const notes = "C:\\Users\\Maus\\.relay\\release notes.md";
+    const report = "C:\\Users\\Relay\\.relay\\workspaces\\bot\\_drafts\\report.md";
+    const chart = "C:\\Users\\Relay\\.relay\\workspaces\\bot\\chart.png";
+    const notes = "C:\\Users\\Relay\\.relay\\release notes.md";
     const markdown = `[Report](${report})\n\n![Chart](${chart})\n\n[Notes][notes]\n\n[notes]: <${notes}>`;
 
     expect(messageReferencesFile(markdown, report)).toBe(true);
     expect(messageReferencesFile(markdown, notes)).toBe(true);
     expect(messageImageTargetAt(markdown, markdown.indexOf("![Chart]"))).toBe(chart);
     // The folders a dropped backslash would have joined are not what was linked.
-    expect(messageReferencesFile(markdown, "C:\\Users\\Maus.relay\\workspaces\\bot_drafts\\report.md")).toBe(false);
+    expect(messageReferencesFile(markdown, "C:\\Users\\Relay.relay\\workspaces\\bot_drafts\\report.md")).toBe(false);
   });
 
   it("resolves only definitions used by rendered reference links", () => {
@@ -268,10 +268,10 @@ describe("message-linked files", () => {
   it("normalizes an encoded Windows path before opening it", async () => {
     const path = process.platform === "win32"
       ? join(workspace, "release notes.md")
-      : join(workspace, "C:\\Users\\Maus\\release notes.md");
+      : join(workspace, "C:\\Users\\Relay\\release notes.md");
     const href = process.platform === "win32"
       ? `${path.replace("release notes.md", "release%20notes.md")}?download=1#latest`
-      : "C:\\Users\\Maus\\release%20notes.md?download=1#latest";
+      : "C:\\Users\\Relay\\release%20notes.md?download=1#latest";
     writeFileSync(path, "windows path bytes");
 
     const opened = await openMessageFile(href, [workspace]);

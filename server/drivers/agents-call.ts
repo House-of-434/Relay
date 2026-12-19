@@ -318,8 +318,8 @@ function routineFields(args: Json): { fields: Json; error?: string } {
     return { fields, error: "Choose one timeout_minutes limit; timeout_minutes and timeoutMinutes disagree." };
   }
   const timeoutMinutes = args.timeout_minutes ?? args.timeoutMinutes;
-  if (runOn != null && runOn !== "maus") {
-    return { fields, error: 'run_on only supports "maus", which uses the bot’s current model and configured computer.' };
+  if (runOn != null && runOn !== "relay") {
+    return { fields, error: 'run_on only supports "relay", which uses the bot’s current model and configured computer.' };
   }
   if (timeoutMinutes != null && (
     typeof timeoutMinutes !== "number" || !Number.isInteger(timeoutMinutes) || timeoutMinutes < 5 || timeoutMinutes > 240

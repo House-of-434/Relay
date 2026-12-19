@@ -5,7 +5,7 @@ import { setLocale } from "@/lib/i18n";
 
 const store = vi.hoisted(() => ({ state: { bots: [] as unknown[] } }));
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: store.state, dispatch: vi.fn() }) }));
-vi.mock("@/components/Avatar", () => ({ MausAvatar: ({ label }: { label?: string }) => createElement("span", { "aria-label": label }) }));
+vi.mock("@/components/Avatar", () => ({ RelayAvatar: ({ label }: { label?: string }) => createElement("span", { "aria-label": label }) }));
 import { TeamBeat } from "./TeamBeat";
 
 type Node = ReactElement<{ children?: ReactNode; onClick?: () => void }>;

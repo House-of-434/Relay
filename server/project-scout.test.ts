@@ -27,12 +27,12 @@ afterEach(() => {
 describe("scoutProject", () => {
   it("names the project from the README and summarizes its first paragraph", () => {
     const dir = project({
-      "README.md": "[![ci](x)](y)\n# Maus Tracker\n\nTracks every maus in the house.\n\nMore prose.",
+      "README.md": "[![ci](x)](y)\n# Relay Tracker\n\nTracks every relay in the house.\n\nMore prose.",
       "package.json": JSON.stringify({ name: "not-this", description: "not this either" }),
     });
     const profile = scoutProject(dir);
-    expect(profile.name).toBe("Maus Tracker");
-    expect(profile.summary).toBe("Tracks every maus in the house.");
+    expect(profile.name).toBe("Relay Tracker");
+    expect(profile.summary).toBe("Tracks every relay in the house.");
   });
 
   it("falls back to package name, then folder name", () => {
@@ -86,8 +86,8 @@ describe("scoutProject", () => {
 
 describe("suggestTeam", () => {
   const profile: ProjectProfile = {
-    name: "Maus Tracker",
-    summary: "Tracks every maus in the house.",
+    name: "Relay Tracker",
+    summary: "Tracks every relay in the house.",
     stacks: ["TypeScript", "React"],
     signals: [
       { role: "frontend", evidence: ["react", "vite"] },
@@ -97,12 +97,12 @@ describe("suggestTeam", () => {
 
   it("always leads with a lead, then one member per signal, each with a reason", () => {
     const suggestion = suggestTeam(profile);
-    expect(suggestion.roomName).toBe("Maus Tracker");
+    expect(suggestion.roomName).toBe("Relay Tracker");
     expect(suggestion.manifest.team.members.map((member) => member.key)).toEqual(["lead", "frontend", "testing"]);
     expect(suggestion.reasons.frontend).toContain("react");
     expect(suggestion.manifest.team.description).toBe(profile.summary);
     const frontend = suggestion.manifest.team.members[1]!;
-    expect(frontend.description).toContain("Maus Tracker");
+    expect(frontend.description).toContain("Relay Tracker");
     expect(frontend.description).toContain("react, vite");
   });
 

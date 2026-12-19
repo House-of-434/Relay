@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { t } from "@/lib/i18n";
-import { MausAvatar } from "./Avatar";
+import { RelayAvatar } from "./Avatar";
 
 /** Shown only by the web BFF when the browser has no Relay session. Desktop
  * pairing and local-owner flows keep their existing PairPage.
@@ -93,13 +93,13 @@ function BlurredChatBackdrop() {
       </div>
       <div className="absolute inset-0 flex -translate-y-[5vh] items-center justify-center gap-6 opacity-80 blur-xl sm:gap-10">
         <span className="translate-y-10">
-          <MausAvatar color="blue" state="happy" size={148} motion="none" animated={false} />
+          <RelayAvatar color="blue" state="happy" size={148} motion="none" animated={false} />
         </span>
         <span className="-translate-y-8">
-          <MausAvatar color="orange" state="happy" size={184} motion="none" animated={false} />
+          <RelayAvatar color="orange" state="happy" size={184} motion="none" animated={false} />
         </span>
         <span className="translate-y-10">
-          <MausAvatar color="teal" state="happy" size={148} motion="none" animated={false} />
+          <RelayAvatar color="teal" state="happy" size={148} motion="none" animated={false} />
         </span>
       </div>
       {/* Scrim: theme-tinted wash so the pill always reads */}

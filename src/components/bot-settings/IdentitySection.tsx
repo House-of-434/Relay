@@ -1,7 +1,7 @@
 // Identity: avatar, name, title, and the short blurb every roster and the
 // phone show.
 import { useStore, type Bot } from "@/state/store";
-import type { MausMotion, MausState } from "@/lib/mascot";
+import type { RelayMotion, RelayState } from "@/lib/mascot";
 import { cn } from "@/lib/cn";
 import { BOT_PROFILE_LIMITS } from "../../../shared/bot-profile";
 import { BotProfileAvatarCard } from "../BotProfileAvatarCard";
@@ -22,8 +22,8 @@ export function IdentitySection({
 }: {
   bot: Bot;
   patch: (patch: BotPatch) => void;
-  activeState: MausState;
-  mascotMotion: { kind: Exclude<MausMotion, "none">; nonce: number } | null;
+  activeState: RelayState;
+  mascotMotion: { kind: Exclude<RelayMotion, "none">; nonce: number } | null;
   namePlaceholder?: string;
 }) {
   const { draft } = useBotEditor();

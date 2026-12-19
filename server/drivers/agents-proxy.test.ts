@@ -1453,7 +1453,7 @@ describe("agents-proxy MCP surface", () => {
       name: "Morning brief",
       instructions: "Summarize today's priorities.",
       schedule: { type: "weekly", time: "09:00", weekdays: ["monday", "friday"] },
-      run_on: "maus",
+      run_on: "relay",
       duration_minutes: 45,
       timeout_minutes: 15,
       continuity: true,
@@ -1466,7 +1466,7 @@ describe("agents-proxy MCP surface", () => {
         name: "Morning brief",
         instructions: "Summarize today's priorities.",
         schedule: { type: "weekly", time: "09:00", weekdays: ["monday", "friday"] },
-        runOn: "maus",
+        runOn: "relay",
         timeoutMinutes: 15,
         continuity: true,
       },
@@ -1504,13 +1504,13 @@ describe("agents-proxy MCP surface", () => {
     expect(res.result.isError).toBeFalsy();
   });
 
-  it("accepts maus as the only run_on destination and rejects legacy values", async () => {
+  it("accepts relay as the only run_on destination and rejects legacy values", async () => {
     const ok = await callTool("propose_routine", {
       name: "Current bot", instructions: "Check the queue.",
-      schedule: { type: "daily", time: "09:00" }, run_on: "maus",
+      schedule: { type: "daily", time: "09:00" }, run_on: "relay",
     });
     expect(ok.result.isError).toBeFalsy();
-    expect(lastRoutineRequestBody.routine.runOn).toBe("maus");
+    expect(lastRoutineRequestBody.routine.runOn).toBe("relay");
     for (const run_on of ["box", "cloud"]) {
       lastRoutineRequestBody = null;
       const bad = await callTool("propose_routine", {
@@ -1518,15 +1518,15 @@ describe("agents-proxy MCP surface", () => {
         schedule: { type: "daily", time: "09:00" }, run_on,
       });
       expect(bad.result.isError).toBe(true);
-      expect(bad.result.content[0].text).toContain('only supports "maus"');
+      expect(bad.result.content[0].text).toContain('only supports "relay"');
       expect(lastRoutineRequestBody).toBeNull();
     }
   });
 
-  it("advertises maus as the only run_on destination", async () => {
+  it("advertises relay as the only run_on destination", async () => {
     const list = await rpc("tools/list");
     const routine = list.result.tools.find((entry: { name: string }) => entry.name === "propose_routine");
-    expect(routine.inputSchema.properties.run_on.enum).toEqual(["maus"]);
+    expect(routine.inputSchema.properties.run_on.enum).toEqual(["relay"]);
     expect(routine.inputSchema.properties.run_on.description).toContain("selected model and configured computer");
   });
 
@@ -1535,12 +1535,12 @@ describe("agents-proxy MCP surface", () => {
       name: "Queue check",
       instructions: "Check the queue.",
       schedule: { type: "interval", everyMinutes: 15, anchorAt: "2026-09-01T09:00:00+05:30" },
-      runOn: "maus",
+      runOn: "relay",
       timeoutMinutes: 20,
     });
     expect(res.result.isError).toBeFalsy();
     expect(lastRoutineRequestBody.routine).toMatchObject({
-      runOn: "maus",
+      runOn: "relay",
       timeoutMinutes: 20,
       schedule: { type: "interval", everyMinutes: 15, anchorAt: "2026-09-01T09:00:00+05:30" },
     });
@@ -1548,7 +1548,7 @@ describe("agents-proxy MCP surface", () => {
 
   it.each([
     { run_on: 7 },
-    { run_on: "maus", runOn: "cloud" },
+    { run_on: "relay", runOn: "cloud" },
     { timeout_minutes: "20" },
     { timeout_minutes: 10, timeoutMinutes: 20 },
     { clear_timeout: true, timeoutMinutes: 10 },

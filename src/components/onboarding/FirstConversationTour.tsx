@@ -11,11 +11,11 @@ import { emailGateDone } from "@/lib/first-run";
 import { currentStep } from "@/lib/guided-tour";
 import { anchorFor, nextSpotlight, placementFor, tourComplete, type ChatObservation, type SpotlightId } from "@/lib/first-conversation";
 import { t } from "@/lib/i18n";
-import type { MausState } from "@/lib/mascot";
+import type { RelayState } from "@/lib/mascot";
 import { api, useStore, useStreaming } from "@/state/store";
 import { Spotlight } from "./Spotlight";
 
-const COPY: Record<SpotlightId, { key: "onboarding.spot.composer" | "onboarding.spot.model" | "onboarding.spot.approval"; mascot: MausState }> = {
+const COPY: Record<SpotlightId, { key: "onboarding.spot.composer" | "onboarding.spot.model" | "onboarding.spot.approval"; mascot: RelayState }> = {
   "spot.composer": { key: "onboarding.spot.composer", mascot: "happy" },
   "spot.model": { key: "onboarding.spot.model", mascot: "curious" },
   "spot.approval": { key: "onboarding.spot.approval", mascot: "suspicious" },

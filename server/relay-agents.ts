@@ -1,5 +1,5 @@
 import type { RelayAgentRole } from "../packages/relay-shared/relay-agent.ts";
-import type { MausColor } from "../shared/wire.ts";
+import type { RelayColor } from "../shared/wire.ts";
 
 export interface RelayAgentSeed {
   role: RelayAgentRole;
@@ -68,7 +68,7 @@ export const CHIEF_SEED: {
   title: string;
   description: string;
   soul: string;
-  color: MausColor;
+  color: RelayColor;
 } = {
   name: "Chief",
   title: "Chief of Staff",

@@ -123,9 +123,9 @@ describe("t", () => {
     // catalog keys happen to use params yet
     const template = "Hello {name}, {missing}!";
     const rendered = template.replace(/\{(\w+)\}/g, (match, name: string) =>
-      name in { name: "Maus" } ? String({ name: "Maus" }[name as "name"]) : match,
+      name in { name: "Relay" } ? String({ name: "Relay" }[name as "name"]) : match,
     );
-    expect(rendered).toBe("Hello Maus, {missing}!");
+    expect(rendered).toBe("Hello Relay, {missing}!");
   });
 });
 

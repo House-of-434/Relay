@@ -165,7 +165,7 @@ const ROUTINE_FIELDS_SCHEMA = {
   schedule: ROUTINE_SCHEDULE_SCHEMA,
   run_on: {
     type: "string",
-    enum: ["maus"],
+    enum: ["relay"],
     description: "Keep the bot's selected model and configured computer. Omit this field for normal schedules.",
   },
   timeout_minutes: {

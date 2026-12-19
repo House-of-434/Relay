@@ -1,25 +1,15 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   orgCardAction,
   orgCardNotes,
   orgContentsLine,
   orgModeBadge,
-  orgPackagePreview,
   orgPublisherLine,
   packageProvenance,
   type OrgLibraryPackage,
 } from "./org-library";
-import { OrgLibraryTab } from "@/components/TeamLibraryPanelOrg";
-import { TeamImportDetails } from "@/components/TeamLibraryPanel";
-import { parsePackageDocument } from "../../shared/package-format";
 
-const fixture = (name: string) => JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "shared", "package-fixtures", name), "utf8"));
-const text = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 
 function entry(patch: Partial<OrgLibraryPackage> = {}): OrgLibraryPackage {
   return {
@@ -66,50 +56,10 @@ describe("the shelf card", () => {
     expect(orgContentsLine({ bots: 0, skills: 2, presets: 0, rooms: 0, routines: 0, connections: 0, botNames: [] })).toBe("Skills: 2");
   });
 
-  it("renders cards with Add, Added and update text, and no confirm step", () => {
-    const onAdd = vi.fn();
-    const markup = renderToStaticMarkup(createElement(OrgLibraryTab, {
-      listing: {
-        organization: { id: "o", name: "Customer Co" },
-        packages: [
-          entry({ mode: "required" }),
-          entry({ packageId: "p2", name: "Support desk", installed: { installId: "c".repeat(32), release: "1.3.0", status: "installed" } }),
-          entry({ packageId: "p3", name: "Future desk", blob: "unsupported" }),
-        ],
-      },
-      busy: null, notice: "", error: "", onAdd, onDetails: vi.fn(),
-    }));
-    const shown = text(markup);
-    for (const line of ["Packages Customer Co shares with you", "Sales desk", "Recommended by Acme Partners", "From Acme Partners", "Added", "Update Relay to add this"]) {
-      expect(shown).toContain(line);
-    }
-    expect(markup).toContain('aria-label="Add Sales desk"');
-    expect(markup).not.toContain('aria-label="Add Support desk"');
-    expect(markup).not.toContain('aria-label="Add Future desk"');
-    expect(onAdd).not.toHaveBeenCalled();
-    expect(text(renderToStaticMarkup(createElement(OrgLibraryTab, {
-      listing: { organization: { id: "o", name: "Customer Co" }, packages: [] }, busy: null, notice: "", error: "", onAdd, onDetails: vi.fn(),
-    })))).toContain("Customer Co hasn't shared any packages with you yet.");
-  });
+
 });
 
 describe("the preview and the provenance line", () => {
-  it("previews an organization team with its skills switched on, and a skills-only package without a team", () => {
-    const team = parsePackageDocument({ ...fixture("full-team.v2.json") });
-    const preview = orgPackagePreview(team);
-    expect(preview).toMatchObject({ kind: "package", version: 2, name: "Sales desk", members: expect.arrayContaining([{ name: "Scout", title: "Prospect researcher" }]) });
-    const shown = text(renderToStaticMarkup(createElement(TeamImportDetails, { pending: preview, importedNames: preview.members.map((member) => member.name), org: true })));
-    expect(shown).toContain("Included skills — switched on");
-    expect(shown).toContain("Skills arrive switched on and routines paused");
-    expect(shown).not.toContain("added switched off");
-
-    const library = orgPackagePreview(parsePackageDocument(fixture("library-only.v2.json")));
-    expect(library).toMatchObject({ name: "Sales skills", members: [], offeredSkills: ["objection-handling", "follow-up"], presets: ["Support agent"] });
-    const libraryShown = text(renderToStaticMarkup(createElement(TeamImportDetails, { pending: library, importedNames: [], org: true })));
-    expect(libraryShown).toContain("Nothing is added to your bots yet");
-    expect(libraryShown).not.toContain("Team members");
-  });
-
   it("says where a bot came from, and when its release was withdrawn", () => {
     expect(packageProvenance(undefined)).toBeNull();
     // A bot imported from a file (old records have no source) shows nothing

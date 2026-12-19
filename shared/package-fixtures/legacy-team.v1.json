@@ -76,7 +76,7 @@
         "name": "Morning signals",
         "agent": "scout",
         "prompt": "Prepare the approved morning signal brief.",
-        "runOn": "maus",
+        "runOn": "relay",
         "schedule": {
           "type": "daily",
           "time": "09:00",

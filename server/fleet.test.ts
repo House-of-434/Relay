@@ -128,10 +128,10 @@ describe("plans", () => {
     expect(argvOf(steps)).toEqual(["systemctl daemon-reload", "systemctl enable --now relay-fence.service", "systemctl reload caddy"]);
     expect(() => initPlan({ domain: "not a domain", node: "n", script: "s", layout })).toThrow("domain name");
     // with an operator, the agent unit is written and started, and the registry remembers who
-    const withAgent = initPlan({ domain: "agentada.cc", node: "/usr/bin/node", script: "/usr/lib/node_modules/relay/cli.js", operator: "maus", layout });
-    expect(withAgent.registry.operator).toBe("maus");
+    const withAgent = initPlan({ domain: "agentada.cc", node: "/usr/bin/node", script: "/usr/lib/node_modules/relay/cli.js", operator: "relay", layout });
+    expect(withAgent.registry.operator).toBe("relay");
     const agent = withAgent.steps.find((step) => step.kind === "write" && step.path === "/etc/systemd/system/relay-fleet.service");
-    expect(agent).toMatchObject({ content: expect.stringContaining("fleet agent --socket /run/relay/fleet.sock --group maus") });
+    expect(agent).toMatchObject({ content: expect.stringContaining("fleet agent --socket /run/relay/fleet.sock --group relay") });
     expect(agent).toMatchObject({ content: expect.stringContaining("RuntimeDirectory=relay") });
     expect(argvOf(withAgent.steps)).toContain("systemctl enable --now relay-fleet.service");
     expect(() => initPlan({ domain: "agentada.cc", node: "n", script: "s", operator: "Not A User", layout })).toThrow("Unix user");

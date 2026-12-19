@@ -29,7 +29,7 @@ import { isMentionBoundary, isMentionNameContinuation } from "../shared/mention-
 import type { HandedState } from "./delta-context.ts";
 import type { AgentPart, PartPair, RoomPart } from "./package-parts.ts";
 import type {
-  BotActivity, GroupDefaultResponder, GroupTask as GroupTaskRecord, MausColor,
+  BotActivity, GroupDefaultResponder, GroupTask as GroupTaskRecord, RelayColor,
   ConnectorToolGrant, OptionCardData, TaskClosedBy, TaskOpenedBy, TaskUsage, WireBot, WireGroup,
   WireMessage, WireTask, BotProject as BotProjectRecord,
 } from "../shared/wire.ts";
@@ -40,7 +40,7 @@ export type {
   TaskClosedBy, TaskOpenedBy, TaskUsage,
 } from "../shared/wire.ts";
 export type { GroupTask as GroupTaskRecord, BotProject as BotProjectRecord } from "../shared/wire.ts";
-export type { InstalledPlaybook, InstalledPackageMetadata, MausColor, MausExpression } from "../shared/wire.ts";
+export type { InstalledPlaybook, InstalledPackageMetadata, RelayColor, RelayExpression } from "../shared/wire.ts";
 
 
 /** One transcript line, serialized as stored — the shared wire shape. */
@@ -543,7 +543,7 @@ function tightenRegistryFile(file: string): void {
 }
 const messagesFile = (threadId: string) => join(DATA_DIR, `messages-${threadId}.json`);
 
-const COLORS: MausColor[] = [
+const COLORS: RelayColor[] = [
   "green",
   "blue",
   "red",
@@ -2943,7 +2943,7 @@ export class Store {
     title: string;
     description: string;
     soul: string;
-    color: MausColor;
+    color: RelayColor;
   }): BotRecord {
     const owned = (bot: BotRecord) => ownerUserId === undefined || bot.ownerUserId === ownerUserId;
     const existing = this.bots.find((bot) =>
