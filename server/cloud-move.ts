@@ -1,5 +1,5 @@
 // Move to Cloud (docs/cloud-pro.md): a person's one-time copy of their local
-// workspace onto their OMB Cloud home. The desktop exports the ordinary
+// workspace onto their Relay Cloud home. The desktop exports the ordinary
 // encrypted workspace backup (workspace-backup.ts) and uploads it here in
 // parts; this machine then previews and restores it like any other backup,
 // so everything that backup policy keeps out (credentials, sign-ins, pairing

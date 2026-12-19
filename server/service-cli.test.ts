@@ -24,24 +24,24 @@ describe("relay service", () => {
   });
 
   it("writes the unit next to the data and prints how to install it; refuses an npx cache", () => {
-    const code = runServiceCommand({ action: "install", dataDir: dir, port: 8799, domain: "maus.example.com", script: "/usr/lib/node_modules/relay/cli.js", node: "/usr/bin/node", platform: "linux", home: "/home/maus", user: "maus" }, io);
+    const code = runServiceCommand({ action: "install", dataDir: dir, port: 8799, domain: "relay.example.com", script: "/usr/lib/node_modules/relay/cli.js", node: "/usr/bin/node", platform: "linux", home: "/home/relay", user: "relay" }, io);
     expect(code).toBe(0);
     const unit = readFileSync(join(dir, "relay.service"), "utf8");
-    expect(unit).toContain("--domain maus.example.com");
+    expect(unit).toContain("--domain relay.example.com");
     expect(unit).toContain("AmbientCapabilities=CAP_NET_BIND_SERVICE");
     expect(out.join("\n")).toContain("sudo systemctl enable --now relay");
     expect(out.join("\n")).toContain("no setcap is needed");
 
     out.length = 0;
-    const refused = runServiceCommand({ action: "install", dataDir: join(dir, "x"), port: 8799, script: "/home/maus/.npm/_npx/deadbeef/node_modules/relay/cli.js", node: "/usr/bin/node", platform: "linux" }, io);
+    const refused = runServiceCommand({ action: "install", dataDir: join(dir, "x"), port: 8799, script: "/home/relay/.npm/_npx/deadbeef/node_modules/relay/cli.js", node: "/usr/bin/node", platform: "linux" }, io);
     expect(refused).toBe(1);
     expect(err.join("\n")).toMatch(/npm install -g relay/);
     expect(existsSync(join(dir, "x", "relay.service"))).toBe(false);
   });
 
   it("writes a launchd agent on macOS and explains uninstall on both", () => {
-    expect(runServiceCommand({ action: "install", dataDir: dir, port: 8799, tunnel: true, script: "/opt/homebrew/lib/node_modules/relay/cli.js", node: "/opt/homebrew/bin/node", platform: "darwin", home: "/Users/maus" }, io)).toBe(0);
-    expect(readFileSync(join(dir, "com.openmausbot.serve.plist"), "utf8")).toContain("<string>--tunnel</string>");
+    expect(runServiceCommand({ action: "install", dataDir: dir, port: 8799, tunnel: true, script: "/opt/homebrew/lib/node_modules/relay/cli.js", node: "/opt/homebrew/bin/node", platform: "darwin", home: "/Users/relay" }, io)).toBe(0);
+    expect(readFileSync(join(dir, "com.relay.serve.plist"), "utf8")).toContain("<string>--tunnel</string>");
     expect(out.join("\n")).toContain("launchctl bootstrap");
     out.length = 0;
     expect(runServiceCommand({ action: "uninstall", dataDir: dir, port: 8799, script: "/x", node: "/n", platform: "linux" }, io)).toBe(0);

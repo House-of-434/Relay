@@ -92,7 +92,7 @@ const onboardingConfigSchema = z.object({
   version: z.number().int().min(0).max(1000).optional(),
   reelSeen: z.boolean().optional(),
   hintsSeen: z.array(z.string().trim().min(1).max(60)).max(100).optional(),
-  /** OMB Cloud home only: when a bot's turn first finished on this machine
+  /** Relay Cloud home only: when a bot's turn first finished on this machine
    * (cloud-home.ts firstCloudTurnPatch). Written by the server, read by the
    * Cloud's setup checklist. */
   firstTurnAt: z.string().trim().max(40).optional(),

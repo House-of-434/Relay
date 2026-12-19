@@ -13,7 +13,7 @@ import { timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 
 import type { Scope, SessionRecord, SessionRegistry } from "./sessions.ts";
-import { denyReason as companionDenial } from "../companion/src/routes.ts";
+import { denyReason as companionDenial } from "./companion-routes.ts";
 
 /** How much a loopback request without a session is trusted.
  *
@@ -78,7 +78,7 @@ export function resolveLoopbackTrust(input: {
   env?: NodeJS.ProcessEnv;
   desktopManaged: boolean;
   hostedWorkspace: boolean;
-  /** An OMB Cloud home: every request from the network arrives through its
+  /** A Relay Cloud home: every request from the network arrives through its
    * edge proxy, so a bare loopback request is only ever a process on the
    * machine (a bot's shell). Always `service`, whatever the setting. */
   cloudHome?: boolean;
@@ -86,7 +86,7 @@ export function resolveLoopbackTrust(input: {
   const raw = (input.env ?? process.env).RELAY_LOOPBACK_TRUST;
   const requested = raw?.trim().toLowerCase();
   if (input.cloudHome) {
-    return { trust: "service", reason: "OMB Cloud home", ...(raw !== undefined && requested !== "service" ? { warning: "RELAY_LOOPBACK_TRUST is ignored on an OMB Cloud home: a local request is always a service" } : {}) };
+    return { trust: "service", reason: "Relay Cloud home", ...(raw !== undefined && requested !== "service" ? { warning: "RELAY_LOOPBACK_TRUST is ignored on an Relay Cloud home: a local request is always a service" } : {}) };
   }
   if (input.desktopManaged) {
     return { trust: "owner", reason: "desktop app", ...(raw !== undefined ? { warning: "RELAY_LOOPBACK_TRUST is ignored in the desktop app" } : {}) };

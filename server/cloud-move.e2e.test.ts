@@ -1,6 +1,6 @@
 // Move to Cloud end to end (docs/cloud-pro.md): a desktop-like server and an
 // OMB Cloud home, each a real server process over HTTP, driven by the
-// desktop's own orchestrator (electron/cloud-move.mjs). The test plays the
+// desktop's own orchestrator (server/testing/cloud-move.mjs — the shared move client). The test plays the
 // Admin (it signs the Cloud's pairing requests), Caddy (every Cloud request
 // arrives forwarded, never as the loopback owner) and the launcher (it starts
 // the Cloud's server again when it exits to install a restore). Disposable
@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { createCloudMove } from "../electron/cloud-move.mjs";
+import { createCloudMove } from "./testing/cloud-move.mjs";
 import { CLOUD_HOME_RESTART_EXIT_CODE, cloudPairingSignature } from "./cloud-home.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { prepareOwnerSession } from "./testing/owner.ts";

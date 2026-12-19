@@ -1,4 +1,4 @@
-// A real OMB conversation must survive a poisoned ACP process without the
+// A real conversation must survive a poisoned ACP process without the
 // person deleting its thread, and without replaying the failed turn's tools.
 import { spawn, type ChildProcess } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";

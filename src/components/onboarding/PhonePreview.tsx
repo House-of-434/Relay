@@ -24,7 +24,7 @@ export function PhonePreview({ className }: { className?: string }) {
           {/* chat header */}
           <div className="flex items-center gap-1.5 border-b border-hairline/40 px-3 py-1.5">
             <MausAvatar color="green" state="happy" size={16} animated={false} trackPointer={false} />
-            <span className="text-[9.5px] font-semibold text-ink">Maus</span>
+            <span className="text-[9.5px] font-semibold text-ink">Relay</span>
             <span className="ml-auto size-1.5 rounded-full bg-success" />
           </div>
           {/* transcript */}

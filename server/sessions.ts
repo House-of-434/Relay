@@ -93,7 +93,7 @@ const sessionSchema = z.object({
   membershipAuthority: z.literal("portal").optional(),
   /** A browser sign-in (PairingCode `browser`): accepted only as its browser's cookie, never as a bearer token. */
   cookieOnly: z.literal(true).optional(),
-  /** Whose OMB Cloud a browser sign-in signed in to (its PairingCode `owner`). */
+  /** Whose Relay Cloud a browser sign-in signed in to (its PairingCode `owner`). */
   owner: z.string().max(254).optional(),
 });
 
@@ -114,7 +114,7 @@ export interface PublicSession {
   /** What the identity provider said at sign-in. Display-only. */
   displayName?: string;
   avatarUrl?: string;
-  /** Whose OMB Cloud a browser sign-in signed in to. */
+  /** Whose Relay Cloud a browser sign-in signed in to. */
   owner?: string;
 }
 
@@ -128,11 +128,11 @@ export interface PairingCode {
   label: string;
   createdAt: number;
   expiresAt: number;
-  /** A browser sign-in (an OMB Cloud page's "Use in your browser"): only a
+  /** A browser sign-in (an Relay Cloud page's "Use in your browser"): only a
    * browser sign-in redeems it, only by its credential, and a browser sign-in
    * redeems no other window. */
   browser?: true;
-  /** A browser sign-in's owner, the OMB Cloud account's email, which the
+  /** A browser sign-in's owner, the Relay Cloud account's email, which the
    * sign-in page shows before anything is redeemed. */
   owner?: string;
 }

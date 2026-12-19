@@ -17,7 +17,7 @@
 // `serve` starts the server, waits for it, and prints a pairing link with a
 // QR code: scan it with the phone or open it on a laptop. `--tailscale` asks
 // Tailscale to terminate HTTPS for it and uses the MagicDNS name in the link.
-// `--tunnel` (after `login`) serves at a public https://….openmausbot.com
+// `--tunnel` (after `login`) serves at a public https://….relay.com
 // address through a Cloudflare tunnel: no domain, no proxy, no open port.
 //
 // This module only exports; relay.ts is the entry that runs main(), so
@@ -257,7 +257,7 @@ fleet   many client workspaces on one Linux server, each its own account,
 --tailscale  serve over your tailnet: Tailscale terminates HTTPS and the
              link uses this machine's MagicDNS name (needs Tailscale signed in
              and HTTPS certificates enabled for the tailnet)
---tunnel     serve at a public https://….openmausbot.com address through a
+--tunnel     serve at a public https://….relay.com address through a
              Cloudflare tunnel: no domain, no proxy, no open port. Run
              \`relay login\` once on this machine first.
 --domain     serve at https://HOST on your own domain: a pinned Caddy is

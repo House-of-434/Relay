@@ -17,7 +17,7 @@ import { connect } from "node:net";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { createComputerSharing } from "../electron/computer-sharing.mjs";import { cloudPairingSignature } from "./cloud-home.ts";
+import { createComputerSharing } from "./testing/computer-sharing.mjs";import { cloudPairingSignature } from "./cloud-home.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { prepareOwnerSession, TEST_OWNER_USER_ID } from "./testing/owner.ts";
 

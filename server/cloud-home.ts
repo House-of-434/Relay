@@ -1,4 +1,4 @@
-// OMB Cloud Pro home machine: the boot contract, the places it offers, the
+// Relay Cloud Pro home machine: the boot contract, the places it offers, the
 // Admin's signed pairing request, and the volume the machine lives on. docs/cloud-pro.md is the
 // contract of record (and openmaus-cloud docs/consumer-cloud.md its Admin
 // half); keep them in step.
@@ -184,7 +184,7 @@ export function createCloudPairing(options: {
       const ttl = Math.min((ttlSeconds as number | undefined) ?? CLOUD_PAIRING_DEFAULT_TTL_S, browser ? CLOUD_BROWSER_SIGN_IN_MAX_TTL_S : CLOUD_PAIRING_MAX_TTL_S);
       const opened = sessions.openPairing({
         scopes: ["admin", "client"],
-        label: typeof label === "string" && label.trim() ? label.trim() : "OMB Cloud",
+        label: typeof label === "string" && label.trim() ? label.trim() : "Relay Cloud",
         ttlMs: ttl * 1000,
         browser,
         ...(browser ? { owner: owner as string } : {}),

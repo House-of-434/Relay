@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-relay.ts";
-import { createComputerSharing, type SharedFolder } from "../electron/computer-sharing.mjs";
+import { createComputerSharing, type SharedFolder } from "./testing/computer-sharing.mjs";
 import { sessionCookieName } from "./request-auth.ts";
 
 let fixture: VerificationServer;

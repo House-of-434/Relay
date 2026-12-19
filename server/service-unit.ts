@@ -27,7 +27,7 @@ export interface ServiceSpec {
 }
 
 export const SYSTEMD_UNIT_NAME = "relay.service";
-export const LAUNCHD_LABEL = "com.openmausbot.serve";
+export const LAUNCHD_LABEL = "com.relay.serve";
 
 function quoteSystemd(value: string): string {
   // systemd's ExecStart splits on whitespace and understands double quotes.

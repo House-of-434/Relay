@@ -1,5 +1,5 @@
 // Rung three of the hosting ladder: `relay serve --tunnel` gives a
-// server a public HTTPS address (https://c-<id>.openmausbot.com) with no
+// server a public HTTPS address (https://c-<id>.relay.com) with no
 // domain, no proxy and no open port, through the same control plane and
 // Cloudflare tunnel the desktop app already uses. Headless, so:
 //
@@ -16,7 +16,7 @@
 //     session — the loopback bind and its owner trust are untouched.
 //
 // Everything network- and process-shaped is the desktop's own code
-// (electron/control-plane-client.mjs, companion-account-service.mjs,
+// (control-plane-client.mjs, companion-account-service.mjs,
 // managed-companion-tunnel.mjs and the connector guardian): one
 // implementation, so a fix lands in both.
 import { spawn } from "node:child_process";
@@ -33,22 +33,22 @@ import {
   resolveCompanionControlPlaneURL,
   type CompanionAccountService,
   type CredentialDocument,
-} from "../electron/companion-account-service.mjs";
+} from "./companion-account-service.mjs";
 import {
   cleanupCompanionOriginEndpoint,
   createCompanionOriginEndpoint,
   MANAGED_COMPANION_ORIGIN_PORT,
   type CompanionOriginEndpoint,
-} from "../electron/companion-origin-gateway.mjs";
-import { ControlPlaneError, createControlPlaneClient } from "../electron/control-plane-client.mjs";
+} from "./companion-origin-gateway.mjs";
+import { ControlPlaneError, createControlPlaneClient } from "./control-plane-client.mjs";
 import {
   createManagedCompanionTunnel,
   managedCompanionTunnelAccess,
   resolveCloudflaredBinary,
   type ManagedTunnelAccess,
   type ManagedTunnelState,
-} from "../electron/managed-companion-tunnel.mjs";
-import { createSecureCredentialState } from "../electron/secure-credential-state.mjs";
+} from "./managed-companion-tunnel.mjs";
+import { createSecureCredentialState } from "./secure-credential-state.mjs";
 import { writeFileAtomic } from "./atomic.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -213,7 +213,7 @@ export function prepareEntry(here = HERE): string {
 export function guardianEntry(here = HERE): string | null {
   const bundled = join(here, "tunnel-guardian.js");
   if (existsSync(bundled)) return bundled;
-  const source = resolve(here, "..", "electron", "managed-companion-guardian-main.mjs");
+  const source = resolve(here, "managed-companion-guardian-main.mjs");
   return existsSync(source) ? source : null;
 }
 

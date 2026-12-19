@@ -4,7 +4,7 @@
 // node names, so failures are classified into a closed set of reasons.
 import { execFile } from "node:child_process";
 
-import { tailscaleCandidates, tailscaleEnvironment } from "../companion/src/listener.ts";
+import { tailscaleCandidates, tailscaleEnvironment } from "./tailscale-listener.ts";
 
 export interface TailscaleStatus {
   cli: string;

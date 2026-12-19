@@ -38,8 +38,6 @@ it("English copy says Organization and installation, not Organisation or workspa
 // and a few labels. Code identifiers, IPC channels, menu ids and error codes
 // keep "workspace", so the guard names the retired phrases, not the word.
 const HARDCODED = [
-  "electron/environments.cjs", "electron/main.mjs", "electron/computer-sharing.mjs", "electron/shared-computer-access.mjs",
-  "electron/company-backups.mjs", "electron/company-backup-schedule.mjs", "electron/managed-desktop.mjs", "electron/organization-entry.mjs",
   "src/components/DesktopWorkspaceSwitcher.tsx", "src/components/ConnectedWorkspacesSettings.tsx",
   "src/components/bot-settings/AccessSection.tsx",
 ];

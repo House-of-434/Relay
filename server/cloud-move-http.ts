@@ -151,7 +151,7 @@ export function createCloudMoveRoutes(options: {
         json(res, 200, { ...workspaceContents(options.dataDir), ...workspaceMoveSize(options.dataDir), maxBytes: CLOUD_MOVE_MAX_BYTES });
         return true;
       }
-      if (!options.cloudHome) throw failure("Only an OMB Cloud home receives a moved workspace.", 404);
+      if (!options.cloudHome) throw failure("Only a Relay Cloud home receives a moved workspace.", 404);
       if (auth.kind !== "session") throw failure("Move to Cloud needs the owner's signed-in app.", 403);
       check(req, auth);
       if (method === "GET" && path === CLOUD_MOVE_PREFIX) {
