@@ -23,5 +23,26 @@ if ! xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then
   for _ in $(seq 1 50); do xdpyinfo -display "$DISPLAY" >/dev/null 2>&1 && break; sleep 0.2; done
 fi
 export RELAY_SCRIBE_HEADLESS="${RELAY_SCRIBE_HEADLESS:-0}"
+# Stale Chrome profile locks: a killed container leaves Singleton* symlinks
+# pointing at the dead hostname/PID, and the next launch exits instantly.
+# Remove them ONLY when no live Chrome process references this profile.
+PROFILE_DIR="${RELAY_SCRIBE_PROFILE_DIR:-/data/scribe/profile}"
+chrome_using_profile=0
+for proc in /proc/[0-9]*/cmdline; do
+  [ -r "$proc" ] || continue
+  cmd=$(tr '\0' ' ' < "$proc" 2>/dev/null) || continue
+  case "$cmd" in
+    *"$PROFILE_DIR"*) case "$cmd" in *chrom*) chrome_using_profile=1 ;; esac ;;
+  esac
+done
+if [ "$chrome_using_profile" = "1" ]; then
+  echo "scribe: chrome profile locks kept (live Chrome using $PROFILE_DIR)"
+else
+  for lock in SingletonLock SingletonCookie SingletonSocket; do
+    if [ -e "$PROFILE_DIR/$lock" ] || [ -L "$PROFILE_DIR/$lock" ]; then
+      rm -f "$PROFILE_DIR/$lock" && echo "scribe: removed stale chrome profile lock $PROFILE_DIR/$lock"
+    fi
+  done
+fi
 exec /app/services/scribe-capture/node_modules/.bin/tsx \
   /app/services/scribe-capture/src/index.ts

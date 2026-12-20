@@ -167,6 +167,11 @@ services:
       RELAY_SCRIBE_MAX_CONCURRENT: ${RELAY_SCRIBE_MAX_CONCURRENT:-2}
       RELAY_SCRIBE_MAX_STREAMS: ${RELAY_SCRIBE_MAX_STREAMS:-12}
       RELAY_SCRIBE_SELF_NAME: ${RELAY_SCRIBE_SELF_NAME:-Relay Scribe}
+      # Silent 2D avatar as the bot's camera, reacting to transcript keywords.
+      # Meet only; off by default.
+      RELAY_SCRIBE_AVATAR: ${RELAY_SCRIBE_AVATAR:-0}
+      RELAY_SCRIBE_AVATAR_3D: ${RELAY_SCRIBE_AVATAR_3D:-0}
+      RELAY_SCRIBE_AVATAR_COOLDOWN_MS: ${RELAY_SCRIBE_AVATAR_COOLDOWN_MS:-4000}
       # Headful under Xvfb (the image + start-scribe.sh provide it): Zoom walls
       # a headless browser even with a signed-in profile.
       RELAY_SCRIBE_HEADLESS: ${RELAY_SCRIBE_HEADLESS:-0}
